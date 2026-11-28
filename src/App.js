@@ -5,6 +5,7 @@ import AIParseSection from './components/AIParseSection';
 import StrategyConfig from './components/StrategyConfig';
 import ResultsDashboard from './components/ResultsDashboard';
 import MyStrategiesModal from './MyStrategiesModal';
+import PortfolioView from './components/PortfolioView';
 import PricingModal from './components/PricingModal'; 
 import UserProfile from './components/UserProfile'; 
 import Login from './Login';
@@ -53,6 +54,7 @@ const ProtectedDashboard = ({ logic }) => {
   return (
     <>
       {/* 🚨 Modals 🚨 */}
+      <PortfolioView user={logic.user} userCredits={logic.userCredits} result={logic.result} />
       <MyStrategiesModal 
         isOpen={logic.showStrategiesModal} 
         onClose={() => logic.setShowStrategiesModal(false)}
