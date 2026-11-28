@@ -32,6 +32,11 @@ const tone = (v) => (v > 0 ? 'text-emerald-600' : v < 0 ? 'text-rose-600' : 'tex
 // Backend link fields (hidden from the table)
 const HIDDEN_KEYS = ['Leg_ID', 'Chain_Seq', 'Parent_Trade_Num', 'Leg ID', 'Chain Seq', 'Parent Trade Num'];
 
+// Charge split fields: Execution ledger shows only the single 'Tax & Charges' column.
+// (The split stays in the data: TaxBreakdown card still uses it.)
+const HIDDEN_CHARGE_KEYS = ['Brokerage', 'STT', 'Exchange Charges', 'GST', 'SEBI Charges', 'Stamp Duty',
+  'Exchange_Charges', 'SEBI_Charges', 'Stamp_Duty'];
+
 const typeBadge = (t) => {
   if (t.includes('SL Re-entry')) return 'bg-amber-50 text-amber-700 border-amber-200';
   if (t.includes('Target Re-execute')) return 'bg-emerald-50 text-emerald-700 border-emerald-200';
@@ -101,6 +106,7 @@ const ExecutionLedger = ({ result, onFilterChange, withTax = false }) => {
         !frontKeys.includes(k) &&
         k !== tickerKey &&
         !HIDDEN_KEYS.includes(k) &&
+        !HIDDEN_CHARGE_KEYS.includes(k) &&
         !k.toUpperCase().includes('MFE') &&
         !k.toUpperCase().includes('MAE')
     );
