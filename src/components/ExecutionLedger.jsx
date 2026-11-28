@@ -452,6 +452,18 @@ const ExecutionLedger = ({ result, onFilterChange, withTax = false }) => {
                             );
                           }
 
+                          // [exit_px1 v1] Exit Price is shown with 1 decimal (display only, backend value unchanged)
+                          if (key === 'Exit_Price' || key === 'Exit Price') {
+                            const xp1 = parseFloat(String(val ?? '').replace(/[\u20b9,\s]/g, ''));
+                            if (!isNaN(xp1)) {
+                              return (
+                                <td key={i} className={tdBase + ' text-right'}>
+                                  <span className={'font-semibold tabular-nums ' + tone(xp1)}>{xp1.toFixed(1)}</span>
+                                </td>
+                              );
+                            }
+                          }
+
                           if (isNumericKey(key)) {
                             const numVal = parseFloat(String(val ?? '').replace(/[₹,\s]/g, ''));
                             if (isNaN(numVal)) {
@@ -490,7 +502,8 @@ const ExecutionLedger = ({ result, onFilterChange, withTax = false }) => {
                                   const formatPrice = (v) =>
                                     !isNaN(parseFloat(v)) ? parseFloat(v).toFixed(2) : v || '-';
                                   const rEntryPrice = formatPrice(re.Entry_Price || re['Entry Price']);
-                                  const rExitPrice = formatPrice(re.Exit_Price || re['Exit Price']);
+                                  const rExitRaw = re.Exit_Price || re['Exit Price'];  // [exit_px1 v1]
+                        const rExitPrice = !isNaN(parseFloat(rExitRaw)) ? parseFloat(rExitRaw).toFixed(1) : formatPrice(rExitRaw);
                                   const rPnl = getPnl(re, withTax);
 
                                   return (
