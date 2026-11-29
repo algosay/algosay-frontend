@@ -474,7 +474,7 @@ export const analyze = (strats, common, capOverride) => {
 };
 
 /* ---------- overall MTM stop-loss / target simulator (combined portfolio) ---------- */
-export const simulateOverall = (A, sl, tp) => {
+export const simulateOverall = (A, sl, tp) => { /* SIM_CSV_V2 */
   const slv = Number(sl) > 0 ? Number(sl) : 0;
   const tpv = Number(tp) > 0 ? Number(tp) : 0;
   const active = !!(slv || tpv);
@@ -486,7 +486,7 @@ export const simulateOverall = (A, sl, tp) => {
   A.days.forEach((r) => {
     const m = A.mtmDay[r.date];
     let net = r.net; let hit = ''; let at = ''; let sim = false;
-    let chg = r.chg; let trades = r.trades;
+    let chg = r.chg; let trades = r.trades; let xm = null;
     if (m) {
       let idx = -1;
       if (active) {
@@ -504,7 +504,7 @@ export const simulateOverall = (A, sl, tp) => {
         if (eq - peak < dd) dd = eq - peak;
       }
       if (idx >= 0) {
-        at = m.times[idx];
+        at = m.times[idx]; xm = m.total[idx];
         const taken = (A.tradesByDay[r.date] || []).filter((t) => !t[T_ET] || t[T_ET] <= at);
         chg = taken.reduce((s, t) => s + t[T_CHG], 0);
         trades = taken.length;
@@ -517,10 +517,10 @@ export const simulateOverall = (A, sl, tp) => {
     if (cum > peak) { peak = cum; below = 0; }
     if (cum - peak < dd) dd = cum - peak;
     cumSim.push(cum);
-    rows.push({ date: r.date, orig: r.net, net, delta: net - r.net, hit, at, sim, cum, chg, trades });
+    rows.push({ date: r.date, orig: r.net, net, delta: net - r.net, hit, at, sim, cum, chg, trades, gross: net + chg, origChg: r.chg, origGross: r.net + r.chg, origTrades: r.trades, mtmAt: xm });
   });
   const ds = tstats(rows.map((x) => x.net));
-  return { active, rows, cumSim, dip: A.mtmDays ? longest : null, net: cum, maxDd: dd, slDays, tpDays, simDays, totalDays: A.days.length, winRate: ds.winRate, pf: ds.pf, losses: ds.losses };
+  return { active, slv, tpv, rows, cumSim, dip: A.mtmDays ? longest : null, net: cum, maxDd: dd, slDays, tpDays, simDays, totalDays: A.days.length, winRate: ds.winRate, pf: ds.pf, losses: ds.losses };
 };
 
 /* ---------- minimal .xlsx writer (no extra npm package needed) ---------- */
@@ -1076,7 +1076,39 @@ const SimTab = ({ A, sl, tp, setSl, setTp }) => {
     );
   }
   const dNet = sim.net - A.net;
-  const simCsv = () => downloadCsv('Portfolio_MTM_SL_Target_Simulation.csv', ['Date', 'Original net', 'Simulated net', 'Change', 'Exit by', 'Exit at', 'Simulated'], sim.rows.map((r) => [r.date, round2(r.orig), round2(r.net), round2(r.delta), r.hit, r.at, r.sim ? 'yes' : 'no (no minute data)']));
+  const simXlsx = async () => { /* SIM_XLSX_V1 */
+    try {
+      const mtm = {};
+      Object.keys(A.mtmDay || {}).forEach((d) => {
+        const m = A.mtmDay[d];
+        if (m && m.times && m.total) mtm[d] = { est: false, times: m.times, total: m.total };
+      });
+      const body = {
+        period: [A.lo, A.hi],
+        capital: A.capital,
+        sim: { sl: sim.slv, tp: sim.tpv, rows: sim.rows, maxDd: sim.maxDd, origMaxDd: A.maxDd, simDays: sim.simDays, totalDays: sim.totalDays },
+        mtm,
+      };
+      const base = process.env.REACT_APP_API_URL || 'https://algosay-backend.onrender.com';
+      const res = await fetch(base + '/portfolio_sim_report', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+      if (!res.ok) {
+        let msg = 'server ' + res.status;
+        try { const j = await res.json(); if (j && j.error) msg = j.error; } catch (e2) { /* ignore */ }
+        throw new Error(msg);
+      }
+      saveBlob('Portfolio_Simulation_' + A.lo + '_to_' + A.hi + '.xlsx', await res.blob());
+    } catch (e) {
+      window.alert('Simulation report failed: ' + (e.message || e));
+    }
+  };
+  const simCsv = () => {
+    const hd = ['Date', 'SL set (Rs)', 'Target set (Rs)', 'Original gross', 'Original charges', 'Original net', 'Simulated gross', 'Simulated charges', 'Simulated net', 'Change', 'Trades original', 'Trades simulated', 'Exit by', 'Exit at', 'MTM at exit (before charges)', 'Simulated', 'Cumulative simulated'];
+    const body = sim.rows.map((r) => [r.date, sim.slv || '', sim.tpv || '', round2(r.origGross), round2(r.origChg), round2(r.orig), round2(r.gross), round2(r.chg), round2(r.net), round2(r.delta), r.origTrades, r.trades, r.hit, r.at, r.mtmAt === null ? '' : round2(r.mtmAt), r.sim ? 'yes' : 'no (no minute data)', round2(r.cum)]);
+    const sm = (f) => round2(sim.rows.reduce((s, r) => s + f(r), 0));
+    body.push(['TOTAL', sim.slv || '', sim.tpv || '', sm((r) => r.origGross), sm((r) => r.origChg), sm((r) => r.orig), sm((r) => r.gross), sm((r) => r.chg), sm((r) => r.net), sm((r) => r.delta), sm((r) => r.origTrades), sm((r) => r.trades), 'SL days ' + sim.slDays, 'TP days ' + sim.tpDays, '', '', '']);
+    body.push(['MAX DRAWDOWN', '', '', '', '', round2(A.maxDd), '', '', round2(sim.maxDd), round2(sim.maxDd - A.maxDd), '', '', '', '', '', '', '']);
+    downloadCsv('Portfolio_MTM_SL_Target_Simulation.csv', hd, body);
+  };
   return (
     <div className="space-y-4">
       <Card className="p-5">
@@ -1091,6 +1123,7 @@ const SimTab = ({ A, sl, tp, setSl, setTp }) => {
           </div>
           <button type="button" onClick={() => { setSl(''); setTp(''); }} className="px-3 py-2 text-[12px] font-semibold rounded-lg bg-white border border-slate-300 text-slate-700 hover:bg-slate-100 cursor-pointer">Reset</button>
           {sim.active ? <button type="button" onClick={simCsv} className="px-3 py-2 text-[12px] font-semibold rounded-lg bg-white border border-slate-300 text-slate-700 hover:bg-slate-100 cursor-pointer">Download simulation CSV</button> : null}
+          {sim.active ? <button type="button" onClick={simXlsx} className="px-3 py-2 text-[12px] font-semibold rounded-lg text-white cursor-pointer active:scale-[0.98]" style={{ background: GREEN }}>Download simulation report (.xlsx)</button> : null}
         </div>
         <p className="mt-3 text-[11px] text-slate-500 leading-relaxed">
           Combined portfolio MTM (all strategies together) is replayed minute by minute. The first minute it touches the stop-loss or target, every open trade is closed at that MTM and the remaining trades of that day are skipped. Charges are counted only for trades entered before the exit. Days without minute MTM stay unchanged ({sim.simDays} of {sim.totalDays} day(s) can be simulated).
