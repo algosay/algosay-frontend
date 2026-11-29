@@ -1,15 +1,18 @@
-// PORTFOLIO_VIEW_V2
+// PORTFOLIO_VIEW_V3
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { collection, doc, getDocs, writeBatch, serverTimestamp } from 'firebase/firestore';
 import { db } from '../firebase';
 
 const MIN_S = 2;
-const MAX_S = 6;
+const MAX_S = 100;
+const MAX_SAVED = 100;
+const MAX_FOLDERS = 50;
 const CHUNK = 700000;
 const NAVY = '#0F1B2D';
 const GREEN = '#1F9D6B';
 const RED = '#D64545';
 const COLORS = ['#2563EB', '#F59E0B', '#10B981', '#8B5CF6', '#EF4444', '#0EA5E9'];
+const strategyColor = (i) => (i < COLORS.length ? COLORS[i] : 'hsl(' + ((i * 47) % 360) + ',62%,46%)');
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const DOW = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 
@@ -43,6 +46,7 @@ const dowOf = (d) => new Date(d + 'T00:00:00Z').getUTCDay();
 const fmtDate = (d) => { const p = String(d).split('-'); return p.length === 3 ? p[2] + '-' + MONTHS[Number(p[1]) - 1] + '-' + p[0] : d; };
 const minsOf = (hm) => { const m = /^(\d{2}):(\d{2})$/.exec(hm || ''); return m ? Number(m[1]) * 60 + Number(m[2]) : null; };
 const hhmm = (v) => { const m = String(v || '').match(/(\d{1,2}):(\d{2})/); return m ? pad2(m[1]) + ':' + m[2] : ''; };
+const INF = '\u221E';
 
 /* ---------- gzip + base64 (keeps big backtests under Firestore limits) ---------- */
 const toB64 = (bytes) => {
@@ -213,6 +217,17 @@ const combineSeries = (list) => {
   return { times, lines, total };
 };
 
+// when a day has no saved minute MTM, build a step curve from closed trades (realised, before charges)
+const estSeries = (arr) => {
+  const ev = arr.filter((t) => t[T_XT]).map((t) => [t[T_XT], t[T_GROSS]]).sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
+  if (!ev.length) return [];
+  const st = arr.map((t) => t[T_ET]).filter(Boolean).sort()[0] || ev[0][0];
+  const out = [[st, 0]];
+  let c = 0;
+  ev.forEach((e) => { c += e[1]; out.push([e[0], Math.round(c)]); });
+  return out;
+};
+
 const groupStats = (rows, keyFn) => {
   const m = {};
   rows.forEach((r) => { const k = keyFn(r); (m[k] = m[k] || []).push(r.t[T_NET]); });
@@ -239,6 +254,8 @@ export const analyze = (strats, common, capOverride) => {
   const dates = Array.from(new Set(all.map((x) => x.t[T_DATE]))).sort();
 
   const sd = strats.map(() => ({}));
+  const tb = strats.map(() => ({}));
+  const tradesByDay = {};
   const byDay = {};
   dates.forEach((d) => { byDay[d] = { date: d, trades: 0, gross: 0, chg: 0, net: 0, dte: null, first: '', last: '', cum: 0, c2c: 0 }; });
   all.forEach(({ si, t }) => {
@@ -248,6 +265,8 @@ export const analyze = (strats, common, capOverride) => {
     if (!r.first || (t[T_ET] && t[T_ET] < r.first)) r.first = t[T_ET];
     if (t[T_XT] > r.last) r.last = t[T_XT];
     sd[si][t[T_DATE]] = (sd[si][t[T_DATE]] || 0) + t[T_NET];
+    (tb[si][t[T_DATE]] = tb[si][t[T_DATE]] || []).push(t);
+    (tradesByDay[t[T_DATE]] = tradesByDay[t[T_DATE]] || []).push(t);
   });
 
   // minute-by-minute combined MTM per day (only when every active strategy has minute data)
@@ -263,6 +282,24 @@ export const analyze = (strats, common, capOverride) => {
     if (ok && parts.length) mtmDay[d] = combineSeries(parts);
   });
   const mtmDays = Object.keys(mtmDay).length;
+
+  // estimated curve for days without full minute data (closed-trade steps)
+  const estDay = {};
+  dates.forEach((d) => {
+    if (mtmDay[d]) return;
+    const parts = [];
+    const names = [];
+    strats.forEach((s, si) => {
+      if (sd[si][d] === undefined) return;
+      const real = s.mtm && s.mtm[d];
+      if (real && real.length) parts.push({ si, ser: real });
+      else {
+        const es = estSeries(tb[si][d] || []);
+        if (es.length) { parts.push({ si, ser: es }); names.push(s.name); }
+      }
+    });
+    if (parts.length) estDay[d] = Object.assign(combineSeries(parts), { est: true, names });
+  });
 
   // drawdown walk (intraday where minute data exists)
   let cum = 0; let peak = 0; let maxDd = 0; let ddAt = '';
@@ -316,6 +353,20 @@ export const analyze = (strats, common, capOverride) => {
   const sortino = dayNets.length > 1 && dsd ? (mean / dsd) * Math.sqrt(252) : null;
   const best = dayRows.reduce((a, r) => (!a || r.net > a.net ? r : a), null);
   const worst = dayRows.reduce((a, r) => (!a || r.net < a.net ? r : a), null);
+
+  // expectancy ratio + MDD edge score (0-100)
+  const expTrade = tS.n ? tS.net / tS.n : 0;
+  const expRatio = tS.avgLoss ? expTrade / Math.abs(tS.avgLoss) : null;
+  const recov = maxDd ? net / Math.abs(maxDd) : null;
+  const c01 = (x) => Math.max(0, Math.min(1, x));
+  const edge = Math.round(
+    30 * (recov === null ? (net > 0 ? 1 : 0) : c01(recov / 5)) +
+    25 * (tS.pf === null ? (tS.wins ? 1 : 0) : c01((tS.pf - 1) / 2)) +
+    20 * c01(dStats.winRate / 100) +
+    15 * (expRatio === null ? (net > 0 ? 1 : 0) : c01(expRatio)) +
+    10 * (sharpe === null ? 0 : c01(sharpe / 4))
+  );
+  const edgeGrade = edge >= 75 ? 'Elite' : edge >= 60 ? 'Strong' : edge >= 40 ? 'Average' : 'Weak';
 
   // per strategy
   let running = 0;
@@ -379,6 +430,7 @@ export const analyze = (strats, common, capOverride) => {
   if (tS.pf !== null) ins.push([tS.pf >= 1.5 ? 'GOOD' : tS.pf < 1 ? 'WATCH' : 'INFO', 'Profit factor ' + tS.pf.toFixed(2) + ': for every Rs 1 lost, the portfolio earned Rs ' + tS.pf.toFixed(2) + '. (Above 1.5 is healthy.)']);
   else ins.push(['GOOD', 'No losing trades in this period.']);
   ins.push(['INFO', 'Trade win rate ' + tS.winRate.toFixed(0) + '% with average win ' + inr(tS.avgWin) + ' vs average loss ' + inr(Math.abs(tS.avgLoss)) + '. Expectancy = ' + inr(tS.n ? tS.net / tS.n : 0) + ' per trade.']);
+  ins.push([edge >= 60 ? 'GOOD' : edge < 40 ? 'WATCH' : 'INFO', 'MDD Edge Score ' + edge + '/100 (' + edgeGrade + '). Built from recovery factor (net / max drawdown), profit factor, day win rate, expectancy ratio and Sharpe.']);
   if (maxDd < 0) ins.push(['INFO', 'Worst drawdown (peak to bottom) was ' + inr(Math.abs(maxDd)) + (ddAt ? ' (low on ' + fmtDate(ddAt.slice(0, 10)) + ')' : '') + (net > 0 ? '. Net profit is ' + (net / Math.abs(maxDd)).toFixed(1) + 'x the worst drawdown.' : '.') + (mtmDays ? '' : ' (closed-trade basis, no minute data)')]);
   ins.push(['INFO', 'Longest winning streak ' + st.mw + ' trades, longest losing streak ' + st.ml + ' trades.']);
   if (sumDd < 0 && maxDd < 0) {
@@ -405,13 +457,218 @@ export const analyze = (strats, common, capOverride) => {
     net, gross, chg, capital, roc, nTrades: nTr, nDays: nD,
     tS, dS: dStats, st, avgTradeMin, sharpe, sortino, best, worst,
     maxDd, ddAt, ddMin: mtmDays ? longest : null, ddSource, c2cMax, mtmDays,
-    recovery: maxDd ? net / Math.abs(maxDd) : null,
+    recovery: recov,
+    expRatio, edge, edgeGrade,
     cumC, c2c, strats: sStats, corr, avgCorr, sumDd,
     ddBenefit: sumDd && maxDd ? (1 - Math.abs(maxDd) / Math.abs(sumDd)) * 100 : null,
     weekday, dte, hours, sides, reasons, monthly, calendar, yearly, years: yearsList,
-    mtmDay, trades, insights: ins,
+    mtmDay, estDay, tradesByDay, trades, insights: ins,
     expectancyDay: nD ? net / nD : 0,
   };
+};
+
+/* ---------- overall MTM stop-loss / target simulator (combined portfolio) ---------- */
+export const simulateOverall = (A, sl, tp) => {
+  const slv = Number(sl) > 0 ? Number(sl) : 0;
+  const tpv = Number(tp) > 0 ? Number(tp) : 0;
+  const active = !!(slv || tpv);
+  let cum = 0; let peak = 0; let dd = 0;
+  let slDays = 0; let tpDays = 0; let simDays = 0;
+  const rows = [];
+  const cumSim = [];
+  A.days.forEach((r) => {
+    const m = A.mtmDay[r.date];
+    let net = r.net; let hit = ''; let at = ''; let sim = false;
+    if (m) {
+      let idx = -1;
+      if (active) {
+        for (let i = 0; i < m.total.length; i++) {
+          const v = m.total[i];
+          if (slv && v <= -slv) { idx = i; hit = 'SL'; break; }
+          if (tpv && v >= tpv) { idx = i; hit = 'TP'; break; }
+        }
+        sim = true;
+      }
+      const end = idx >= 0 ? idx : m.total.length - 1;
+      for (let i = 0; i <= end; i++) {
+        const eq = cum + m.total[i];
+        if (eq > peak) peak = eq;
+        if (eq - peak < dd) dd = eq - peak;
+      }
+      if (idx >= 0) {
+        at = m.times[idx];
+        const ch = (A.tradesByDay[r.date] || []).filter((t) => !t[T_ET] || t[T_ET] <= at).reduce((s, t) => s + t[T_CHG], 0);
+        net = m.total[idx] - ch;
+        if (hit === 'SL') slDays += 1; else tpDays += 1;
+      }
+      if (sim) simDays += 1;
+    }
+    cum += net;
+    if (cum > peak) peak = cum;
+    if (cum - peak < dd) dd = cum - peak;
+    cumSim.push(cum);
+    rows.push({ date: r.date, orig: r.net, net, delta: net - r.net, hit, at, sim, cum });
+  });
+  const ds = tstats(rows.map((x) => x.net));
+  return { active, rows, cumSim, net: cum, maxDd: dd, slDays, tpDays, simDays, totalDays: A.days.length, winRate: ds.winRate, pf: ds.pf, losses: ds.losses };
+};
+
+/* ---------- minimal .xlsx writer (no extra npm package needed) ---------- */
+const CRC_T = (() => {
+  const t = [];
+  for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; }
+  return t;
+})();
+const crc32 = (b) => { let c = 0xFFFFFFFF; for (let i = 0; i < b.length; i++) c = CRC_T[(c ^ b[i]) & 0xFF] ^ (c >>> 8); return (c ^ 0xFFFFFFFF) >>> 0; };
+const u16 = (v) => [v & 255, (v >>> 8) & 255];
+const u32 = (v) => [v & 255, (v >>> 8) & 255, (v >>> 16) & 255, (v >>> 24) & 255];
+
+const zipStore = (files) => {
+  const enc = new TextEncoder();
+  const parts = []; const central = [];
+  let offset = 0;
+  files.forEach((f) => {
+    const nm = enc.encode(f.name);
+    const data = enc.encode(f.text);
+    const crc = crc32(data);
+    const head = Uint8Array.from([0x50, 0x4b, 3, 4].concat(u16(20), u16(0x0800), u16(0), u16(0), u16(0x21), u32(crc), u32(data.length), u32(data.length), u16(nm.length), u16(0)));
+    parts.push(head, nm, data);
+    central.push(Uint8Array.from([0x50, 0x4b, 1, 2].concat(u16(20), u16(20), u16(0x0800), u16(0), u16(0), u16(0x21), u32(crc), u32(data.length), u32(data.length), u16(nm.length), u16(0), u16(0), u16(0), u16(0), u32(0), u32(offset))), nm);
+    offset += head.length + nm.length + data.length;
+  });
+  let csz = 0;
+  central.forEach((c) => { csz += c.length; });
+  const end = Uint8Array.from([0x50, 0x4b, 5, 6].concat(u16(0), u16(0), u16(files.length), u16(files.length), u32(csz), u32(offset), u16(0)));
+  return new Blob(parts.concat(central, [end]), { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+};
+
+const colName = (i) => { let s = ''; let n = i + 1; while (n > 0) { const m = (n - 1) % 26; s = String.fromCharCode(65 + m) + s; n = Math.floor((n - 1) / 26); } return s; };
+const xesc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, '');
+
+// cell = plain value | { v, s }  (s: 1 header, 2 money 0.00, 3 bold)
+const sheetXml = (sh) => {
+  let x = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">';
+  x += '<sheetViews><sheetView workbookViewId="0">' + (sh.head ? '<pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/>' : '') + '</sheetView></sheetViews>';
+  if (sh.widths) x += '<cols>' + sh.widths.map((w, i) => '<col min="' + (i + 1) + '" max="' + (i + 1) + '" width="' + w + '" customWidth="1"/>').join('') + '</cols>';
+  x += '<sheetData>';
+  sh.rows.forEach((row, ri) => {
+    x += '<row r="' + (ri + 1) + '">';
+    row.forEach((c, ci) => {
+      if (c === null || c === undefined || c === '') return;
+      let v = c; let st = 0;
+      if (c && typeof c === 'object') { v = c.v; st = c.s || 0; }
+      if (sh.head && ri === 0 && st === 0) st = 1;
+      const ref = colName(ci) + (ri + 1);
+      if (typeof v === 'number' && isFinite(v)) x += '<c r="' + ref + '" s="' + st + '"><v>' + v + '</v></c>';
+      else x += '<c r="' + ref + '" s="' + st + '" t="inlineStr"><is><t xml:space="preserve">' + xesc(v) + '</t></is></c>';
+    });
+    x += '</row>';
+  });
+  return x + '</sheetData></worksheet>';
+};
+
+const buildXlsx = (sheets) => {
+  const NS = 'xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"';
+  const names = sheets.map((s, i) => String(s.name).replace(/[\[\]:*?/\\]/g, ' ').slice(0, 31) || 'Sheet' + (i + 1));
+  const files = [];
+  files.push({ name: '[Content_Types].xml', text: '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>' + sheets.map((s, i) => '<Override PartName="/xl/worksheets/sheet' + (i + 1) + '.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>').join('') + '</Types>' });
+  files.push({ name: '_rels/.rels', text: '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>' });
+  files.push({ name: 'xl/workbook.xml', text: '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook ' + NS + ' xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets>' + names.map((n, i) => '<sheet name="' + xesc(n) + '" sheetId="' + (i + 1) + '" r:id="rId' + (i + 1) + '"/>').join('') + '</sheets></workbook>' });
+  files.push({ name: 'xl/_rels/workbook.xml.rels', text: '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' + sheets.map((s, i) => '<Relationship Id="rId' + (i + 1) + '" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet' + (i + 1) + '.xml"/>').join('') + '<Relationship Id="rId' + (sheets.length + 1) + '" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>' });
+  files.push({ name: 'xl/styles.xml', text: '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><styleSheet ' + NS + '><fonts count="3"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><color rgb="FFFFFFFF"/><name val="Calibri"/></font><font><b/><sz val="11"/><name val="Calibri"/></font></fonts><fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FF0F1B2D"/><bgColor indexed="64"/></patternFill></fill></fills><borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="4"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="1" fillId="2" borderId="0" xfId="0" applyFont="1" applyFill="1"/><xf numFmtId="4" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/><xf numFmtId="0" fontId="2" fillId="0" borderId="0" xfId="0" applyFont="1"/></cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>' });
+  sheets.forEach((s, i) => files.push({ name: 'xl/worksheets/sheet' + (i + 1) + '.xml', text: sheetXml(s) }));
+  return zipStore(files);
+};
+
+const saveBlob = (fileName, blob) => {
+  const a = document.createElement('a');
+  const href = URL.createObjectURL(blob);
+  a.href = href;
+  a.download = fileName;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(href), 4000);
+};
+
+const nv = (v, d = 2) => (v === null || v === undefined || isNaN(v) ? 'n/a' : Math.round(v * Math.pow(10, d)) / Math.pow(10, d));
+const mc = (v) => ({ v: round2(num(v)), s: 2 });
+
+const fullSheets = (A) => {
+  const basis = A.ddSource === 'minute' ? 'minute-by-minute MTM' : A.ddSource === 'mixed' ? 'minute MTM where available' : 'closed trades only';
+  const summary = [
+    ['Metric', 'Value'],
+    ['Period', fmtDate(A.lo) + ' to ' + fmtDate(A.hi)],
+    ['Trading days', A.nDays], ['Strategies combined', A.strats.length], ['Total trades', A.nTrades],
+    ['Net P&L', mc(A.net)], ['Gross P&L', mc(A.gross)], ['Charges & taxes', mc(A.chg)], ['Capital used', mc(A.capital)],
+    ['Return on capital %', nv(A.roc)],
+    ['Max drawdown', mc(A.maxDd)], ['Max drawdown % of capital', A.capital ? nv((100 * A.maxDd) / A.capital) : 'n/a'],
+    ['Recovery factor (net / max DD)', nv(A.recovery)],
+    ['MDD Edge Score (0-100)', A.edge], ['Edge grade', A.edgeGrade],
+    ['Day win rate %', nv(A.dS.winRate)], ['Winning days', A.dS.wins], ['Losing days', A.dS.losses],
+    ['Profit factor (days)', A.dS.pf === null ? 'No losing days' : nv(A.dS.pf)],
+    ['Profit factor (trades)', A.tS.pf === null ? 'No losing trades' : nv(A.tS.pf)],
+    ['Expectancy / day', mc(A.expectancyDay)], ['Expectancy / trade', mc(A.tS.n ? A.tS.net / A.tS.n : 0)],
+    ['Expectancy ratio', A.expRatio === null ? 'No losing trades' : nv(A.expRatio)],
+    ['Average win (trade)', mc(A.tS.avgWin)], ['Average loss (trade)', mc(A.tS.avgLoss)],
+    ['Average win day', mc(A.dS.avgWin)], ['Average loss day', mc(A.dS.avgLoss)],
+    ['Best day', mc(A.best.net)], ['Best day date', A.best.date], ['Worst day', mc(A.worst.net)], ['Worst day date', A.worst.date],
+    ['Sharpe (daily, annualised)', nv(A.sharpe)], ['Sortino', nv(A.sortino)],
+    ['Longest win streak (trades)', A.st.mw], ['Longest loss streak (trades)', A.st.ml],
+    ['Avg strategy correlation', A.strats.length > 1 ? nv(A.avgCorr) : 'n/a'],
+    ['Drawdown basis', basis],
+  ];
+  const dayRows = [['Date', 'Day', 'DTE', 'Trades', 'Gross', 'Charges', 'Net', 'Cumulative', 'Close-to-close DD', 'Max profit MTM', 'At', 'Max loss MTM', 'At', 'First entry', 'Last exit']]
+    .concat(A.days.map((r) => [r.date, DOW[dowOf(r.date)].slice(0, 3), r.dte === null ? '' : r.dte, r.trades, mc(r.gross), mc(r.chg), mc(r.net), mc(r.cum), mc(r.c2c), r.mtmMax === undefined ? '' : mc(r.mtmMax), r.mtmMaxT || '', r.mtmMin === undefined ? '' : mc(r.mtmMin), r.mtmMinT || '', r.first, r.last]))
+    .concat([[{ v: 'TOTAL', s: 3 }, '', '', { v: A.nTrades, s: 3 }, mc(A.gross), mc(A.chg), mc(A.net)]]);
+  const tradeRows = [['#', 'Date', 'Strategy', 'Instrument', 'Qty', 'Entry time', 'Entry price', 'Exit time', 'Exit price', 'Exit reason', 'Gross', 'Charges', 'Net', 'Cumulative']]
+    .concat(A.trades.map((r) => [r.n, r.t[T_DATE], A.strats[r.si].name, r.t[T_TICK], r.t[T_QTY], r.t[T_ET], r.t[T_EP], r.t[T_XT], r.t[T_XP], r.t[T_REASON], mc(r.t[T_GROSS]), mc(r.t[T_CHG]), mc(r.t[T_NET]), mc(r.cum)]));
+  const stratRows = [['Strategy', 'Net P&L', 'Contribution %', 'Trades', 'Trade win %', 'Day win %', 'Profit factor', 'Max DD (closed)', 'Margin', 'ROI %']]
+    .concat(A.strats.map((s) => [s.name, mc(s.net), nv(s.contrib, 1), s.trades, nv(s.tradeWinRate, 1), nv(s.dayWinRate, 1), s.pf === null ? 'n/a' : nv(s.pf), mc(s.dd), mc(s.margin), nv(s.roi)]));
+  const monthRows = [['Month', 'Net P&L', 'ROI %']].concat(Object.keys(A.monthly).sort().map((k) => [k, mc(A.monthly[k]), A.capital ? nv((100 * A.monthly[k]) / A.capital) : 'n/a']));
+  const yearRows = [['Year', 'Net P&L', 'ROI %', 'Max DD', 'Max DD %', 'Days in DD', 'Return / DD']].concat(A.yearly.map((y) => [y.year, mc(y.net), nv(y.roi), mc(y.dd), nv(y.ddPct), y.daysInDd, nv(y.retDd)]));
+  const brk = [['Section', 'Key', 'Trades', 'Win %', 'Net P&L', 'Avg / trade']];
+  [['Weekday', A.weekday], ['DTE', A.dte], ['Entry hour', A.hours], ['Option side', A.sides]].forEach((b) => b[1].forEach((r) => brk.push([b[0], r.key, r.trades, nv(r.winRate, 1), mc(r.net), mc(r.avg)])));
+  A.reasons.forEach((r) => brk.push(['Exit reason', r.key, r.count, '', '', nv(r.share, 1) + '%']));
+  const insRows = [['Level', 'Insight']].concat(A.insights.map((x) => [x[0], x[1]]));
+  const out = [
+    { name: 'Summary', rows: summary, head: true, widths: [34, 32] },
+    { name: 'Day-wise', rows: dayRows, head: true, widths: [13, 7, 6, 8, 12, 11, 12, 13, 16, 14, 8, 14, 8, 11, 10] },
+    { name: 'All Trades', rows: tradeRows, head: true, widths: [7, 12, 28, 26, 7, 10, 11, 10, 11, 14, 12, 11, 12, 13] },
+    { name: 'Strategies', rows: stratRows, head: true, widths: [34, 13, 14, 8, 11, 10, 12, 15, 13, 9] },
+    { name: 'Monthly', rows: monthRows, head: true, widths: [12, 14, 10] },
+    { name: 'Yearly', rows: yearRows, head: true, widths: [8, 14, 10, 14, 10, 11, 12] },
+    { name: 'Breakdown', rows: brk, head: true, widths: [14, 14, 9, 9, 14, 12] },
+    { name: 'Insights', rows: insRows, head: true, widths: [9, 120] },
+  ];
+  if (A.strats.length <= 40) {
+    out.push({ name: 'Correlation', head: true, widths: [34].concat(A.strats.map(() => 9)), rows: [[''].concat(A.strats.map((s, i) => (i + 1) + '. ' + String(s.name).slice(0, 14)))].concat(A.strats.map((s, i) => [(i + 1) + '. ' + s.name].concat(A.corr[i].map((v) => nv(v)))))});
+  }
+  return out;
+};
+
+const mtmSheets = (A) => {
+  const dates = Array.from(new Set(Object.keys(A.mtmDay).concat(Object.keys(A.estDay || {})))).sort();
+  const sumRows = [['Date', 'Day', 'Source', 'Highest MTM', 'At', 'Lowest MTM', 'At', 'Max DD (day)', 'MTM at close', 'Charges', 'Net P&L']];
+  const minRows = [['Date', 'Time', 'Source', 'Portfolio MTM'].concat(A.strats.map((s) => s.name))];
+  dates.forEach((d) => {
+    const real = !!A.mtmDay[d];
+    const m = real ? A.mtmDay[d] : A.estDay[d];
+    const src = real ? 'Minute MTM' : 'Estimated (closed trades)';
+    const hi = Math.max.apply(null, m.total);
+    const lo = Math.min.apply(null, m.total);
+    let pk = 0; let dd = 0;
+    m.total.forEach((v) => { pk = Math.max(pk, v); dd = Math.min(dd, v - pk); });
+    const row = A.days.find((r) => r.date === d);
+    sumRows.push([d, DOW[dowOf(d)].slice(0, 3), src, mc(hi), m.times[m.total.indexOf(hi)], mc(lo), m.times[m.total.indexOf(lo)], mc(dd), mc(m.total[m.total.length - 1]), mc(row ? row.chg : 0), mc(row ? row.net : 0)]);
+    const by = {};
+    m.lines.forEach((l) => { by[l.si] = l.v; });
+    m.times.forEach((tm, i) => {
+      minRows.push([d, tm, src, m.total[i]].concat(A.strats.map((s, si) => (by[si] ? by[si][i] : ''))));
+    });
+  });
+  return [
+    { name: 'MTM Summary', rows: sumRows, head: true, widths: [13, 7, 26, 14, 8, 14, 8, 14, 14, 11, 12] },
+    { name: 'Minute MTM', rows: minRows, head: true, widths: [13, 8, 26, 14].concat(A.strats.map(() => 16)) },
+  ];
 };
 
 /* ---------- UI atoms ---------- */
@@ -423,11 +680,11 @@ const Title = ({ children, right }) => (
   </div>
 );
 const Kpi = ({ label, value, sub, t }) => (
-  <Card className="p-4">
-    <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">{label}</div>
-    <div className="mt-1.5 text-[21px] font-semibold tracking-tight" style={{ color: t === 'pos' ? GREEN : t === 'neg' ? RED : NAVY }}>{value}</div>
-    {sub ? <div className="mt-0.5 text-[11px] text-slate-400">{sub}</div> : null}
-  </Card>
+  <div className="bg-white rounded-xl border border-slate-200 px-3 py-2.5 min-w-0 hover:shadow-md hover:-translate-y-px transition">
+    <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-500 truncate">{label}</div>
+    <div className="mt-1 text-[17px] leading-tight font-semibold tracking-tight truncate" style={{ color: t === 'pos' ? GREEN : t === 'neg' ? RED : NAVY }}>{value}</div>
+    {sub ? <div className="mt-0.5 text-[10px] text-slate-400 truncate" title={sub}>{sub}</div> : null}
+  </div>
 );
 const Row = ({ k, v, t }) => (
   <div className="flex items-center justify-between py-1.5 border-b border-slate-100 text-[12px]">
@@ -440,9 +697,52 @@ const Td = ({ children, right, t, bold }) => (
   <td className={'px-3 py-2 whitespace-nowrap ' + (right ? 'text-right ' : '') + (bold ? 'font-semibold ' : '')} style={{ color: t === 'pos' ? GREEN : t === 'neg' ? RED : '#334155' }}>{children}</td>
 );
 
+const AlgoLogo = ({ size = 38 }) => (
+  <svg width={size} height={size} viewBox="0 0 48 48" fill="none" aria-label="AlgoSay">
+    <defs>
+      <linearGradient id="algoSayG" x1="0" y1="0" x2="48" y2="48" gradientUnits="userSpaceOnUse">
+        <stop offset="0" stopColor="#34D399" />
+        <stop offset="1" stopColor="#38BDF8" />
+      </linearGradient>
+    </defs>
+    <rect x="2" y="2" width="44" height="44" rx="12" fill="url(#algoSayG)" />
+    <path d="M12 35 L24 11 L36 35" stroke="#0F1B2D" strokeWidth="4.4" strokeLinecap="round" strokeLinejoin="round" />
+    <path d="M17 28 H31" stroke="#0F1B2D" strokeWidth="4" strokeLinecap="round" />
+    <circle cx="24" cy="11" r="2.8" fill="#0F1B2D" />
+  </svg>
+);
+
+const Gauge = ({ score, color }) => {
+  const R = 34; const C = 2 * Math.PI * R;
+  return (
+    <svg width="92" height="92" viewBox="0 0 92 92">
+      <circle cx="46" cy="46" r={R} stroke="rgba(255,255,255,0.14)" strokeWidth="8" fill="none" />
+      <circle cx="46" cy="46" r={R} stroke={color} strokeWidth="8" fill="none" strokeLinecap="round" strokeDasharray={C} strokeDashoffset={C * (1 - Math.max(0, Math.min(100, score)) / 100)} transform="rotate(-90 46 46)" />
+      <text x="46" y="51" textAnchor="middle" fontSize="22" fontWeight="700" fill="#fff">{score}</text>
+    </svg>
+  );
+};
+
+const Spark = ({ vals, color }) => {
+  if (!vals || vals.length < 2) return null;
+  const w = 260; const h = 64;
+  const mn = Math.min(0, Math.min.apply(null, vals));
+  const mx = Math.max(0, Math.max.apply(null, vals));
+  const rg = mx - mn || 1;
+  const pts = vals.map((v, i) => ((i * (w - 4)) / (vals.length - 1) + 2).toFixed(1) + ',' + (h - 4 - ((v - mn) / rg) * (h - 8)).toFixed(1));
+  const zero = (h - 4 - ((0 - mn) / rg) * (h - 8)).toFixed(1);
+  return (
+    <svg viewBox={'0 0 ' + w + ' ' + h} width="260" height="64" className="max-w-full">
+      <line x1="0" x2={w} y1={zero} y2={zero} stroke="rgba(255,255,255,0.2)" strokeDasharray="3 3" />
+      <polyline points={pts.join(' ')} fill="none" stroke={color} strokeWidth="2.4" strokeLinejoin="round" strokeLinecap="round" />
+    </svg>
+  );
+};
+
 const LineChart = ({ labels, series, h = 300, fmt }) => {
   const W = 900; const H = h; const L = 64; const R = 16; const T = 14; const B = 28;
   const [hv, setHv] = useState(null);
+  const cid = useRef('lc' + Math.random().toString(36).slice(2, 8)).current;
   const n = labels.length;
   if (!n) return null;
   const f = fmt || ((s) => String(s).slice(5));
@@ -464,8 +764,10 @@ const LineChart = ({ labels, series, h = 300, fmt }) => {
     const px = ((e.clientX - r.left) / r.width) * W;
     setHv(Math.max(0, Math.min(n - 1, Math.round(((px - L) / (W - L - R)) * (n - 1)))));
   };
-  const tw = 214; const th = 24 + series.length * 15;
+  const shown = series.slice(0, 8);
+  const tw = 214; const th = 24 + shown.length * 15 + (series.length > shown.length ? 14 : 0);
   const tx = hv !== null ? (x(hv) > W / 2 ? x(hv) - tw - 10 : x(hv) + 10) : 0;
+  const zy = y(0);
   return (
     <svg viewBox={'0 0 ' + W + ' ' + H} className="w-full h-auto select-none" onMouseMove={onMove} onMouseLeave={() => setHv(null)}>
       {ticks.map((tv, i) => (
@@ -474,27 +776,48 @@ const LineChart = ({ labels, series, h = 300, fmt }) => {
           <text x={L - 8} y={y(tv) + 4} textAnchor="end" fontSize="11" fill="#7A869A">{compact(tv)}</text>
         </g>
       ))}
-      <line x1={L} x2={W - R} y1={y(0)} y2={y(0)} stroke="#B8C1CF" strokeDasharray="4 3" />
+      <line x1={L} x2={W - R} y1={zy} y2={zy} stroke="#B8C1CF" strokeDasharray="4 3" />
       {xl.map((i) => <text key={i} x={x(i)} y={H - 8} textAnchor="middle" fontSize="11" fill="#7A869A">{f(labels[i])}</text>)}
-      {series.map((s, si) => (
-        <g key={si}>
-          {s.area ? <path d={path(s.values) + ' L' + x(n - 1) + ' ' + y(0) + ' L' + x(0) + ' ' + y(0) + ' Z'} fill={s.color} opacity="0.10" /> : null}
-          <path d={path(s.values)} fill="none" stroke={s.color} strokeWidth={s.bold ? 2.6 : 1.4} strokeLinejoin="round" opacity={s.bold ? 1 : 0.85} />
-        </g>
-      ))}
+      {series.map((s, si) => {
+        if (s.posneg) {
+          const d = path(s.values);
+          const area = d + ' L' + x(n - 1) + ' ' + zy + ' L' + x(0) + ' ' + zy + ' Z';
+          const idp = cid + 'p' + si; const idn = cid + 'n' + si;
+          const sw = s.bold ? 2.6 : 1.4;
+          return (
+            <g key={si}>
+              <defs>
+                <clipPath id={idp}><rect x={L} y={T} width={W - L - R} height={Math.max(0, zy - T)} /></clipPath>
+                <clipPath id={idn}><rect x={L} y={zy} width={W - L - R} height={Math.max(0, H - B - zy)} /></clipPath>
+              </defs>
+              {s.area ? <path d={area} fill={GREEN} opacity="0.14" clipPath={'url(#' + idp + ')'} /> : null}
+              {s.area ? <path d={area} fill={RED} opacity="0.14" clipPath={'url(#' + idn + ')'} /> : null}
+              <path d={d} fill="none" stroke={GREEN} strokeWidth={sw} strokeLinejoin="round" clipPath={'url(#' + idp + ')'} />
+              <path d={d} fill="none" stroke={RED} strokeWidth={sw} strokeLinejoin="round" clipPath={'url(#' + idn + ')'} />
+            </g>
+          );
+        }
+        return (
+          <g key={si}>
+            {s.area ? <path d={path(s.values) + ' L' + x(n - 1) + ' ' + y(0) + ' L' + x(0) + ' ' + y(0) + ' Z'} fill={s.color} opacity="0.10" /> : null}
+            <path d={path(s.values)} fill="none" stroke={s.color} strokeWidth={s.bold ? 2.6 : 1.4} strokeLinejoin="round" opacity={s.bold ? 1 : 0.85} />
+          </g>
+        );
+      })}
       {hv !== null ? (
         <g>
           <line x1={x(hv)} x2={x(hv)} y1={T} y2={H - B} stroke="#94A3B8" />
-          {series.map((s, si) => <circle key={si} cx={x(hv)} cy={y(s.values[hv])} r="3.5" fill={s.color} stroke="#fff" strokeWidth="1.5" />)}
+          {series.map((s, si) => <circle key={si} cx={x(hv)} cy={y(s.values[hv])} r="3.5" fill={s.posneg ? (s.values[hv] >= 0 ? GREEN : RED) : s.color} stroke="#fff" strokeWidth="1.5" />)}
           <rect x={tx} y={T + 4} width={tw} height={th} rx="8" fill={NAVY} opacity="0.96" />
           <text x={tx + 12} y={T + 20} fontSize="11" fill="#9FB0C8">{labels[hv]}</text>
-          {series.map((s, si) => (
+          {shown.map((s, si) => (
             <g key={si}>
-              <circle cx={tx + 16} cy={T + 33 + si * 15} r="3" fill={s.color} />
+              <circle cx={tx + 16} cy={T + 33 + si * 15} r="3" fill={s.posneg ? (s.values[hv] >= 0 ? '#34D399' : '#F87171') : s.color} />
               <text x={tx + 26} y={T + 37 + si * 15} fontSize="11" fill="#fff">{String(s.name).slice(0, 18)}</text>
               <text x={tx + tw - 12} y={T + 37 + si * 15} fontSize="11" fill="#fff" textAnchor="end" fontWeight="600">{inr(s.values[hv])}</text>
             </g>
           ))}
+          {series.length > shown.length ? <text x={tx + 12} y={T + 37 + shown.length * 15} fontSize="10" fill="#9FB0C8">{'+' + (series.length - shown.length) + ' more lines'}</text> : null}
         </g>
       ) : null}
     </svg>
@@ -535,29 +858,151 @@ const MonthCal = ({ ym, dayNet, maxAbs }) => {
 const downloadCsv = (fileName, header, rows) => {
   const q = (v) => '"' + String(v === null || v === undefined ? '' : v).replace(/"/g, '""') + '"';
   const body = [header.map(q).join(',')].concat(rows.map((r) => r.map(q).join(','))).join('\n');
-  const a = document.createElement('a');
-  a.href = URL.createObjectURL(new Blob([body], { type: 'text/csv' }));
-  a.download = fileName;
-  a.click();
+  saveBlob(fileName, new Blob([body], { type: 'text/csv' }));
 };
 
-const TABS = ['Overview', 'Insights', 'Day-wise', 'Calendar', 'Monthly', 'Breakdown', 'Strategies', 'All Trades', 'Day MTM'];
+const TABS = ['Overview', 'Insights', 'Day-wise', 'Calendar', 'Monthly', 'Breakdown', 'Strategies', 'All Trades', 'Day MTM', 'Simulator'];
 const INS_STYLE = { GOOD: 'bg-emerald-50 text-emerald-700 border-emerald-200', WATCH: 'bg-amber-50 text-amber-700 border-amber-200', INFO: 'bg-sky-50 text-sky-700 border-sky-200' };
+
+/* ---------- overall MTM SL / Target simulator tab ---------- */
+const SimTab = ({ A, sl, tp, setSl, setTp }) => {
+  const sim = useMemo(() => simulateOverall(A, sl, tp), [A, sl, tp]);
+  const grid = useMemo(() => {
+    const ds = Object.keys(A.mtmDay);
+    if (!ds.length) return null;
+    const lows = ds.map((d) => Math.min.apply(null, A.mtmDay[d].total));
+    const highs = ds.map((d) => Math.max.apply(null, A.mtmDay[d].total));
+    const bs = Math.max(1000, Math.abs(Math.min(0, Math.min.apply(null, lows))));
+    const bt = Math.max(1000, Math.max(0, Math.max.apply(null, highs)));
+    const nice = (v) => { const stp = v >= 100000 ? 10000 : v >= 20000 ? 5000 : v >= 5000 ? 1000 : 500; return Math.max(stp, Math.round(v / stp) * stp); };
+    const fr = [0.25, 0.4, 0.6, 0.8, 1];
+    const sls = [0].concat(Array.from(new Set(fr.map((q) => nice(bs * q)))).sort((a, b) => a - b));
+    const tps = [0].concat(Array.from(new Set(fr.map((q) => nice(bt * q)))).sort((a, b) => a - b));
+    const cells = sls.map((s) => tps.map((t) => simulateOverall(A, s, t)));
+    let best = -Infinity;
+    cells.forEach((row) => row.forEach((c) => { if (c.net > best) best = c.net; }));
+    return { sls, tps, cells, best };
+  }, [A]);
+
+  if (!A.mtmDays) {
+    return (
+      <Card className="py-14 px-6 text-center text-[13px] text-slate-500">
+        Simulator needs minute-by-minute MTM. No saved strategy has it for this period, so there is nothing to replay. Re-run the backtests (with Day MTM) and save them again.
+      </Card>
+    );
+  }
+  const dNet = sim.net - A.net;
+  const simCsv = () => downloadCsv('Portfolio_MTM_SL_Target_Simulation.csv', ['Date', 'Original net', 'Simulated net', 'Change', 'Exit by', 'Exit at', 'Simulated'], sim.rows.map((r) => [r.date, round2(r.orig), round2(r.net), round2(r.delta), r.hit, r.at, r.sim ? 'yes' : 'no (no minute data)']));
+  return (
+    <div className="space-y-4">
+      <Card className="p-5">
+        <div className="flex flex-wrap items-end gap-4">
+          <div>
+            <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 mb-1">Overall MTM stop-loss (Rs)</div>
+            <input value={sl} onChange={(e) => setSl(e.target.value.replace(/[^0-9.]/g, ''))} placeholder="e.g. 20000" className="w-44 px-3 py-2 text-[13px] rounded-lg border border-slate-300 bg-white outline-none focus:border-indigo-400" />
+          </div>
+          <div>
+            <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 mb-1">Overall MTM target (Rs)</div>
+            <input value={tp} onChange={(e) => setTp(e.target.value.replace(/[^0-9.]/g, ''))} placeholder="e.g. 40000" className="w-44 px-3 py-2 text-[13px] rounded-lg border border-slate-300 bg-white outline-none focus:border-indigo-400" />
+          </div>
+          <button type="button" onClick={() => { setSl(''); setTp(''); }} className="px-3 py-2 text-[12px] font-semibold rounded-lg bg-white border border-slate-300 text-slate-700 hover:bg-slate-100 cursor-pointer">Reset</button>
+          {sim.active ? <button type="button" onClick={simCsv} className="px-3 py-2 text-[12px] font-semibold rounded-lg bg-white border border-slate-300 text-slate-700 hover:bg-slate-100 cursor-pointer">Download simulation CSV</button> : null}
+        </div>
+        <p className="mt-3 text-[11px] text-slate-500 leading-relaxed">
+          Combined portfolio MTM (all strategies together) is replayed minute by minute. The first minute it touches the stop-loss or target, every open trade is closed at that MTM and the remaining trades of that day are skipped. Charges are counted only for trades entered before the exit. Days without minute MTM stay unchanged ({sim.simDays} of {sim.totalDays} day(s) can be simulated).
+        </p>
+      </Card>
+
+      {sim.active ? (
+        <>
+          <div className="grid grid-cols-2 md:grid-cols-4 xl:grid-cols-7 gap-3">
+            <Kpi label="Simulated net" value={inr(sim.net)} t={tone(sim.net)} sub={'Original ' + inr(A.net)} />
+            <Kpi label="Change vs original" value={inr(dNet)} t={tone(dNet)} sub={A.net ? (dNet >= 0 ? '+' : '') + ((100 * dNet) / Math.abs(A.net)).toFixed(1) + '%' : ''} />
+            <Kpi label="Max drawdown" value={inr(sim.maxDd)} t={tone(sim.maxDd)} sub={'Original ' + inr(A.maxDd)} />
+            <Kpi label="Day win rate" value={pct(sim.winRate, 0)} sub={'Original ' + pct(A.dS.winRate, 0)} />
+            <Kpi label="Profit factor (days)" value={sim.pf !== null ? sim.pf.toFixed(2) : INF} sub={'Original ' + (A.dS.pf !== null ? A.dS.pf.toFixed(2) : INF)} />
+            <Kpi label="SL hit days" value={String(sim.slDays)} t={sim.slDays ? 'neg' : ''} />
+            <Kpi label="Target hit days" value={String(sim.tpDays)} t={sim.tpDays ? 'pos' : ''} />
+          </div>
+          <Card>
+            <Title>Equity curve: original vs simulated</Title>
+            <div className="px-3 pb-2">
+              <LineChart labels={A.dates} series={[{ name: 'Original', color: '#94A3B8', values: A.cumC }, { name: 'Simulated', color: NAVY, bold: true, area: true, posneg: true, values: sim.cumSim }]} />
+            </div>
+            <div className="flex flex-wrap gap-4 px-5 pb-4 text-[11px] text-slate-600">
+              <span className="flex items-center gap-1.5"><span className="w-3 h-1 rounded" style={{ background: '#94A3B8' }} />Original</span>
+              <span className="flex items-center gap-1.5"><span className="w-3 h-1 rounded" style={{ background: GREEN }} /><span className="w-3 h-1 rounded -ml-1" style={{ background: RED }} />Simulated (green above 0, red below 0)</span>
+            </div>
+          </Card>
+          <Card>
+            <Title>Day by day result</Title>
+            <div className="overflow-auto max-h-[420px]">
+              <table className="w-full text-[12px]">
+                <thead className="sticky top-0 bg-slate-50 text-slate-500 border-y border-slate-200"><tr><Th>Date</Th><Th right>Original net</Th><Th right>Simulated net</Th><Th right>Change</Th><Th>Exit by</Th><Th>At</Th><Th right>Cumulative</Th></tr></thead>
+                <tbody>
+                  {sim.rows.map((r) => (
+                    <tr key={r.date} className="border-b border-slate-100 hover:bg-slate-50">
+                      <Td>{fmtDate(r.date)}</Td><Td right t={tone(r.orig)}>{inr(r.orig)}</Td><Td right t={tone(r.net)} bold>{inr(r.net)}</Td><Td right t={tone(r.delta)}>{r.delta ? inr(r.delta) : '-'}</Td>
+                      <Td>{r.hit ? (r.hit === 'SL' ? 'Stop-loss' : 'Target') : r.sim ? 'Held to close' : 'No minute data'}</Td><Td>{r.at}</Td><Td right t={tone(r.cum)}>{inr(r.cum)}</Td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </Card>
+        </>
+      ) : null}
+
+      {grid ? (
+        <Card>
+          <Title>Quick sweep: net P&amp;L for different SL / target pairs</Title>
+          <div className="px-5 pb-4 overflow-x-auto">
+            <table className="text-[12px]">
+              <thead>
+                <tr><th className="pr-3 pb-1 text-left text-slate-500 font-semibold">SL \ Target</th>{grid.tps.map((t) => <th key={t} className="px-1 pb-1 text-slate-500 font-semibold">{t ? compact(t) : 'None'}</th>)}</tr>
+              </thead>
+              <tbody>
+                {grid.sls.map((s, ri) => (
+                  <tr key={s}>
+                    <td className="pr-3 py-0.5 font-semibold text-slate-600 whitespace-nowrap">{s ? compact(s) : 'None'}</td>
+                    {grid.tps.map((t, ci) => {
+                      const c = grid.cells[ri][ci];
+                      const isBest = c.net === grid.best;
+                      return (
+                        <td key={t} className="px-1 py-0.5">
+                          <button type="button" title={'Max DD ' + inr(c.maxDd)} onClick={() => { setSl(s ? String(s) : ''); setTp(t ? String(t) : ''); }} className="w-24 h-9 rounded-md font-semibold cursor-pointer border" style={{ background: c.net >= 0 ? 'rgba(31,157,107,0.14)' : 'rgba(214,69,69,0.14)', color: c.net >= 0 ? '#14744F' : '#B42F2F', borderColor: isBest ? NAVY : 'transparent', borderWidth: isBest ? 2 : 1 }}>{compact(c.net)}</button>
+                        </td>
+                      );
+                    })}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            <p className="mt-2 text-[11px] text-slate-400">Click a cell to load that SL / target above. Dark border = best net in this grid. Levels are picked from your own deepest and highest MTM.</p>
+          </div>
+        </Card>
+      ) : null}
+    </div>
+  );
+};
 
 /* ---------- full report (same sections as a single-strategy report) ---------- */
 export const ReportBody = ({ A, strats }) => {
   const [tab, setTab] = useState('Overview');
-  const [showStrat, setShowStrat] = useState(true);
+  const [showStrat, setShowStrat] = useState(A.strats.length <= 6);
   const [daySel, setDaySel] = useState('');
   const [tf, setTf] = useState('all');
+  const [slIn, setSlIn] = useState('');
+  const [tpIn, setTpIn] = useState('');
 
   const mtmDates = useMemo(() => Object.keys(A.mtmDay || {}).sort(), [A]);
+  const estDates = useMemo(() => Object.keys(A.estDay || {}).sort(), [A]);
   const deepest = useMemo(() => {
     let best = null; let bv = Infinity;
     mtmDates.forEach((d) => { const v = Math.min.apply(null, A.mtmDay[d].total); if (v < bv) { bv = v; best = d; } });
     return best;
   }, [A, mtmDates]);
-  const day = daySel && A.mtmDay[daySel] ? daySel : deepest;
+  const day = daySel && (A.mtmDay[daySel] || (A.estDay && A.estDay[daySel])) ? daySel : (deepest || estDates[0] || '');
 
   const calMonths = useMemo(() => Array.from(new Set(A.dates.map((d) => d.slice(0, 7)))).sort(), [A]);
   const calMax = useMemo(() => Math.max(1, ...Object.values(A.calendar).map((v) => Math.abs(v))), [A]);
@@ -567,7 +1012,17 @@ export const ReportBody = ({ A, strats }) => {
   const dStat = A.dS;
   const dayPf = dStat.pf;
 
-  const tradeRows = tf === 'all' ? A.trades : A.trades.filter((r) => String(r.si) === tf);
+  const tradeRows = useMemo(() => (tf === 'all' ? A.trades : A.trades.filter((r) => String(r.si) === tf)), [A, tf]);
+  const dayTot = useMemo(() => {
+    const m = {};
+    tradeRows.forEach((r) => {
+      const k = r.t[T_DATE];
+      const o = m[k] || (m[k] = { n: 0, gross: 0, chg: 0, net: 0 });
+      o.n += 1; o.gross += r.t[T_GROSS]; o.chg += r.t[T_CHG]; o.net += r.t[T_NET];
+    });
+    return m;
+  }, [tradeRows]);
+  const shownRows = tradeRows.slice(0, 1500);
 
   const dayCsv = () => downloadCsv('Portfolio_Daywise.csv',
     ['Date', 'Day', 'DTE', 'Trades', 'Gross', 'Charges', 'Net', 'Cumulative', 'Close-to-close DD', 'Max profit MTM', 'At', 'Max loss MTM', 'At', 'First entry', 'Last exit'],
@@ -575,13 +1030,31 @@ export const ReportBody = ({ A, strats }) => {
   const tradeCsv = () => downloadCsv('Portfolio_Trades.csv',
     ['#', 'Date', 'Strategy', 'Instrument', 'Qty', 'Entry time', 'Entry price', 'Exit time', 'Exit price', 'Exit reason', 'Gross', 'Charges', 'Net', 'Cumulative'],
     A.trades.map((r) => [r.n, r.t[T_DATE], strats[r.si].name, r.t[T_TICK], r.t[T_QTY], r.t[T_ET], r.t[T_EP], r.t[T_XT], r.t[T_XP], r.t[T_REASON], r.t[T_GROSS], r.t[T_CHG], r.t[T_NET], round2(r.cum)]));
+  const dlFull = () => {
+    try { saveBlob('Portfolio_Report_' + A.lo + '_to_' + A.hi + '.xlsx', buildXlsx(fullSheets(A))); } catch (e) { window.alert('Excel export failed: ' + (e.message || e)); }
+  };
+  const dlMtm = () => {
+    try { saveBlob('Portfolio_Daily_MTM_Report_' + A.lo + '_to_' + A.hi + '.xlsx', buildXlsx(mtmSheets(A))); } catch (e) { window.alert('MTM export failed: ' + (e.message || e)); }
+  };
+
+  // KPI helpers (loss-day safe)
+  const pfBox = dayPf !== null ? { v: dayPf.toFixed(2), s: 'Day basis' } : A.tS.pf !== null ? { v: A.tS.pf.toFixed(2), s: 'Trade basis (no losing day)' } : { v: INF, s: 'No losing trade' };
+  const rrBox = dStat.avgLoss ? { v: '1 : ' + (dStat.avgWin / Math.abs(dStat.avgLoss)).toFixed(2), s: 'Day basis' } : A.tS.avgLoss ? { v: '1 : ' + (A.tS.avgWin / Math.abs(A.tS.avgLoss)).toFixed(2), s: 'Trade basis (no losing day)' } : { v: INF, s: 'No losing trade' };
+  const edgeCol = A.edge >= 60 ? '#34D399' : A.edge >= 40 ? '#FBBF24' : '#F87171';
+  const legendShow = showStrat ? A.strats.slice(0, 12) : [];
 
   return (
     <div className="space-y-5 min-w-0">
-      <div className="flex flex-wrap gap-1.5">
-        {TABS.map((t) => (
-          <button key={t} type="button" onClick={() => setTab(t)} className={'px-3.5 py-1.5 rounded-full text-[12px] font-semibold border cursor-pointer transition ' + (tab === t ? 'text-white border-transparent' : 'bg-white text-slate-600 border-slate-300 hover:bg-slate-100')} style={tab === t ? { background: NAVY } : undefined}>{t}</button>
-        ))}
+      <div className="sticky top-0 z-30 -mx-1 px-1 py-2 bg-[#EEF1F6]/90 backdrop-blur flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap gap-1.5 flex-1 min-w-0">
+          {TABS.map((t) => (
+            <button key={t} type="button" onClick={() => setTab(t)} className={'px-3.5 py-1.5 rounded-full text-[12px] font-semibold border cursor-pointer transition ' + (tab === t ? 'text-white border-transparent shadow' : 'bg-white text-slate-600 border-slate-300 hover:bg-slate-100')} style={tab === t ? { background: NAVY } : undefined}>{t}</button>
+          ))}
+        </div>
+        <div className="flex gap-2">
+          <button type="button" onClick={dlFull} className="px-3 py-1.5 text-[12px] font-semibold rounded-lg text-white cursor-pointer active:scale-[0.98]" style={{ background: GREEN }}>Download full report (.xlsx)</button>
+          <button type="button" onClick={dlMtm} className="px-3 py-1.5 text-[12px] font-semibold rounded-lg bg-white border border-slate-300 text-slate-700 hover:bg-slate-100 cursor-pointer">Download MTM report (.xlsx)</button>
+        </div>
       </div>
 
       <div className="text-[12px] text-slate-500">
@@ -590,19 +1063,41 @@ export const ReportBody = ({ A, strats }) => {
 
       {tab === 'Overview' ? (
         <>
-          <div className="rounded-xl px-5 py-3 text-[13px] font-semibold text-white" style={{ background: NAVY }}>
-            {verdict} | Net {inr(A.net)}{A.roc !== null ? ' (' + (A.roc >= 0 ? '+' : '') + A.roc.toFixed(2) + '%)' : ''} | Day win rate {pct(dStat.winRate, 0)} | Profit factor {A.tS.pf !== null ? A.tS.pf.toFixed(2) : 'n/a'} | Max drawdown {inr(A.maxDd)}
+          <div className="rounded-2xl p-5 text-white flex flex-wrap items-center gap-x-8 gap-y-4" style={{ background: 'linear-gradient(120deg,#0B1424 0%,#0F1B2D 50%,#0E3B45 100%)' }}>
+            <div className="min-w-[230px]">
+              <div className="flex items-center gap-2">
+                <span className="text-[10px] tracking-[0.25em] text-slate-400 font-semibold">COMBINED PORTFOLIO</span>
+                <span className={'px-2 py-0.5 rounded-full text-[10px] font-bold ' + (A.net >= 0 ? 'bg-emerald-400/20 text-emerald-300' : 'bg-rose-400/20 text-rose-300')}>{verdict}</span>
+              </div>
+              <div className="mt-1 text-[34px] leading-none font-bold tracking-tight" style={{ color: A.net >= 0 ? '#6EE7B7' : '#FCA5A5' }}>{inr(A.net)}</div>
+              <div className="mt-2 text-[12px] text-slate-300">
+                {A.roc !== null ? (A.roc >= 0 ? '+' : '') + A.roc.toFixed(2) + '% on ' + inr(A.capital) : 'Capital not set'} | Day win {pct(dStat.winRate, 0)} | PF {pfBox.v} | Max DD {inr(A.maxDd)}
+              </div>
+            </div>
+            <div className="hidden md:block flex-1 min-w-[200px]"><Spark vals={A.cumC} color={A.net >= 0 ? '#34D399' : '#F87171'} /></div>
+            <div className="flex items-center gap-3">
+              <Gauge score={A.edge} color={edgeCol} />
+              <div>
+                <div className="text-[10px] tracking-[0.2em] text-slate-400 font-semibold">MDD EDGE SCORE</div>
+                <div className="text-[18px] font-bold" style={{ color: edgeCol }}>{A.edgeGrade}</div>
+                <div className="text-[10px] text-slate-400">out of 100</div>
+              </div>
+            </div>
           </div>
-          <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-3">
-            <Kpi label="Net P&L" value={inr(A.net)} t={tone(A.net)} sub={'Gross ' + inr(A.gross) + ' | Charges ' + inr(A.chg)} />
-            <Kpi label="Win rate (days)" value={pct(dStat.winRate, 0)} sub={dStat.wins + ' of ' + dStat.n + ' days'} />
-            <Kpi label="Profit factor (days)" value={dayPf !== null ? dayPf.toFixed(2) : 'No losing days'} sub="Profit per Rs 1 lost" />
-            <Kpi label="Max drawdown" value={inr(A.maxDd)} t={tone(A.maxDd)} sub={A.ddMin !== null ? 'Longest dip ' + A.ddMin + ' min' : 'Closed-trade basis'} />
-            <Kpi label="Expectancy / day" value={inr(A.expectancyDay)} t={tone(A.expectancyDay)} sub="Average result of one day" />
+
+          <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-5 gap-2.5">
+            <Kpi label="Net P&L" value={inr(A.net)} t={tone(A.net)} sub={'Gross ' + inr(A.gross) + ' | Chg ' + inr(A.chg)} />
             <Kpi label="Return on capital" value={A.roc !== null ? pct(A.roc) : '-'} t={tone(A.roc)} sub={'Capital ' + inr(A.capital)} />
+            <Kpi label="Max drawdown" value={inr(A.maxDd)} t={tone(A.maxDd)} sub={A.ddMin !== null ? 'Longest dip ' + A.ddMin + ' min' : 'Closed-trade basis'} />
+            <Kpi label="MDD edge score" value={A.edge + ' / 100'} t={A.edge >= 60 ? 'pos' : A.edge < 40 ? 'neg' : ''} sub={A.edgeGrade + ' | recovery, PF, win, expectancy, Sharpe'} />
+            <Kpi label="Win rate (days)" value={pct(dStat.winRate, 0)} sub={dStat.wins + ' of ' + dStat.n + ' days'} />
+            <Kpi label="Profit factor" value={pfBox.v} sub={pfBox.s} />
+            <Kpi label="Expectancy / day" value={inr(A.expectancyDay)} t={tone(A.expectancyDay)} sub="Average result of one day" />
+            <Kpi label="Expectancy ratio" value={A.expRatio !== null ? A.expRatio.toFixed(2) : INF} sub={A.expRatio !== null ? 'Per trade / avg loss' : 'No losing trade'} />
+            <Kpi label="Risk : reward" value={rrBox.v} sub={rrBox.s} />
+            <Kpi label="Recovery factor" value={A.recovery !== null ? A.recovery.toFixed(2) : '-'} sub="Net / max drawdown" />
             <Kpi label="Avg win day" value={inr(dStat.avgWin)} t="pos" />
-            <Kpi label="Avg loss day" value={inr(dStat.avgLoss)} t={dStat.avgLoss < 0 ? 'neg' : ''} />
-            <Kpi label="Risk : reward (days)" value={dStat.avgLoss ? '1 : ' + (dStat.avgWin / Math.abs(dStat.avgLoss)).toFixed(2) : 'n/a'} />
+            <Kpi label="Avg loss day" value={dStat.avgLoss ? inr(dStat.avgLoss) : '-'} t={dStat.avgLoss < 0 ? 'neg' : ''} sub={dStat.avgLoss ? '' : 'No losing day'} />
             <Kpi label="Best day (net)" value={inr(A.best.net)} t="pos" sub={fmtDate(A.best.date)} />
             <Kpi label="Worst day (net)" value={inr(A.worst.net)} t={tone(A.worst.net)} sub={fmtDate(A.worst.date)} />
             <Kpi label="Losing days" value={String(dStat.losses)} />
@@ -611,11 +1106,12 @@ export const ReportBody = ({ A, strats }) => {
           <Card>
             <Title right={<label className="flex items-center gap-2 text-[12px] text-slate-600 cursor-pointer"><input type="checkbox" checked={showStrat} onChange={(e) => setShowStrat(e.target.checked)} />Show individual strategies</label>}>Equity curve (daily, net of charges)</Title>
             <div className="px-3 pb-2">
-              <LineChart labels={A.dates} series={[{ name: 'Portfolio', color: NAVY, bold: true, area: true, values: A.cumC }].concat(showStrat ? A.strats.map((s) => ({ name: s.name, color: s.color, values: s.cum })) : [])} />
+              <LineChart labels={A.dates} series={[{ name: 'Portfolio', color: NAVY, bold: true, area: true, posneg: true, values: A.cumC }].concat(showStrat ? A.strats.map((s) => ({ name: s.name, color: s.color, values: s.cum })) : [])} />
             </div>
             <div className="flex flex-wrap gap-4 px-5 pb-4">
-              <span className="flex items-center gap-1.5 text-[11px] text-slate-600"><span className="w-3 h-1 rounded" style={{ background: NAVY }} />Portfolio</span>
-              {showStrat ? A.strats.map((s) => <span key={s.name} className="flex items-center gap-1.5 text-[11px] text-slate-600"><span className="w-3 h-1 rounded" style={{ background: s.color }} />{s.name}</span>) : null}
+              <span className="flex items-center gap-1.5 text-[11px] text-slate-600"><span className="w-3 h-1 rounded" style={{ background: GREEN }} /><span className="w-3 h-1 rounded -ml-1" style={{ background: RED }} />Portfolio (green above 0, red below 0)</span>
+              {legendShow.map((s) => <span key={s.name} className="flex items-center gap-1.5 text-[11px] text-slate-600"><span className="w-3 h-1 rounded" style={{ background: s.color }} />{s.name}</span>)}
+              {showStrat && A.strats.length > 12 ? <span className="text-[11px] text-slate-400">+{A.strats.length - 12} more strategies</span> : null}
             </div>
           </Card>
           <Card>
@@ -636,7 +1132,7 @@ export const ReportBody = ({ A, strats }) => {
               <Row k="Average win (trade)" v={inr(A.tS.avgWin)} t="pos" />
               <Row k="Average loss (trade)" v={inr(A.tS.avgLoss)} t={A.tS.avgLoss < 0 ? 'neg' : ''} />
               <Row k="Expectancy / trade" v={inr(A.tS.n ? A.tS.net / A.tS.n : 0)} />
-              <Row k="Expectancy ratio" v={A.tS.avgLoss ? ((A.tS.net / A.tS.n) / Math.abs(A.tS.avgLoss)).toFixed(2) : '-'} />
+              <Row k="Expectancy ratio" v={A.expRatio !== null ? A.expRatio.toFixed(2) : INF} />
             </Card>
             <Card className="px-5 py-3">
               <h3 className="text-[12px] font-semibold uppercase tracking-wider text-slate-600 mb-1">Days &amp; trades</h3>
@@ -656,14 +1152,16 @@ export const ReportBody = ({ A, strats }) => {
               <Row k="Max drawdown % of capital" v={A.capital ? pct((100 * A.maxDd) / A.capital) : '-'} />
               <Row k="Longest drawdown" v={A.ddMin !== null ? A.ddMin + ' min' : '-'} />
               <Row k="Recovery factor (net / max DD)" v={A.recovery !== null ? A.recovery.toFixed(2) : '-'} />
+              <Row k="MDD edge score" v={A.edge + ' / 100 (' + A.edgeGrade + ')'} />
               <Row k="Risk : reward (trades)" v={A.tS.avgLoss ? '1 : ' + (A.tS.avgWin / Math.abs(A.tS.avgLoss)).toFixed(2) : '-'} />
-              <Row k="Profit factor (trades)" v={A.tS.pf !== null ? A.tS.pf.toFixed(2) : 'n/a'} />
+              <Row k="Profit factor (trades)" v={A.tS.pf !== null ? A.tS.pf.toFixed(2) : INF} />
               <Row k="Sharpe (daily, annualised)" v={A.sharpe !== null ? A.sharpe.toFixed(2) : '-'} />
               <Row k="Sortino" v={A.sortino !== null ? A.sortino.toFixed(2) : '-'} />
               <Row k="DD vs sum of individual" v={A.ddBenefit !== null ? (A.ddBenefit >= 0 ? pct(A.ddBenefit, 0) + ' lower' : pct(-A.ddBenefit, 0) + ' higher') : '-'} t={A.ddBenefit > 0 ? 'pos' : ''} />
               <Row k="Avg strategy correlation" v={A.strats.length > 1 ? A.avgCorr.toFixed(2) : '-'} />
             </Card>
           </div>
+          <p className="text-[11px] text-slate-400">MDD Edge Score (0-100) = 30% recovery factor (net / max drawdown, 5x = full marks) + 25% profit factor (3.0 = full marks) + 20% day win rate + 15% expectancy ratio + 10% Sharpe (4 = full marks). Higher is better.</p>
         </>
       ) : null}
 
@@ -816,14 +1314,14 @@ export const ReportBody = ({ A, strats }) => {
         <>
           <Card>
             <Title>Strategy contribution</Title>
-            <div className="overflow-x-auto">
+            <div className="overflow-auto max-h-[560px]">
               <table className="w-full text-[12px]">
-                <thead className="bg-slate-50 text-slate-500 border-y border-slate-200"><tr><Th>Strategy</Th><Th right>Net P&amp;L</Th><Th>Contribution</Th><Th right>Trades</Th><Th right>Trade win %</Th><Th right>Day win %</Th><Th right>Profit factor</Th><Th right>Max DD</Th><Th right>Margin</Th><Th right>ROI</Th></tr></thead>
+                <thead className="sticky top-0 bg-slate-50 text-slate-500 border-y border-slate-200"><tr><Th>Strategy</Th><Th right>Net P&amp;L</Th><Th>Contribution</Th><Th right>Trades</Th><Th right>Trade win %</Th><Th right>Day win %</Th><Th right>Profit factor</Th><Th right>Max DD</Th><Th right>Margin</Th><Th right>ROI</Th></tr></thead>
                 <tbody>
                   {A.strats.map((s) => {
                     const c = Math.max(-100, Math.min(100, s.contrib));
                     return (
-                      <tr key={s.name} className="border-b border-slate-100">
+                      <tr key={s.name + s.color} className="border-b border-slate-100">
                         <td className="px-3 py-2.5 font-semibold whitespace-nowrap" style={{ color: NAVY }}><span className="inline-block w-2.5 h-2.5 rounded-full mr-2 align-middle" style={{ background: s.color }} />{s.name}</td>
                         <Td right t={tone(s.net)} bold>{inr(s.net)}</Td>
                         <td className="px-3 py-2.5 w-[190px]"><div className="flex items-center gap-2"><div className="flex-1 h-2 rounded bg-slate-100 overflow-hidden"><div className="h-full rounded" style={{ width: Math.abs(c) + '%', background: c >= 0 ? s.color : RED }} /></div><span className="w-12 text-right text-slate-600">{pct(s.contrib, 1)}</span></div></td>
@@ -837,24 +1335,41 @@ export const ReportBody = ({ A, strats }) => {
           </Card>
           <Card>
             <Title>Diversification (daily P&amp;L correlation)</Title>
-            <div className="px-5 pb-4 overflow-x-auto">
-              <table className="text-[11px]">
-                <thead><tr><th />{A.strats.map((s, i) => <th key={i} className="px-2 pb-1 font-semibold text-slate-500">{i + 1}</th>)}</tr></thead>
-                <tbody>
-                  {A.strats.map((a, i) => (
-                    <tr key={i}>
-                      <td className="pr-3 py-0.5 text-slate-600 whitespace-nowrap"><span className="inline-block w-2 h-2 rounded-full mr-1.5" style={{ background: a.color }} />{i + 1}. {String(a.name).slice(0, 30)}</td>
-                      {A.strats.map((b, j) => {
-                        const v = A.corr[i][j];
-                        const bg = i === j ? '#E2E8F0' : v > 0.6 ? 'rgba(214,69,69,0.18)' : v > 0.3 ? 'rgba(245,158,11,0.20)' : 'rgba(31,157,107,0.18)';
-                        return <td key={j} className="w-14 h-8 text-center font-semibold rounded" style={{ background: bg, color: NAVY }}>{v.toFixed(2)}</td>;
-                      })}
-                    </tr>
+            {A.strats.length <= 15 ? (
+              <div className="px-5 pb-4 overflow-x-auto">
+                <table className="text-[11px]">
+                  <thead><tr><th />{A.strats.map((s, i) => <th key={i} className="px-2 pb-1 font-semibold text-slate-500">{i + 1}</th>)}</tr></thead>
+                  <tbody>
+                    {A.strats.map((a, i) => (
+                      <tr key={i}>
+                        <td className="pr-3 py-0.5 text-slate-600 whitespace-nowrap"><span className="inline-block w-2 h-2 rounded-full mr-1.5" style={{ background: a.color }} />{i + 1}. {String(a.name).slice(0, 30)}</td>
+                        {A.strats.map((b, j) => {
+                          const v = A.corr[i][j];
+                          const bg = i === j ? '#E2E8F0' : v > 0.6 ? 'rgba(214,69,69,0.18)' : v > 0.3 ? 'rgba(245,158,11,0.20)' : 'rgba(31,157,107,0.18)';
+                          return <td key={j} className="w-14 h-8 text-center font-semibold rounded" style={{ background: bg, color: NAVY }}>{v.toFixed(2)}</td>;
+                        })}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+                <p className="mt-2 text-[11px] text-slate-400">Green = low correlation (good diversification). Red = strategies move together.</p>
+              </div>
+            ) : (() => {
+              const pairs = [];
+              A.corr.forEach((row, i) => row.forEach((v, j) => { if (j > i) pairs.push({ i, j, v }); }));
+              pairs.sort((a, b) => b.v - a.v);
+              return (
+                <div className="px-5 pb-4">
+                  <p className="text-[11px] text-slate-500 mb-2">With {A.strats.length} strategies a full matrix is too wide. These are the most correlated pairs (they move together, so they add less diversification). Full matrix is in the Excel report.</p>
+                  {pairs.slice(0, 10).map((p) => (
+                    <div key={p.i + '-' + p.j} className="flex items-center justify-between py-1 border-b border-slate-100 text-[12px]">
+                      <span className="text-slate-600 truncate pr-3">{String(A.strats[p.i].name).slice(0, 28)} + {String(A.strats[p.j].name).slice(0, 28)}</span>
+                      <span className="font-semibold" style={{ color: p.v > 0.6 ? RED : NAVY }}>{p.v.toFixed(2)}</span>
+                    </div>
                   ))}
-                </tbody>
-              </table>
-              <p className="mt-2 text-[11px] text-slate-400">Green = low correlation (good diversification). Red = strategies move together.</p>
-            </div>
+                </div>
+              );
+            })()}
           </Card>
         </>
       ) : null}
@@ -863,7 +1378,7 @@ export const ReportBody = ({ A, strats }) => {
         <Card>
           <Title right={
             <div className="flex items-center gap-2">
-              <select value={tf} onChange={(e) => setTf(e.target.value)} className="px-2 py-1.5 text-[12px] rounded-lg border border-slate-300 bg-white">
+              <select value={tf} onChange={(e) => setTf(e.target.value)} className="px-2 py-1.5 text-[12px] rounded-lg border border-slate-300 bg-white max-w-[220px]">
                 <option value="all">All strategies</option>
                 {strats.map((s, i) => <option key={i} value={String(i)}>{s.name}</option>)}
               </select>
@@ -874,26 +1389,40 @@ export const ReportBody = ({ A, strats }) => {
             <table className="w-full text-[12px]">
               <thead className="sticky top-0 bg-slate-50 text-slate-500 border-y border-slate-200"><tr><Th>#</Th><Th>Date</Th><Th>Strategy</Th><Th>Instrument</Th><Th right>Qty</Th><Th>Entry</Th><Th right>Entry price</Th><Th>Exit</Th><Th right>Exit price</Th><Th>Exit reason</Th><Th right>Gross</Th><Th right>Charges</Th><Th right>Net</Th><Th right>Cumulative</Th></tr></thead>
               <tbody>
-                {tradeRows.slice(0, 1500).map((r) => (
-                  <tr key={r.n} className="border-b border-slate-100 hover:bg-slate-50">
-                    <Td>{r.n}</Td><Td>{fmtDate(r.t[T_DATE])}</Td>
-                    <td className="px-3 py-2 whitespace-nowrap"><span className="inline-block w-2 h-2 rounded-full mr-1.5" style={{ background: strats[r.si].color }} />{String(strats[r.si].name).slice(0, 24)}</td>
-                    <Td>{r.t[T_TICK]}</Td><Td right>{r.t[T_QTY]}</Td><Td>{r.t[T_ET]}</Td><Td right>{r.t[T_EP].toFixed(2)}</Td><Td>{r.t[T_XT]}</Td><Td right>{r.t[T_XP].toFixed(2)}</Td><Td>{r.t[T_REASON]}</Td>
-                    <Td right>{inr(r.t[T_GROSS])}</Td><Td right>{inr(r.t[T_CHG])}</Td><Td right t={tone(r.t[T_NET])} bold>{inr(r.t[T_NET])}</Td><Td right>{inr(r.cum)}</Td>
-                  </tr>
-                ))}
+                {shownRows.map((r, i) => {
+                  const nxt = shownRows[i + 1];
+                  const last = !nxt || nxt.t[T_DATE] !== r.t[T_DATE];
+                  const dt = dayTot[r.t[T_DATE]];
+                  return (
+                    <React.Fragment key={r.n}>
+                      <tr className="border-b border-slate-100 hover:bg-slate-50">
+                        <Td>{r.n}</Td><Td>{fmtDate(r.t[T_DATE])}</Td>
+                        <td className="px-3 py-2 whitespace-nowrap"><span className="inline-block w-2 h-2 rounded-full mr-1.5" style={{ background: strats[r.si].color }} />{String(strats[r.si].name).slice(0, 24)}</td>
+                        <Td>{r.t[T_TICK]}</Td><Td right>{r.t[T_QTY]}</Td><Td>{r.t[T_ET]}</Td><Td right>{r.t[T_EP].toFixed(2)}</Td><Td>{r.t[T_XT]}</Td><Td right>{r.t[T_XP].toFixed(2)}</Td><Td>{r.t[T_REASON]}</Td>
+                        <Td right>{inr(r.t[T_GROSS])}</Td><Td right>{inr(r.t[T_CHG])}</Td><Td right t={tone(r.t[T_NET])} bold>{inr(r.t[T_NET])}</Td><Td right>{inr(r.cum)}</Td>
+                      </tr>
+                      {last && dt ? (
+                        <tr className="bg-slate-100 border-b border-slate-200">
+                          <td colSpan={10} className="px-3 py-2 text-[12px] font-bold whitespace-nowrap" style={{ color: NAVY }}>{'Day total | ' + fmtDate(r.t[T_DATE]) + ' | ' + dt.n + ' trades'}</td>
+                          <Td right bold>{inr(dt.gross)}</Td><Td right bold>{inr(dt.chg)}</Td><Td right bold t={tone(dt.net)}>{inr(dt.net)}</Td><Td right bold>{inr(r.cum)}</Td>
+                        </tr>
+                      ) : null}
+                    </React.Fragment>
+                  );
+                })}
               </tbody>
             </table>
           </div>
-          {tradeRows.length > 1500 ? <p className="px-5 py-3 text-[11px] text-slate-400">Showing the first 1,500 of {tradeRows.length} trades. Download the CSV for all.</p> : null}
+          {tradeRows.length > 1500 ? <p className="px-5 py-3 text-[11px] text-slate-400">Showing the first 1,500 of {tradeRows.length} trades. Download the CSV / Excel for all.</p> : null}
         </Card>
       ) : null}
 
       {tab === 'Day MTM' ? (
         !day ? (
-          <Card className="py-14 text-center text-[13px] text-slate-500 px-6">Minute-by-minute MTM data is not available for these saved strategies. Re-run and save them again to capture it.</Card>
+          <Card className="py-14 text-center text-[13px] text-slate-500 px-6">No MTM data for these saved strategies. Re-run and save them again to capture it.</Card>
         ) : (() => {
-          const m = A.mtmDay[day];
+          const isEst = !A.mtmDay[day];
+          const m = isEst ? A.estDay[day] : A.mtmDay[day];
           const hi = Math.max.apply(null, m.total);
           const lo = Math.min.apply(null, m.total);
           let pk = 0; let dd = 0;
@@ -905,39 +1434,55 @@ export const ReportBody = ({ A, strats }) => {
               <div className="flex flex-wrap items-center gap-3">
                 <label className="text-[12px] font-semibold text-slate-600">Pick a day</label>
                 <select value={day} onChange={(e) => setDaySel(e.target.value)} className="px-3 py-1.5 text-[13px] rounded-lg border border-slate-300 bg-white">
-                  {mtmDates.map((d) => <option key={d} value={d}>{fmtDate(d)}</option>)}
+                  {mtmDates.length ? <optgroup label="Minute-by-minute MTM">{mtmDates.map((d) => <option key={d} value={d}>{fmtDate(d)}</option>)}</optgroup> : null}
+                  {estDates.length ? <optgroup label="Estimated (closed-trade steps)">{estDates.map((d) => <option key={d} value={d}>{fmtDate(d) + ' (est.)'}</option>)}</optgroup> : null}
                 </select>
                 <span className="text-[11px] text-slate-400">Opens on the day with the deepest MTM. MTM is before charges.</span>
               </div>
-              <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-3">
-                <Kpi label="Highest MTM" value={inr(hi)} t={tone(hi)} sub={'at ' + m.times[m.total.indexOf(hi)]} />
-                <Kpi label="Lowest MTM" value={inr(lo)} t={tone(lo)} sub={'at ' + m.times[m.total.indexOf(lo)]} />
+              {isEst ? (
+                <div className="bg-amber-50 border border-amber-200 text-amber-800 p-3 rounded-lg text-[12px] leading-relaxed">
+                  Minute-by-minute MTM was not saved for this day{m.names && m.names.length ? ' (missing for: ' + m.names.slice(0, 6).join(', ') + (m.names.length > 6 ? ' +' + (m.names.length - 6) + ' more' : '') + ')' : ''}. This chart is an estimate built from closed trades: it only moves when a trade exits, so real intraday highs and lows are not shown. Drawdown and the SL / target simulator ignore estimated days.
+                </div>
+              ) : null}
+              <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-2.5">
+                <Kpi label={isEst ? 'Highest (est.)' : 'Highest MTM'} value={inr(hi)} t={tone(hi)} sub={'at ' + m.times[m.total.indexOf(hi)]} />
+                <Kpi label={isEst ? 'Lowest (est.)' : 'Lowest MTM'} value={inr(lo)} t={tone(lo)} sub={'at ' + m.times[m.total.indexOf(lo)]} />
                 <Kpi label="Max drawdown (day)" value={inr(dd)} t={tone(dd)} sub="peak to trough" />
                 <Kpi label="MTM at close" value={inr(close)} t={tone(close)} sub="before charges" />
                 <Kpi label="Charges & taxes" value={inr(row ? row.chg : 0)} />
                 <Kpi label="Net P&L" value={inr(row ? row.net : 0)} t={tone(row ? row.net : 0)} sub="after charges" />
               </div>
               <Card>
-                <Title right={<label className="flex items-center gap-2 text-[12px] text-slate-600 cursor-pointer"><input type="checkbox" checked={showStrat} onChange={(e) => setShowStrat(e.target.checked)} />Show individual strategies</label>}>Day MTM, minute by minute</Title>
+                <Title right={<label className="flex items-center gap-2 text-[12px] text-slate-600 cursor-pointer"><input type="checkbox" checked={showStrat} onChange={(e) => setShowStrat(e.target.checked)} />Show individual strategies</label>}>{isEst ? 'Day curve (estimated from closed trades)' : 'Day MTM, minute by minute'}</Title>
                 <div className="px-3 pb-3">
-                  <LineChart labels={m.times} fmt={(s) => s} series={[{ name: 'Portfolio', color: NAVY, bold: true, area: true, values: m.total }].concat(showStrat ? m.lines.map((l) => ({ name: A.strats[l.si].name, color: A.strats[l.si].color, values: l.v })) : [])} />
+                  <LineChart labels={m.times} fmt={(s) => s} series={[{ name: 'Portfolio', color: NAVY, bold: true, area: true, posneg: true, values: m.total }].concat(showStrat ? m.lines.map((l) => ({ name: A.strats[l.si].name, color: A.strats[l.si].color, values: l.v })) : [])} />
                 </div>
+                <div className="px-5 pb-4 text-[11px] text-slate-500 flex items-center gap-1.5"><span className="w-3 h-1 rounded" style={{ background: GREEN }} /><span className="w-3 h-1 rounded -ml-1" style={{ background: RED }} />Portfolio line: green above 0, red below 0</div>
               </Card>
             </>
           );
         })()
       ) : null}
 
+      {tab === 'Simulator' ? <SimTab A={A} sl={slIn} tp={tpIn} setSl={setSlIn} setTp={setTpIn} /> : null}
+
       <p className="text-[11px] text-slate-400">Simulated backtest results. Past performance does not guarantee future results; slippage and liquidity limits are not included. Capital = sum of strategy margins unless you change it.</p>
     </div>
   );
 };
 
-/* ---------- panel (Firestore save / load / select) ---------- */
+/* ---------- panel (Firestore save / load / select / folders) ---------- */
 const PortfolioView = ({ user, result }) => {
   const uid = user && user.uid;
   const [open, setOpen] = useState(false);
   const [runs, setRuns] = useState([]);
+  const [folders, setFolders] = useState([]);
+  const [fsel, setFsel] = useState('all');
+  const [newFolder, setNewFolder] = useState('');
+  const [saveFolder, setSaveFolder] = useState('');
+  const [search, setSearch] = useState('');
+  const [sideHidden, setSideHidden] = useState(false);
+  const [isFs, setIsFs] = useState(false);
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [selected, setSelected] = useState([]);
@@ -952,6 +1497,27 @@ const PortfolioView = ({ user, result }) => {
   const current = useMemo(() => buildRun(result), [result]);
   useEffect(() => { if (current) setName(current.summary.defaultName); }, [current]);
 
+  // one scrollbar only: lock the page behind the panel
+  useEffect(() => {
+    if (!open) return undefined;
+    const b = document.body.style.overflow;
+    const h = document.documentElement.style.overflow;
+    document.body.style.overflow = 'hidden';
+    document.documentElement.style.overflow = 'hidden';
+    return () => { document.body.style.overflow = b; document.documentElement.style.overflow = h; };
+  }, [open]);
+  useEffect(() => {
+    const on = () => setIsFs(!!document.fullscreenElement);
+    document.addEventListener('fullscreenchange', on);
+    return () => document.removeEventListener('fullscreenchange', on);
+  }, []);
+  const toggleFs = () => {
+    try {
+      if (document.fullscreenElement) document.exitFullscreen();
+      else document.documentElement.requestFullscreen();
+    } catch (e) { /* ignore */ }
+  };
+
   const load = async () => {
     if (!uid) return;
     setLoading(true);
@@ -965,6 +1531,15 @@ const PortfolioView = ({ user, result }) => {
     } catch (e) {
       setErr('Could not load the portfolio: ' + (e.message || e));
     }
+    try {
+      const fs = await getDocs(collection(db, 'users', uid, 'portfolio_folders'));
+      const fa = [];
+      fs.forEach((d) => fa.push({ id: d.id, ...d.data() }));
+      fa.sort((a, b) => String(a.name).localeCompare(String(b.name)));
+      setFolders(fa);
+    } catch (e) {
+      setErr((p) => p || 'Could not load folders: ' + (e.message || e));
+    }
     setLoading(false);
   };
   useEffect(() => { if (open) load(); /* eslint-disable-next-line */ }, [open, uid]);
@@ -973,10 +1548,14 @@ const PortfolioView = ({ user, result }) => {
   const savedRun = current && current.summary.recordId ? runs.find((r) => r.id === docId) : null;
   const upToDate = !!savedRun && (savedRun.version || 1) >= 2;
 
+  useEffect(() => { if (savedRun) setSaveFolder(savedRun.folder || ''); }, [savedRun && savedRun.id]); // eslint-disable-line
+  useEffect(() => { if (fsel !== 'all' && fsel !== 'none') setSaveFolder(fsel); }, [fsel]);
+
   const save = async () => {
     if (!current || !uid) return;
     setSaving(true); setErr(''); setMsg('');
     try {
+      if (!savedRun && runs.length >= MAX_SAVED) throw new Error('You already have ' + MAX_SAVED + ' saved strategies. Remove one to save a new one.');
       const raw = JSON.stringify(current.payload);
       const packed = await gzip(raw);
       const chunks = [];
@@ -988,7 +1567,7 @@ const PortfolioView = ({ user, result }) => {
       const batch = writeBatch(db);
       old.forEach((d) => { if (!ids.includes(d.id)) batch.delete(d.ref); });
       const { defaultName, ...rest } = current.summary;
-      batch.set(doc(db, ...base), { ...rest, name: (name || '').trim() || defaultName, version: 2, chunks: chunks.length, savedAt: serverTimestamp() });
+      batch.set(doc(db, ...base), { ...rest, name: (name || '').trim() || defaultName, folder: saveFolder || '', version: 2, chunks: chunks.length, savedAt: serverTimestamp() });
       chunks.forEach((c, i) => batch.set(doc(db, ...base, 'parts', ids[i]), { i, data: c }));
       await batch.commit();
       setFull((f) => { const n = { ...f }; delete n[docId]; return n; });
@@ -1013,6 +1592,52 @@ const PortfolioView = ({ user, result }) => {
       setRuns((r) => r.filter((x) => x.id !== id));
     } catch (e) {
       setErr('Delete failed: ' + (e.message || e));
+    }
+  };
+
+  const createFolder = async () => {
+    const nm = newFolder.trim().slice(0, 40);
+    if (!nm || !uid) return;
+    if (folders.some((f) => String(f.name).toLowerCase() === nm.toLowerCase())) { setErr('Folder already exists: ' + nm); return; }
+    if (folders.length >= MAX_FOLDERS) { setErr('Maximum ' + MAX_FOLDERS + ' folders.'); return; }
+    try {
+      const ref = doc(collection(db, 'users', uid, 'portfolio_folders'));
+      const b = writeBatch(db);
+      b.set(ref, { name: nm, createdAt: serverTimestamp() });
+      await b.commit();
+      setFolders((f) => f.concat([{ id: ref.id, name: nm }]).sort((a, c) => String(a.name).localeCompare(String(c.name))));
+      setNewFolder('');
+      setFsel(ref.id);
+      setErr('');
+    } catch (e) {
+      setErr('Could not create folder: ' + (e.message || e));
+    }
+  };
+
+  const removeFolder = async (f) => {
+    if (!window.confirm('Delete folder "' + f.name + '"? Strategies inside are NOT deleted; they move to Unfiled.')) return;
+    try {
+      const b = writeBatch(db);
+      runs.filter((r) => r.folder === f.id).forEach((r) => b.update(doc(db, 'users', uid, 'portfolio_runs', r.id), { folder: '' }));
+      b.delete(doc(db, 'users', uid, 'portfolio_folders', f.id));
+      await b.commit();
+      setFolders((x) => x.filter((y) => y.id !== f.id));
+      setRuns((rs) => rs.map((r) => (r.folder === f.id ? { ...r, folder: '' } : r)));
+      if (fsel === f.id) setFsel('all');
+      if (saveFolder === f.id) setSaveFolder('');
+    } catch (e) {
+      setErr('Could not delete folder: ' + (e.message || e));
+    }
+  };
+
+  const moveRun = async (id, fid) => {
+    try {
+      const b = writeBatch(db);
+      b.update(doc(db, 'users', uid, 'portfolio_runs', id), { folder: fid });
+      await b.commit();
+      setRuns((rs) => rs.map((r) => (r.id === id ? { ...r, folder: fid } : r)));
+    } catch (e) {
+      setErr('Could not move strategy: ' + (e.message || e));
     }
   };
 
@@ -1044,10 +1669,18 @@ const PortfolioView = ({ user, result }) => {
   const legacy = chosen.filter((r) => (r.version || 1) < 2);
   const pending = chosen.filter((r) => (r.version || 1) >= 2 && !full[r.id]);
   const ready = chosen.map((r, i) => ({ r, i })).filter((x) => (x.r.version || 1) >= 2 && full[x.r.id]);
-  const strats = ready.map((x) => ({ name: x.r.name, color: COLORS[x.i % COLORS.length], margin: x.r.margin, trades: full[x.r.id].trades || [], mtm: full[x.r.id].mtm || {} }));
+  const strats = ready.map((x) => ({ name: x.r.name, color: strategyColor(x.i), margin: x.r.margin, trades: full[x.r.id].trades || [], mtm: full[x.r.id].mtm || {} }));
   const A = useMemo(() => (strats.length >= MIN_S && !pending.length ? analyze(strats, common, Number(capInput) || 0) : null), [full, selected, runs, common, capInput]); // eslint-disable-line
 
+  const counts = {};
+  runs.forEach((r) => { const k = r.folder || ''; counts[k] = (counts[k] || 0) + 1; });
+  const q = search.trim().toLowerCase();
+  const shown = runs.filter((r) => (fsel === 'all' || (fsel === 'none' ? !r.folder : r.folder === fsel)) && (!q || (String(r.name) + ' ' + String(r.ticker)).toLowerCase().includes(q)));
+  const selectShown = () => setSelected(shown.filter((r) => (r.version || 1) >= 2).slice(0, MAX_S).map((r) => r.id));
+
   const pill = 'px-2 py-0.5 text-[11px] font-semibold rounded-md border ';
+  const folderTabs = [{ id: 'all', name: 'All strategies', n: runs.length }, { id: 'none', name: 'Unfiled', n: counts[''] || 0 }].concat(folders.map((f) => ({ id: f.id, name: f.name, n: counts[f.id] || 0, real: f })));
+  const iconBtn = 'flex items-center gap-2 px-3 py-2 rounded-lg text-[12px] font-semibold border border-white/20 text-white hover:bg-white/10 cursor-pointer transition';
 
   return (
     <>
@@ -1058,87 +1691,148 @@ const PortfolioView = ({ user, result }) => {
       </button>
 
       {open ? (
-        <div className="fixed inset-0 z-[998] bg-[#F4F5F7] overflow-y-auto">
-          <div className="max-w-[1600px] mx-auto px-4 md:px-8 pb-12">
-            <div className="sticky top-0 z-40 flex items-center justify-between py-4 mb-5 bg-[#F4F5F7]/90 backdrop-blur-md border-b border-slate-200">
-              <div>
-                <h1 className="text-xl md:text-2xl font-semibold tracking-tight" style={{ color: NAVY }}>My Portfolio</h1>
-                <p className="text-xs md:text-sm text-slate-500 mt-0.5">Save backtests, pick {MIN_S} to {MAX_S}, and get a full combined report instantly. Free, no extra credits.</p>
+        <div className="fixed inset-0 z-[998] flex flex-col bg-[#EEF1F6]">
+          <header className="shrink-0 text-white" style={{ background: 'linear-gradient(100deg,#0B1424 0%,#0F1B2D 45%,#10304A 100%)' }}>
+            <div className="flex items-center gap-4 px-4 md:px-6 h-16">
+              <AlgoLogo />
+              <div className="leading-none">
+                <div className="text-[19px] font-bold tracking-tight">Algo<span style={{ color: '#34D399' }}>Say</span></div>
+                <div className="mt-1 text-[9px] tracking-[0.3em] text-slate-400 font-semibold">PORTFOLIO LAB</div>
               </div>
-              <button type="button" onClick={() => setOpen(false)} aria-label="Close" className="p-2 rounded-lg text-slate-600 bg-white border border-slate-300 hover:bg-slate-100 cursor-pointer">
-                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.25" strokeLinecap="round" strokeLinejoin="round"><path d="M18 6L6 18M6 6l12 12" /></svg>
-              </button>
+              <div className="hidden md:block mx-2 h-8 w-px bg-white/15" />
+              <div className="hidden md:block">
+                <div className="text-[15px] font-semibold">My Portfolio</div>
+                <div className="text-[11px] text-slate-400">Save, group in folders, combine up to {MAX_S} strategies, simulate overall MTM SL / target</div>
+              </div>
+              <div className="ml-auto flex items-center gap-2">
+                <button type="button" onClick={() => setSideHidden((v) => !v)} className={iconBtn} title="Show or hide the saved strategies column">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="4" width="18" height="16" rx="2" /><path d="M9 4v16" /></svg>
+                  <span className="hidden sm:inline">{sideHidden ? 'Show strategies' : 'Hide strategies'}</span>
+                </button>
+                <button type="button" onClick={toggleFs} className={iconBtn} title="Browser full screen">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M8 3H5a2 2 0 0 0-2 2v3M16 3h3a2 2 0 0 1 2 2v3M8 21H5a2 2 0 0 1-2-2v-3M16 21h3a2 2 0 0 0 2-2v-3" /></svg>
+                  <span className="hidden sm:inline">{isFs ? 'Exit full screen' : 'Full screen'}</span>
+                </button>
+                <button type="button" onClick={() => setOpen(false)} aria-label="Close" className="p-2 rounded-lg border border-white/20 text-white hover:bg-white/10 cursor-pointer">
+                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.25" strokeLinecap="round" strokeLinejoin="round"><path d="M18 6L6 18M6 6l12 12" /></svg>
+                </button>
+              </div>
             </div>
+            <div className="h-[3px]" style={{ background: 'linear-gradient(90deg,#34D399,#38BDF8,#8B5CF6)' }} />
+          </header>
 
-            <div className="grid grid-cols-1 lg:grid-cols-[360px_1fr] gap-5 items-start">
-              <div className="space-y-4 lg:sticky lg:top-24">
-                <Card className="p-4">
-                  <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 mb-2">Latest backtest</div>
-                  {current ? (
-                    <div>
-                      <div className="flex flex-wrap gap-1.5 mb-2">
-                        <span className={pill + 'bg-sky-50 text-sky-700 border-sky-200'}>{current.summary.ticker}</span>
-                        {current.summary.timeframe ? <span className={pill + 'bg-violet-50 text-violet-700 border-violet-200'}>{current.summary.timeframe}</span> : null}
-                        <span className={pill + 'bg-emerald-50 text-emerald-700 border-emerald-200'}>{current.summary.days} days</span>
-                        <span className={pill + 'bg-slate-50 text-slate-600 border-slate-200'}>{current.summary.tradesCount} trades</span>
-                      </div>
-                      <div className="text-[12px] text-slate-500">{current.summary.start} to {current.summary.end}</div>
-                      <div className="text-[15px] font-semibold mt-1" style={{ color: current.summary.totalPnl >= 0 ? GREEN : RED }}>{inr(current.summary.totalPnl)}</div>
-                      <div className="text-[11px] mt-1" style={{ color: current.summary.mtmDays ? '#047857' : '#B45309' }}>{current.summary.mtmDays ? 'Minute MTM captured for ' + current.summary.mtmDays + ' day(s)' : 'No minute MTM in this result (drawdown will use closed trades)'}</div>
-                      {upToDate ? (
-                        <div className="mt-3 text-[12px] font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-lg px-3 py-2">Already saved in portfolio</div>
-                      ) : (
-                        <>
-                          <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Strategy name" className="w-full mt-3 mb-2 px-3 py-2 text-[13px] rounded-lg border border-slate-300 bg-white outline-none focus:border-indigo-400" />
-                          <button type="button" disabled={saving} onClick={save} className="w-full py-2.5 rounded-lg text-white text-[13px] font-semibold cursor-pointer active:scale-[0.99] disabled:opacity-60" style={{ background: NAVY }}>{saving ? 'Saving...' : savedRun ? 'Update saved copy (full detail)' : 'Save to portfolio'}</button>
-                        </>
-                      )}
-                    </div>
-                  ) : (
-                    <p className="text-[12px] text-slate-500 leading-relaxed">Run a backtest first. When the result appears you can save it here.</p>
-                  )}
-                  {msg ? <div className="mt-2 text-[12px] font-medium text-emerald-700">{msg}</div> : null}
-                </Card>
-
-                <Card>
-                  <Title>{'Saved strategies (' + selected.length + '/' + MAX_S + ' selected)'}</Title>
-                  <div className="px-3 pb-3 space-y-2 max-h-[420px] overflow-y-auto">
-                    {loading ? <p className="px-2 pb-2 text-[12px] text-slate-500">Loading...</p> : null}
-                    {!loading && runs.length === 0 ? <p className="px-2 pb-2 text-[12px] text-slate-500">Nothing saved yet.</p> : null}
-                    {runs.map((r) => {
-                      const on = selected.includes(r.id);
-                      const idx = selected.indexOf(r.id);
-                      const old = (r.version || 1) < 2;
-                      return (
-                        <div key={r.id} onClick={() => toggle(r.id)} className={'flex items-start gap-3 p-3 rounded-lg border cursor-pointer transition ' + (on ? 'border-indigo-400 bg-indigo-50/50' : 'border-slate-200 hover:border-slate-300 bg-white')}>
-                          <div className="mt-0.5 w-5 h-5 shrink-0 rounded-md flex items-center justify-center text-[11px] font-bold text-white" style={{ background: on ? COLORS[idx % COLORS.length] : '#E2E8F0' }}>{on ? idx + 1 : ''}</div>
-                          <div className="flex-1 min-w-0">
-                            <div className="text-[13px] font-semibold truncate" style={{ color: NAVY }}>{r.name}</div>
-                            <div className="text-[11px] text-slate-500 truncate">{r.ticker} | {r.start} to {r.end}</div>
-                            <div className="flex items-center gap-2">
-                              <span className="text-[11px] font-semibold" style={{ color: num(r.totalPnl) >= 0 ? GREEN : RED }}>{inr(num(r.totalPnl))}</span>
-                              {old ? <span className="text-[10px] font-semibold text-amber-700 bg-amber-50 border border-amber-200 rounded px-1.5">old format</span> : null}
-                            </div>
-                          </div>
-                          <button type="button" onClick={(e) => { e.stopPropagation(); remove(r.id); }} className="p-1 text-slate-400 hover:text-rose-600 cursor-pointer" title="Remove">
-                            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round"><path d="M18 6L6 18M6 6l12 12" /></svg>
-                          </button>
+          <div className="flex flex-1 min-h-0">
+            {!sideHidden ? (
+              <aside className="w-full lg:w-[350px] shrink-0 overflow-y-auto border-r border-slate-200 bg-[#F6F8FB] relative">
+                <div className="p-4 space-y-4">
+                  <Card className="p-4">
+                    <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 mb-2">Latest backtest</div>
+                    {current ? (
+                      <div>
+                        <div className="flex flex-wrap gap-1.5 mb-2">
+                          <span className={pill + 'bg-sky-50 text-sky-700 border-sky-200'}>{current.summary.ticker}</span>
+                          {current.summary.timeframe ? <span className={pill + 'bg-violet-50 text-violet-700 border-violet-200'}>{current.summary.timeframe}</span> : null}
+                          <span className={pill + 'bg-emerald-50 text-emerald-700 border-emerald-200'}>{current.summary.days} days</span>
+                          <span className={pill + 'bg-slate-50 text-slate-600 border-slate-200'}>{current.summary.tradesCount} trades</span>
                         </div>
-                      );
-                    })}
-                  </div>
-                </Card>
+                        <div className="text-[12px] text-slate-500">{current.summary.start} to {current.summary.end}</div>
+                        <div className="text-[15px] font-semibold mt-1" style={{ color: current.summary.totalPnl >= 0 ? GREEN : RED }}>{inr(current.summary.totalPnl)}</div>
+                        <div className="text-[11px] mt-1" style={{ color: current.summary.mtmDays ? '#047857' : '#B45309' }}>{current.summary.mtmDays ? 'Minute MTM captured for ' + current.summary.mtmDays + ' of ' + current.summary.days + ' day(s)' : 'No minute MTM in this result (drawdown will use closed trades)'}</div>
+                        {upToDate ? (
+                          <div className="mt-3 text-[12px] font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-lg px-3 py-2">Already saved in portfolio</div>
+                        ) : (
+                          <>
+                            <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Strategy name" className="w-full mt-3 mb-2 px-3 py-2 text-[13px] rounded-lg border border-slate-300 bg-white outline-none focus:border-indigo-400" />
+                            <select value={saveFolder} onChange={(e) => setSaveFolder(e.target.value)} className="w-full mb-2 px-3 py-2 text-[13px] rounded-lg border border-slate-300 bg-white">
+                              <option value="">Save in: Unfiled</option>
+                              {folders.map((f) => <option key={f.id} value={f.id}>{'Save in: ' + f.name}</option>)}
+                            </select>
+                            <button type="button" disabled={saving} onClick={save} className="w-full py-2.5 rounded-lg text-white text-[13px] font-semibold cursor-pointer active:scale-[0.99] disabled:opacity-60" style={{ background: NAVY }}>{saving ? 'Saving...' : savedRun ? 'Update saved copy (full detail)' : 'Save to portfolio'}</button>
+                          </>
+                        )}
+                      </div>
+                    ) : (
+                      <p className="text-[12px] text-slate-500 leading-relaxed">Run a backtest first. When the result appears you can save it here.</p>
+                    )}
+                    {msg ? <div className="mt-2 text-[12px] font-medium text-emerald-700">{msg}</div> : null}
+                  </Card>
 
-                <Card className="p-4 space-y-3">
-                  <label className="flex items-center gap-2 text-[12px] font-semibold text-slate-700 cursor-pointer"><input type="checkbox" checked={common} onChange={(e) => setCommon(e.target.checked)} />Common period only</label>
-                  <div>
-                    <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 mb-1">Capital for ROI (optional)</div>
-                    <input value={capInput} onChange={(e) => setCapInput(e.target.value.replace(/[^0-9.]/g, ''))} placeholder="Default = sum of strategy margins" className="w-full px-3 py-2 text-[13px] rounded-lg border border-slate-300 bg-white outline-none focus:border-indigo-400" />
-                  </div>
-                </Card>
-              </div>
+                  <Card>
+                    <Title right={<span className="text-[11px] font-semibold text-slate-400">{runs.length}/{MAX_SAVED} saved</span>}>Folders</Title>
+                    <div className="px-3 pb-3 space-y-1.5">
+                      {folderTabs.map((f) => (
+                        <div key={f.id} onClick={() => setFsel(f.id)} className={'flex items-center gap-2 px-2.5 py-1.5 rounded-lg cursor-pointer text-[12px] font-semibold border transition ' + (fsel === f.id ? 'text-white border-transparent' : 'bg-white text-slate-700 border-slate-200 hover:border-slate-300')} style={fsel === f.id ? { background: NAVY } : undefined}>
+                          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" /></svg>
+                          <span className="flex-1 truncate">{f.name}</span>
+                          <span className={'px-1.5 rounded text-[10px] ' + (fsel === f.id ? 'bg-white/20' : 'bg-slate-100 text-slate-500')}>{f.n}</span>
+                          {f.real ? <button type="button" title="Delete folder (strategies stay)" onClick={(e) => { e.stopPropagation(); removeFolder(f.real); }} className="opacity-60 hover:opacity-100 cursor-pointer"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round"><path d="M18 6L6 18M6 6l12 12" /></svg></button> : null}
+                        </div>
+                      ))}
+                      <div className="flex gap-2 pt-1">
+                        <input value={newFolder} onChange={(e) => setNewFolder(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') createFolder(); }} placeholder="New folder name" className="flex-1 min-w-0 px-3 py-1.5 text-[12px] rounded-lg border border-slate-300 bg-white outline-none focus:border-indigo-400" />
+                        <button type="button" onClick={createFolder} className="px-3 py-1.5 text-[12px] font-semibold rounded-lg text-white cursor-pointer" style={{ background: GREEN }}>Add</button>
+                      </div>
+                    </div>
+                  </Card>
 
-              <div className="space-y-5 min-w-0">
+                  <Card>
+                    <Title>{'Strategies (' + selected.length + '/' + MAX_S + ' selected)'}</Title>
+                    <div className="px-3 pb-3 space-y-2">
+                      <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search name or ticker" className="w-full px-3 py-1.5 text-[12px] rounded-lg border border-slate-300 bg-white outline-none focus:border-indigo-400" />
+                      <div className="flex gap-2">
+                        <button type="button" onClick={selectShown} className="flex-1 px-2 py-1.5 text-[11px] font-semibold rounded-lg bg-white border border-slate-300 text-slate-700 hover:bg-slate-100 cursor-pointer">Select all in this view</button>
+                        <button type="button" onClick={() => setSelected([])} className="px-3 py-1.5 text-[11px] font-semibold rounded-lg bg-white border border-slate-300 text-slate-700 hover:bg-slate-100 cursor-pointer">Clear</button>
+                      </div>
+                      <div className="space-y-2 max-h-[46vh] overflow-y-auto pr-0.5">
+                        {loading ? <p className="px-2 pb-2 text-[12px] text-slate-500">Loading...</p> : null}
+                        {!loading && shown.length === 0 ? <p className="px-2 pb-2 text-[12px] text-slate-500">{runs.length === 0 ? 'Nothing saved yet.' : 'No strategies in this view.'}</p> : null}
+                        {shown.map((r) => {
+                          const on = selected.includes(r.id);
+                          const idx = selected.indexOf(r.id);
+                          const old = (r.version || 1) < 2;
+                          return (
+                            <div key={r.id} onClick={() => toggle(r.id)} className={'flex items-start gap-3 p-3 rounded-lg border cursor-pointer transition ' + (on ? 'border-indigo-400 bg-indigo-50/50' : 'border-slate-200 hover:border-slate-300 bg-white')}>
+                              <div className="mt-0.5 w-5 h-5 shrink-0 rounded-md flex items-center justify-center text-[10px] font-bold text-white" style={{ background: on ? strategyColor(idx) : '#E2E8F0' }}>{on ? idx + 1 : ''}</div>
+                              <div className="flex-1 min-w-0">
+                                <div className="text-[13px] font-semibold truncate" style={{ color: NAVY }}>{r.name}</div>
+                                <div className="text-[11px] text-slate-500 truncate">{r.ticker} | {r.start} to {r.end}</div>
+                                <div className="flex items-center gap-2">
+                                  <span className="text-[11px] font-semibold" style={{ color: num(r.totalPnl) >= 0 ? GREEN : RED }}>{inr(num(r.totalPnl))}</span>
+                                  {old ? <span className="text-[10px] font-semibold text-amber-700 bg-amber-50 border border-amber-200 rounded px-1.5">old format</span> : null}
+                                </div>
+                                <select value={r.folder || ''} onClick={(e) => e.stopPropagation()} onChange={(e) => moveRun(r.id, e.target.value)} className="mt-1.5 w-full px-2 py-1 text-[11px] rounded-md border border-slate-200 bg-white text-slate-600">
+                                  <option value="">Unfiled</option>
+                                  {folders.map((f) => <option key={f.id} value={f.id}>{f.name}</option>)}
+                                </select>
+                              </div>
+                              <button type="button" onClick={(e) => { e.stopPropagation(); remove(r.id); }} className="p-1 text-slate-400 hover:text-rose-600 cursor-pointer" title="Remove">
+                                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round"><path d="M18 6L6 18M6 6l12 12" /></svg>
+                              </button>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  </Card>
+
+                  <Card className="p-4 space-y-3">
+                    <label className="flex items-center gap-2 text-[12px] font-semibold text-slate-700 cursor-pointer"><input type="checkbox" checked={common} onChange={(e) => setCommon(e.target.checked)} />Common period only</label>
+                    <div>
+                      <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 mb-1">Capital for ROI (optional)</div>
+                      <input value={capInput} onChange={(e) => setCapInput(e.target.value.replace(/[^0-9.]/g, ''))} placeholder="Default = sum of strategy margins" className="w-full px-3 py-2 text-[13px] rounded-lg border border-slate-300 bg-white outline-none focus:border-indigo-400" />
+                    </div>
+                  </Card>
+                </div>
+                {selected.length >= MIN_S ? (
+                  <div className="sticky bottom-0 p-3 bg-gradient-to-t from-[#F6F8FB] via-[#F6F8FB] to-transparent">
+                    <button type="button" onClick={() => setSideHidden(true)} className="w-full py-2.5 rounded-lg text-white text-[13px] font-semibold cursor-pointer shadow-lg active:scale-[0.99]" style={{ background: 'linear-gradient(90deg,#0F1B2D,#10445A)' }}>View report full screen</button>
+                  </div>
+                ) : null}
+              </aside>
+            ) : null}
+
+            <main className="flex-1 min-w-0 overflow-y-auto">
+              <div className="max-w-[1700px] mx-auto px-4 md:px-8 py-4 pb-12 space-y-5">
                 {err ? <div className="bg-[#FDECEC] text-[#B42F2F] p-3 rounded-lg border border-[#F5C2C2] text-[13px] font-semibold break-words">{err}</div> : null}
                 {legacy.length ? (
                   <div className="bg-amber-50 border border-amber-200 text-amber-800 p-3 rounded-lg text-[12px] leading-relaxed">
@@ -1148,8 +1842,9 @@ const PortfolioView = ({ user, result }) => {
 
                 {selected.length < MIN_S ? (
                   <Card className="flex flex-col items-center justify-center text-center py-24 px-6">
-                    <div className="text-[16px] font-semibold" style={{ color: NAVY }}>Combined report appears here</div>
-                    <p className="text-[13px] text-slate-500 mt-1 max-w-md">Tick {MIN_S} to {MAX_S} saved strategies on the left. The report updates instantly.</p>
+                    <AlgoLogo size={54} />
+                    <div className="text-[18px] font-semibold mt-4" style={{ color: NAVY }}>Combined report appears here</div>
+                    <p className="text-[13px] text-slate-500 mt-1 max-w-md">Tick {MIN_S} to {MAX_S} saved strategies on the left (use folders to keep them neat). The report updates instantly. Free, no extra credits.</p>
                   </Card>
                 ) : pending.length ? (
                   <Card className="flex flex-col items-center justify-center py-24">
@@ -1164,7 +1859,7 @@ const PortfolioView = ({ user, result }) => {
                   <ReportBody A={A} strats={A.strats} />
                 )}
               </div>
-            </div>
+            </main>
           </div>
         </div>
       ) : null}
