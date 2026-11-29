@@ -1215,10 +1215,43 @@ export const ReportBody = ({ A, strats }) => {
   const tradeCsv = () => downloadCsv('Portfolio_Trades.csv',
     ['#', 'Date', 'Strategy', 'Instrument', 'Qty', 'Entry time', 'Entry price', 'Exit time', 'Exit price', 'Exit reason', 'Gross', 'Charges', 'Net', 'Cumulative'],
     A.trades.map((r) => [r.n, r.t[T_DATE], strats[r.si].name, r.t[T_TICK], r.t[T_QTY], r.t[T_ET], r.t[T_EP], r.t[T_XT], r.t[T_XP], r.t[T_REASON], r.t[T_GROSS], r.t[T_CHG], r.t[T_NET], round2(r.cum)]));
-  const dlFull = () => {
+  // PORTFOLIO_PRO_V2: Excel comes from the backend (same engine as the single-strategy report); old local export is the fallback
+  const PF_API = process.env.REACT_APP_API_URL || 'https://algosay-backend.onrender.com';
+  const pfPayload = () => {
+    const mtm = {};
+    const putMtm = (src, est) => Object.keys(src || {}).forEach((d) => {
+      const m = src[d];
+      if (!m || !m.times || !m.total) return;
+      mtm[d] = { est, times: m.times, total: m.total, lines: (m.lines || []).map((l) => ({ name: (A.strats[l.si] || {}).name || String(l.si), v: l.v })) };
+    });
+    putMtm(A.estDay, true);
+    putMtm(A.mtmDay, false);
+    return {
+      period: [fmtDate(A.lo), fmtDate(A.hi)],
+      capital: A.capital,
+      strategies: A.strats.map((s) => ({ name: s.name, net: s.net, contrib: s.contrib, trades: s.trades, tradeWinRate: s.tradeWinRate, dayWinRate: s.dayWinRate, pf: s.pf, dd: s.dd, margin: s.margin, roi: s.roi })),
+      corr: A.strats.length <= 40 ? A.corr : null,
+      days: A.days.map((r) => ({ date: r.date, dow: DOW[dowOf(r.date)].slice(0, 3), dte: r.dte, trades: r.trades, gross: r.gross, chg: r.chg, net: r.net })),
+      trades: A.trades.map((r) => ({ n: r.n, si: r.si, strategy: (A.strats[r.si] || {}).name, date: r.t[T_DATE], ticker: r.t[T_TICK], qty: r.t[T_QTY], et: r.t[T_ET], ep: r.t[T_EP], xt: r.t[T_XT], xp: r.t[T_XP], reason: r.t[T_REASON], gross: r.t[T_GROSS], chg: r.t[T_CHG], net: r.t[T_NET] })),
+      mtm,
+    };
+  };
+  const pfDownload = async (path, fileName, localFn, what) => {
+    try {
+      const res = await fetch(PF_API + path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(pfPayload()) });
+      if (!res.ok) throw new Error('server ' + res.status);
+      saveBlob(fileName, await res.blob());
+    } catch (e) {
+      console.warn(what + ': server export failed, using local export', e);
+      localFn();
+    }
+  };
+  const dlFull = () => pfDownload('/portfolio_report', 'Portfolio_Report_' + A.lo + '_to_' + A.hi + '.xlsx', dlFullLocal, 'Portfolio report');
+  const dlMtm = () => pfDownload('/portfolio_mtm_report', 'Portfolio_Daily_MTM_Report_' + A.lo + '_to_' + A.hi + '.xlsx', dlMtmLocal, 'Portfolio MTM report');
+  const dlFullLocal = () => {
     try { saveBlob('Portfolio_Report_' + A.lo + '_to_' + A.hi + '.xlsx', buildXlsx(fullSheets(A))); } catch (e) { window.alert('Excel export failed: ' + (e.message || e)); }
   };
-  const dlMtm = () => {
+  const dlMtmLocal = () => {
     try { saveBlob('Portfolio_Daily_MTM_Report_' + A.lo + '_to_' + A.hi + '.xlsx', buildXlsx(mtmSheets(A))); } catch (e) { window.alert('MTM export failed: ' + (e.message || e)); }
   };
 
