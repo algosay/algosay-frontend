@@ -1,6 +1,7 @@
 // PORTFOLIO_VIEW_V3
 // PORTFOLIO_UI_V4 (logo theme, edge sample size, per-strategy MTM chips)
 // PORTFOLIO_UI_V5 (compact folders: rename, drag and drop, bulk delete; equity strategy chips)
+// PORTFOLIO_UI_V9 (simulator: all metrics, original vs simulated)
 // PORTFOLIO_UI_V8 (use a saved prompt in the strategy box)
 // PORTFOLIO_UI_V7 (view and copy the strategy prompt)
 // PORTFOLIO_UI_V6 (sidebar: top-to-bottom dropdown folders with strategies inside)
@@ -479,11 +480,13 @@ export const simulateOverall = (A, sl, tp) => {
   const active = !!(slv || tpv);
   let cum = 0; let peak = 0; let dd = 0;
   let slDays = 0; let tpDays = 0; let simDays = 0;
+  let below = 0; let longest = 0;
   const rows = [];
   const cumSim = [];
   A.days.forEach((r) => {
     const m = A.mtmDay[r.date];
     let net = r.net; let hit = ''; let at = ''; let sim = false;
+    let chg = r.chg; let trades = r.trades;
     if (m) {
       let idx = -1;
       if (active) {
@@ -497,25 +500,27 @@ export const simulateOverall = (A, sl, tp) => {
       const end = idx >= 0 ? idx : m.total.length - 1;
       for (let i = 0; i <= end; i++) {
         const eq = cum + m.total[i];
-        if (eq > peak) peak = eq;
+        if (eq > peak) { peak = eq; below = 0; } else { below += 1; if (below > longest) longest = below; }
         if (eq - peak < dd) dd = eq - peak;
       }
       if (idx >= 0) {
         at = m.times[idx];
-        const ch = (A.tradesByDay[r.date] || []).filter((t) => !t[T_ET] || t[T_ET] <= at).reduce((s, t) => s + t[T_CHG], 0);
-        net = m.total[idx] - ch;
+        const taken = (A.tradesByDay[r.date] || []).filter((t) => !t[T_ET] || t[T_ET] <= at);
+        chg = taken.reduce((s, t) => s + t[T_CHG], 0);
+        trades = taken.length;
+        net = m.total[idx] - chg;
         if (hit === 'SL') slDays += 1; else tpDays += 1;
       }
       if (sim) simDays += 1;
     }
     cum += net;
-    if (cum > peak) peak = cum;
+    if (cum > peak) { peak = cum; below = 0; }
     if (cum - peak < dd) dd = cum - peak;
     cumSim.push(cum);
-    rows.push({ date: r.date, orig: r.net, net, delta: net - r.net, hit, at, sim, cum });
+    rows.push({ date: r.date, orig: r.net, net, delta: net - r.net, hit, at, sim, cum, chg, trades });
   });
   const ds = tstats(rows.map((x) => x.net));
-  return { active, rows, cumSim, net: cum, maxDd: dd, slDays, tpDays, simDays, totalDays: A.days.length, winRate: ds.winRate, pf: ds.pf, losses: ds.losses };
+  return { active, rows, cumSim, dip: A.mtmDays ? longest : null, net: cum, maxDd: dd, slDays, tpDays, simDays, totalDays: A.days.length, winRate: ds.winRate, pf: ds.pf, losses: ds.losses };
 };
 
 /* ---------- minimal .xlsx writer (no extra npm package needed) ---------- */
@@ -952,6 +957,98 @@ const TABS = ['Overview', 'Insights', 'Day-wise', 'Calendar', 'Monthly', 'Breakd
 const INS_STYLE = { GOOD: 'bg-emerald-50 text-emerald-700 border-emerald-200', WATCH: 'bg-amber-50 text-amber-700 border-amber-200', INFO: 'bg-sky-50 text-sky-700 border-sky-200' };
 
 /* ---------- overall MTM SL / Target simulator tab ---------- */
+// day-basis metrics: the same function is used for both columns, so they compare like for like
+const dayMetrics = (rows, maxDd, dip, capital) => {
+  const nets = rows.map((r) => r.net);
+  const n = nets.length;
+  const net = sum(nets);
+  const chg = sum(rows.map((r) => r.chg));
+  const d = tstats(nets);
+  const st = streaks(nets);
+  const mean = n ? net / n : 0;
+  const sdv = n > 1 ? Math.sqrt(sum(nets.map((v) => (v - mean) * (v - mean))) / (n - 1)) : 0;
+  const dsd = Math.sqrt(sum(nets.map((v) => Math.min(0, v) * Math.min(0, v))) / (n || 1));
+  const sharpe = n > 1 && sdv ? (mean / sdv) * Math.sqrt(252) : null;
+  const recov = maxDd ? net / Math.abs(maxDd) : null;
+  const expRatio = d.avgLoss ? mean / Math.abs(d.avgLoss) : null;
+  const c01 = (x) => Math.max(0, Math.min(1, x));
+  const edge = Math.round(
+    30 * (recov === null ? (net > 0 ? 1 : 0) : c01(recov / 5)) +
+    25 * (d.pf === null ? (d.wins ? 1 : 0) : c01((d.pf - 1) / 2)) +
+    20 * c01(d.winRate / 100) +
+    15 * (expRatio === null ? (net > 0 ? 1 : 0) : c01(expRatio)) +
+    10 * (sharpe === null ? 0 : c01(sharpe / 4))
+  );
+  return {
+    net, gross: net + chg, chg, roc: capital ? (100 * net) / capital : null,
+    maxDd, ddPct: capital ? (100 * maxDd) / capital : null, dip, recov, edge,
+    days: n, trades: sum(rows.map((r) => r.trades)), wins: d.wins, losses: d.losses, winRate: d.winRate,
+    pf: d.pf, mean, expRatio, rr: d.avgLoss ? d.avgWin / Math.abs(d.avgLoss) : null,
+    avgWin: d.wins ? d.avgWin : null, avgLoss: d.losses ? d.avgLoss : null,
+    best: n ? Math.max(...nets) : null, worst: n ? Math.min(...nets) : null,
+    mw: st.mw, ml: st.ml, sharpe, sortino: n > 1 && dsd ? (mean / dsd) * Math.sqrt(252) : null,
+  };
+};
+
+// [key, label, format, better: 1 = higher is better, -1 = lower is better, 0 = neutral]
+const SIM_METRICS = [
+  ['net', 'Net P&L', 'inr', 1], ['gross', 'Gross P&L', 'inr', 1], ['chg', 'Charges & taxes', 'inr', -1], ['roc', 'Return on capital', 'pct', 1],
+  ['maxDd', 'Max drawdown', 'inr', 1], ['ddPct', 'Max drawdown % of capital', 'pct', 1], ['dip', 'Longest dip (minutes)', 'int', -1], ['recov', 'Recovery factor', 'dec', 1],
+  ['edge', 'Edge score (day basis, of 100)', 'int', 1], ['days', 'Trading days', 'int', 0], ['trades', 'Trades taken', 'int', 0], ['wins', 'Winning days', 'int', 1],
+  ['losses', 'Losing days', 'int', -1], ['winRate', 'Win rate (days)', 'pct', 1], ['pf', 'Profit factor (days)', 'inf', 1], ['mean', 'Expectancy / day', 'inr', 1],
+  ['expRatio', 'Expectancy ratio (days)', 'inf', 1], ['rr', 'Risk : reward (days)', 'rr', 1], ['avgWin', 'Average win day', 'inr', 1], ['avgLoss', 'Average loss day', 'inr', 1],
+  ['best', 'Best day', 'inr', 1], ['worst', 'Worst day', 'inr', 1], ['mw', 'Longest win streak (days)', 'int', 1], ['ml', 'Longest loss streak (days)', 'int', -1],
+  ['sharpe', 'Sharpe (daily, annualised)', 'dec', 1], ['sortino', 'Sortino', 'dec', 1],
+];
+
+const SimCompare = ({ A, sim }) => {
+  const a = dayMetrics(A.days, A.maxDd, A.ddMin, A.capital);
+  const b = dayMetrics(sim.rows, sim.maxDd, sim.dip, A.capital);
+  const show = (v, f) => {
+    if (v === null || v === undefined) return f === 'inf' || f === 'rr' ? INF : '-';
+    if (f === 'inr') return inr(v);
+    if (f === 'pct') return pct(v);
+    if (f === 'int') return String(v);
+    if (f === 'rr') return '1 : ' + v.toFixed(2);
+    return v.toFixed(2);
+  };
+  const diff = (x, y, f) => {
+    if (x === null || y === null || x === undefined || y === undefined) return null;
+    const d = y - x;
+    return Math.abs(d) < (f === 'int' ? 0.5 : 0.005) ? 0 : d;
+  };
+  const showDiff = (d, f) => {
+    if (!d) return '-';
+    const sign = d > 0 ? '+' : '';
+    if (f === 'inr') return sign + inr(d);
+    if (f === 'pct') return sign + d.toFixed(2) + '%';
+    if (f === 'int') return sign + d;
+    return sign + d.toFixed(2);
+  };
+  return (
+    <Card>
+      <Title>All metrics: original vs simulated</Title>
+      <div className="overflow-x-auto pb-2">
+        <table className="w-full text-[12px]">
+          <thead className="bg-slate-50 text-slate-500 border-y border-slate-200"><tr><Th>Metric</Th><Th right>Original</Th><Th right>Simulated</Th><Th right>Change</Th></tr></thead>
+          <tbody>
+            {SIM_METRICS.map(([k, label, f, better]) => {
+              const d = diff(a[k], b[k], f);
+              return (
+                <tr key={k} className="border-b border-slate-100 hover:bg-slate-50">
+                  <Td>{label}</Td><Td right>{show(a[k], f)}</Td><Td right bold>{show(b[k], f)}</Td>
+                  <Td right t={d && better ? (d * better > 0 ? 'pos' : 'neg') : ''}>{showDiff(d, f)}</Td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+      <p className="px-5 pb-4 text-[11px] text-slate-400">All figures here are day basis, calculated the same way in both columns, so edge score, expectancy ratio and risk : reward can differ from the Overview tab (trade basis). Per-trade results are not shown because the simulator closes the whole portfolio at one MTM value.</p>
+    </Card>
+  );
+};
+
 const SimTab = ({ A, sl, tp, setSl, setTp }) => {
   const sim = useMemo(() => simulateOverall(A, sl, tp), [A, sl, tp]);
   const grid = useMemo(() => {
@@ -1011,6 +1108,7 @@ const SimTab = ({ A, sl, tp, setSl, setTp }) => {
             <Kpi label="SL hit days" value={String(sim.slDays)} t={sim.slDays ? 'neg' : ''} />
             <Kpi label="Target hit days" value={String(sim.tpDays)} t={sim.tpDays ? 'pos' : ''} />
           </div>
+          <SimCompare A={A} sim={sim} />
           <Card>
             <Title>Equity curve: original vs simulated</Title>
             <div className="px-3 pb-2">
