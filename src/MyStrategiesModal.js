@@ -61,7 +61,7 @@ const createDefaultObj = (id, name, concept, promptText, segmentTag) => ({
 });
 
 // 17 Complete Strategies mapped exactly to user requirements
-const DEFAULT_STRATEGIES = [
+export const DEFAULT_STRATEGIES = [
   createDefaultObj(
     's_1', 
     'Short Straddle Recurring (15M)', 
