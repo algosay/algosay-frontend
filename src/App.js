@@ -39,6 +39,23 @@ const ProtectedDashboard = ({ logic }) => {
   const [wealthError, setWealthError] = useState(null);
   const [activeTab, setActiveTab] = useState('trade'); // 'trade' or 'wealth'
 
+  // [use_prompt v1] put a saved portfolio prompt into "Describe your strategy"
+  const loadPortfolioPrompt = (text) => {
+    setActiveTab('trade');
+    logic.setAiPrompt(text);
+    logic.setAiExplanation(null);
+    logic.setAiMessage(null);
+    logic.setNeedsInfoQuestion(null);
+    logic.setIsConfirmed(false);
+    setTimeout(() => {
+      const box = document.getElementById('strategy-box');
+      if (!box) return;
+      box.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      const area = box.querySelector('textarea');
+      if (area) area.focus({ preventScroll: true });
+    }, 150);
+  };
+
   if (logic.loadingAuth) {
     return (
       <div className={`flex items-center justify-center min-h-screen ${LIGHT_PAGE ? 'bg-[#E9ECF1] text-[#121A2B]' : 'bg-[#121212] text-white'}`}>
@@ -54,7 +71,7 @@ const ProtectedDashboard = ({ logic }) => {
   return (
     <>
       {/* 🚨 Modals 🚨 */}
-      <PortfolioView user={logic.user} userCredits={logic.userCredits} result={logic.result} />
+      <PortfolioView onUsePrompt={loadPortfolioPrompt} user={logic.user} userCredits={logic.userCredits} result={logic.result} />
       <MyStrategiesModal 
         isOpen={logic.showStrategiesModal} 
         onClose={() => logic.setShowStrategiesModal(false)}
@@ -126,6 +143,7 @@ const ProtectedDashboard = ({ logic }) => {
           <>
             <Header />
 
+            <div id="strategy-box">
             <AIParseSection 
               aiPrompt={logic.aiPrompt} setAiPrompt={logic.setAiPrompt} 
               isParsing={logic.isParsing} setIsParsing={logic.setIsParsing} 
@@ -135,6 +153,7 @@ const ProtectedDashboard = ({ logic }) => {
               isConfirmed={logic.isConfirmed} setIsConfirmed={logic.setIsConfirmed} 
               onParsedDataSuccess={logic.handleParsedDataSuccess} 
             />
+            </div>
 
             {logic.aiExplanation && (
               <div className="animate-fade-in w-full mt-4">

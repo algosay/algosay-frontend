@@ -1,6 +1,7 @@
 // PORTFOLIO_VIEW_V3
 // PORTFOLIO_UI_V4 (logo theme, edge sample size, per-strategy MTM chips)
 // PORTFOLIO_UI_V5 (compact folders: rename, drag and drop, bulk delete; equity strategy chips)
+// PORTFOLIO_UI_V8 (use a saved prompt in the strategy box)
 // PORTFOLIO_UI_V7 (view and copy the strategy prompt)
 // PORTFOLIO_UI_V6 (sidebar: top-to-bottom dropdown folders with strategies inside)
 import React, { useState, useEffect, useMemo, useRef } from 'react';
@@ -1543,7 +1544,7 @@ export const ReportBody = ({ A, strats }) => {
 };
 
 /* ---------- panel (Firestore save / load / select / folders) ---------- */
-const PortfolioView = ({ user, result }) => {
+const PortfolioView = ({ user, result, onUsePrompt }) => {
   const uid = user && user.uid;
   const [open, setOpen] = useState(false);
   const [runs, setRuns] = useState([]);
@@ -1836,8 +1837,19 @@ const PortfolioView = ({ user, result }) => {
     }
   };
 
-  const promptBlock = (key, value) => {
+  const promptBlock = (key, saved) => {
     const isOpen = promptId === key;
+    // the backend may wrap the typed text with settings: keep only what the user typed
+    const raw = String(saved || '');
+    const wrapped = raw.startsWith('User Strategy: ');
+    const end = raw.search(/\.\s+Global Entry Fallback:/);
+    const value = wrapped ? raw.slice(15, end > 0 ? end : raw.length) : raw;
+    const maybeCut = raw.length === 400 && end < 0;
+    const applyPrompt = () => {
+      if (maybeCut && !window.confirm('This older prompt may be cut off at 400 characters. Check it before running. Continue?')) return;
+      onUsePrompt(value);
+      setOpen(false);
+    };
     return (
       <div onClick={(e) => e.stopPropagation()}>
         <button type="button" onClick={() => setPromptId(isOpen ? '' : key)} aria-expanded={isOpen} className="mt-1.5 flex items-center gap-1 text-[11px] font-semibold text-indigo-600 hover:text-indigo-800 cursor-pointer">
@@ -1850,6 +1862,7 @@ const PortfolioView = ({ user, result }) => {
               <>
                 <div className="max-h-48 overflow-y-auto whitespace-pre-wrap break-words text-[11px] leading-relaxed text-slate-700 select-text">{value}</div>
                 <button type="button" onClick={() => copyPrompt(key, value)} className="mt-2 px-2.5 py-1 text-[11px] font-semibold rounded-md bg-white border border-slate-300 text-slate-700 hover:bg-slate-100 cursor-pointer">{copied === key ? 'Copied' : 'Copy'}</button>
+                {onUsePrompt ? <button type="button" onClick={applyPrompt} className="mt-2 ml-1.5 px-2.5 py-1 text-[11px] font-semibold rounded-md text-white cursor-pointer" style={{ background: GREEN }}>Use this prompt</button> : null}
               </>
             ) : (
               <div className="text-[11px] text-slate-400">Prompt was not saved for this strategy.</div>
