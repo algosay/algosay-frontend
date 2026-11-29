@@ -541,6 +541,12 @@ const AIParseSection = ({
                             value={hasTarget ? `${leg.displayTarget} ${leg.displayTargetUnit}` : '-'}
                             tone={hasTarget ? 'text-[#157550]' : 'text-[#9AA4B5]'}
                           />
+{/* [exit_rules ui v1] */}
+                          {isFilled(leg.exit_after_minutes) ? <Cell label="Exit after" value={`${leg.exit_after_minutes} min`} /> : null}
+                          {isFilled(leg.leg_mtm_sl) ? <Cell label="Leg MTM SL" value={`Rs ${leg.leg_mtm_sl}`} tone="text-[#B42F2F]" /> : null}
+                          {Array.isArray(leg.phase_risk) && leg.phase_risk.length > 0 ? (
+                            <Cell label="Phase SL/TGT" value={leg.phase_risk.map((ph) => `${ph.from_time || ph.fromTime}-${ph.to_time || ph.toTime}: ${ph.stopLoss ?? ph.stop_loss}/${ph.target}`).join(' | ')} />
+                          ) : null}
                           <Cell
                             label="Stop loss"
                             value={hasSl ? `${leg.displaySl} ${leg.displaySlUnit}` : '-'}

@@ -120,7 +120,8 @@ const LegCard = ({ leg, index, updateLeg, removeLeg }) => {
     [currentTrailX, currentTrailY, leg.slToCostTrigger ?? leg.sl_to_cost_trigger, leg.lockTrigger ?? leg.lock_trigger].filter(on).length +
     ((leg.costToCost ?? leg.cost_to_cost) ? 1 : 0);
   const exitCount =
-    (leg.slOnClose ? 1 : 0) + (leg.moveOtherToCost ? 1 : 0) + (leg.noProfitExitTime ? 1 : 0);
+    (leg.slOnClose ? 1 : 0) + (leg.moveOtherToCost ? 1 : 0) + (leg.noProfitExitTime ? 1 : 0) +
+    (Number(leg.exit_after_minutes) > 0 ? 1 : 0) + (Number(leg.leg_mtm_sl) > 0 ? 1 : 0) + ((leg.phase_risk || []).length > 0 ? 1 : 0); // [exit_rules ui v1]
 
   const tabs = [
     { id: 'entry', label: 'Entry', n: 0 },
@@ -609,6 +610,29 @@ const LegCard = ({ leg, index, updateLeg, removeLeg }) => {
                   <Check label="SL on candle close" checked={!!leg.slOnClose} onChange={(e) => updateLeg(leg.id, 'slOnClose', e.target.checked)} />
                   <Check label="Other leg SL hit, move my SL to cost" checked={!!leg.moveOtherToCost} onChange={(e) => updateLeg(leg.id, 'moveOtherToCost', e.target.checked)} />
                 </div>
+              </Group>
+
+              {/* [exit_rules ui v1] */}
+              <Group title="Time and MTM exit" caption="Exit N minutes after this trade's entry, and a rupee loss cap for this leg." accent="violet">
+                <div className="grid grid-cols-2 gap-2">
+                  <Field label="Exit after (min)">
+                    <input type="number" min="0" value={leg.exit_after_minutes ?? ''} onChange={(e) => updateLeg(leg.id, 'exit_after_minutes', Number(e.target.value))} className={NUM} placeholder="0" />
+                  </Field>
+                  <Field label="Leg MTM SL (Rs)">
+                    <input type="number" min="0" value={leg.leg_mtm_sl ?? ''} onChange={(e) => updateLeg(leg.id, 'leg_mtm_sl', Number(e.target.value))} className={NUM} placeholder="0" />
+                  </Field>
+                </div>
+                {Array.isArray(leg.phase_risk) && leg.phase_risk.length > 0 && (
+                  <div className="mt-2 space-y-1">
+                    <p className="text-[10.5px] font-semibold text-slate-600">Phase SL / Target (by entry time)</p>
+                    {leg.phase_risk.map((ph, pi) => (
+                      <p key={pi} className="font-num text-[11px] text-slate-700">
+                        {(ph.from_time || ph.fromTime || '--:--')} to {(ph.to_time || ph.toTime || '--:--')}: SL {ph.stopLoss ?? ph.stop_loss ?? '-'}{ph.slUnit || ph.sl_unit || ''} | TGT {ph.target ?? '-'}{ph.targetUnit || ph.target_unit || ''}
+                      </p>
+                    ))}
+                    <button onClick={() => updateLeg(leg.id, 'phase_risk', [])} className="text-[10.5px] text-rose-600 hover:underline">Clear phases</button>
+                  </div>
+                )}
               </Group>
 
               <Group title="No-profit exit" caption="Exit at this time if profit is below the minimum." accent="amber">

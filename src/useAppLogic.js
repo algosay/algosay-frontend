@@ -431,11 +431,16 @@ export const useAppLogic = () => {
           noProfitMin: leg.noProfitMin ?? leg.no_profit_min ?? 0,
           noProfitUnit: leg.noProfitUnit || leg.no_profit_unit || 'Pts',
           moveOtherToCost: leg.moveOtherToCost ?? leg.move_other_to_cost ?? false,
+          // [exit_rules ui v1]
+          exit_after_minutes: leg.exit_after_minutes ?? leg.exitAfterMinutes ?? 0,
+          phase_risk: Array.isArray(leg.phase_risk) ? leg.phase_risk : (Array.isArray(leg.phaseRisk) ? leg.phaseRisk : []),
+          leg_mtm_sl: leg.leg_mtm_sl ?? leg.legMtmSl ?? 0,
+          leg_mtm_sl_unit: leg.leg_mtm_sl_unit || 'Rs',
 
           condition: leg.condition || leg.trigger_condition || '',
           trigger_condition: leg.trigger_condition || leg.condition || '',
           is_recurring: leg.is_recurring !== undefined ? leg.is_recurring : (Boolean(leg.condition || leg.trigger_condition)),
-          cutoff_time: leg.cutoff_time || '14:00',
+          cutoff_time: leg.cutoff_time || '15:00',
           entry_on_open: leg.entry_on_open !== undefined ? leg.entry_on_open : (Boolean(leg.condition || leg.trigger_condition))
         };
       });
@@ -461,7 +466,8 @@ export const useAppLogic = () => {
       sl_reentry_count: 0, target_reexecute: 0, slReentry: 0, targetReexecute: 0,
       sl_reexecute: 0, slReexecute: 0, target_reentry: 0, targetReentry: 0,
       waitForCandleClose: false, waitAndTrade: false, costToCost: false, moveToStoploss: false,
-      slOnClose: false, noProfitExitTime: '', noProfitMin: 0, noProfitUnit: 'Pts', moveOtherToCost: false
+      slOnClose: false, noProfitExitTime: '', noProfitMin: 0, noProfitUnit: 'Pts', moveOtherToCost: false,
+      exit_after_minutes: 0, phase_risk: [], leg_mtm_sl: 0, leg_mtm_sl_unit: 'Rs' // [exit_rules ui v1]
     }]); 
     setIsConfirmed(false); 
   };
@@ -667,11 +673,16 @@ export const useAppLogic = () => {
         no_profit_min: Number(leg.noProfitMin) || 0,
         no_profit_unit: leg.noProfitUnit || 'Pts',
         move_other_to_cost: !!leg.moveOtherToCost,
+        // [exit_rules ui v1]
+        exit_after_minutes: Number(leg.exit_after_minutes ?? leg.exitAfterMinutes) || 0,
+        phase_risk: Array.isArray(leg.phase_risk) ? leg.phase_risk : [],
+        leg_mtm_sl: Number(leg.leg_mtm_sl ?? leg.legMtmSl) || 0,
+        leg_mtm_sl_unit: leg.leg_mtm_sl_unit || 'Rs',
 
         condition: leg.condition || leg.trigger_condition || '',
         trigger_condition: leg.trigger_condition || leg.condition || '',
         is_recurring: leg.is_recurring !== undefined ? leg.is_recurring : (Boolean(leg.condition || leg.trigger_condition)),
-        cutoff_time: leg.cutoff_time || '14:00',
+        cutoff_time: leg.cutoff_time || '15:00',
         entry_on_open: leg.entry_on_open !== undefined ? leg.entry_on_open : (Boolean(leg.condition || leg.trigger_condition))
     }));
 
