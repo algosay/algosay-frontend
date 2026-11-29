@@ -37,7 +37,8 @@ const RATIO_KEYS = new Set(['returnmaxdd', 'rewardtoriskratio', 'profitfactor', 
 
 const fmtValue = (key, raw) => {
   if (raw === null || raw === undefined || raw === '') return '–';
-  if (typeof raw === 'string' && RATIO_KEYS.has(norm(key))) return toNumber(raw).toFixed(2); // [algosay pro v2] ratios never show a rupee sign
+  // [nolossday v1] text like the infinity sign must not go through toFixed
+  if (typeof raw === 'string' && RATIO_KEYS.has(norm(key))) return isNaN(Number(raw)) ? raw : toNumber(raw).toFixed(2); // [algosay pro v2] ratios never show a rupee sign
   if (typeof raw === 'string' && isNaN(Number(raw))) return raw; // "98.5%", "45 / 100", "High"
   const num = Number(raw);
   if (isNaN(num)) return String(raw);
