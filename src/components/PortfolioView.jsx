@@ -1,4 +1,6 @@
 // PORTFOLIO_VIEW_V3
+// PORTFOLIO_UI_V4 (logo theme, edge sample size, per-strategy MTM chips)
+// PORTFOLIO_UI_V5 (compact folders: rename, drag and drop, bulk delete; equity strategy chips)
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { collection, doc, getDocs, writeBatch, serverTimestamp } from 'firebase/firestore';
 import { db } from '../firebase';
@@ -8,7 +10,7 @@ const MAX_S = 100;
 const MAX_SAVED = 100;
 const MAX_FOLDERS = 50;
 const CHUNK = 700000;
-const NAVY = '#0F1B2D';
+const NAVY = '#0B1530';
 const GREEN = '#1F9D6B';
 const RED = '#D64545';
 const COLORS = ['#2563EB', '#F59E0B', '#10B981', '#8B5CF6', '#EF4444', '#0EA5E9'];
@@ -430,7 +432,7 @@ export const analyze = (strats, common, capOverride) => {
   if (tS.pf !== null) ins.push([tS.pf >= 1.5 ? 'GOOD' : tS.pf < 1 ? 'WATCH' : 'INFO', 'Profit factor ' + tS.pf.toFixed(2) + ': for every Rs 1 lost, the portfolio earned Rs ' + tS.pf.toFixed(2) + '. (Above 1.5 is healthy.)']);
   else ins.push(['GOOD', 'No losing trades in this period.']);
   ins.push(['INFO', 'Trade win rate ' + tS.winRate.toFixed(0) + '% with average win ' + inr(tS.avgWin) + ' vs average loss ' + inr(Math.abs(tS.avgLoss)) + '. Expectancy = ' + inr(tS.n ? tS.net / tS.n : 0) + ' per trade.']);
-  ins.push([edge >= 60 ? 'GOOD' : edge < 40 ? 'WATCH' : 'INFO', 'MDD Edge Score ' + edge + '/100 (' + edgeGrade + '). Built from recovery factor (net / max drawdown), profit factor, day win rate, expectancy ratio and Sharpe.']);
+  ins.push([edge >= 60 ? 'GOOD' : edge < 40 ? 'WATCH' : 'INFO', 'MDD Edge Score ' + edge + '/100 (' + edgeGrade + ') on ' + nTr + ' trades over ' + nD + ' day(s). Built from recovery factor (net / max drawdown), profit factor, day win rate, expectancy ratio and Sharpe.']);
   if (maxDd < 0) ins.push(['INFO', 'Worst drawdown (peak to bottom) was ' + inr(Math.abs(maxDd)) + (ddAt ? ' (low on ' + fmtDate(ddAt.slice(0, 10)) + ')' : '') + (net > 0 ? '. Net profit is ' + (net / Math.abs(maxDd)).toFixed(1) + 'x the worst drawdown.' : '.') + (mtmDays ? '' : ' (closed-trade basis, no minute data)')]);
   ins.push(['INFO', 'Longest winning streak ' + st.mw + ' trades, longest losing streak ' + st.ml + ' trades.']);
   if (sumDd < 0 && maxDd < 0) {
@@ -602,7 +604,7 @@ const fullSheets = (A) => {
     ['Return on capital %', nv(A.roc)],
     ['Max drawdown', mc(A.maxDd)], ['Max drawdown % of capital', A.capital ? nv((100 * A.maxDd) / A.capital) : 'n/a'],
     ['Recovery factor (net / max DD)', nv(A.recovery)],
-    ['MDD Edge Score (0-100)', A.edge], ['Edge grade', A.edgeGrade],
+    ['MDD Edge Score (0-100)', A.edge], ['Edge grade', A.edgeGrade], ['Edge score sample size', A.nTrades + ' trades / ' + A.nDays + ' day(s)' + (A.nDays < 60 ? ' (small sample)' : '')],
     ['Day win rate %', nv(A.dS.winRate)], ['Winning days', A.dS.wins], ['Losing days', A.dS.losses],
     ['Profit factor (days)', A.dS.pf === null ? 'No losing days' : nv(A.dS.pf)],
     ['Profit factor (trades)', A.tS.pf === null ? 'No losing trades' : nv(A.tS.pf)],
@@ -698,19 +700,101 @@ const Td = ({ children, right, t, bold }) => (
 );
 
 const AlgoLogo = ({ size = 38 }) => (
-  <svg width={size} height={size} viewBox="0 0 48 48" fill="none" aria-label="AlgoSay">
-    <defs>
-      <linearGradient id="algoSayG" x1="0" y1="0" x2="48" y2="48" gradientUnits="userSpaceOnUse">
-        <stop offset="0" stopColor="#34D399" />
-        <stop offset="1" stopColor="#38BDF8" />
-      </linearGradient>
-    </defs>
-    <rect x="2" y="2" width="44" height="44" rx="12" fill="url(#algoSayG)" />
-    <path d="M12 35 L24 11 L36 35" stroke="#0F1B2D" strokeWidth="4.4" strokeLinecap="round" strokeLinejoin="round" />
-    <path d="M17 28 H31" stroke="#0F1B2D" strokeWidth="4" strokeLinecap="round" />
-    <circle cx="24" cy="11" r="2.8" fill="#0F1B2D" />
-  </svg>
+  <img src="/image/logo.png" alt="AlgoSay" width={size} height={size} style={{ width: size, height: size, borderRadius: Math.round(size * 0.26), objectFit: 'cover', boxShadow: '0 0 0 1px rgba(255,255,255,0.12)' }} />
 );
+
+const EquityLineCard = ({ labels, A, showStrat, setShowStrat, legend }) => {
+  const [off, setOff] = useState({});
+  const [pOff, setPOff] = useState(false);
+  const isOn = (si) => showStrat && !off[si];
+  const clickStrat = (si) => {
+    if (!showStrat) {
+      const o = {};
+      A.strats.forEach((s, i) => { if (i !== si) o[i] = true; });
+      setOff(o);
+      setShowStrat(true);
+      return;
+    }
+    setOff((p) => ({ ...p, [si]: !p[si] }));
+  };
+  const allOn = () => { setOff({}); setPOff(false); setShowStrat(true); };
+  const onlyPortfolio = () => { setOff({}); setPOff(false); setShowStrat(false); };
+  const series = [];
+  if (!pOff) series.push({ name: 'Portfolio', color: NAVY, bold: true, area: true, posneg: true, values: A.cumC });
+  A.strats.forEach((s, si) => { if (isOn(si)) series.push({ name: s.name, color: s.color, values: s.cum }); });
+  const chipCls = 'px-2.5 py-1 text-[11px] font-semibold rounded-full border cursor-pointer transition max-w-[220px] truncate ';
+  const chipStyle = (on, color) => ({ background: on ? color : '#FFFFFF', color: on ? '#FFFFFF' : '#64748B', borderColor: on ? color : '#CBD5E1' });
+  const btn = 'px-2.5 py-1 text-[11px] font-semibold rounded-lg bg-white border border-slate-300 text-slate-700 hover:bg-slate-100 cursor-pointer';
+  return (
+    <Card>
+      <Title right={<div className="flex gap-1.5"><button type="button" onClick={allOn} className={btn}>All lines</button><button type="button" onClick={onlyPortfolio} className={btn}>Portfolio only</button></div>}>Equity curve (daily, net of charges)</Title>
+      <div className="px-5 pb-2 flex flex-wrap gap-1.5">
+        <button type="button" onClick={() => setPOff((v) => !v)} className={chipCls} style={chipStyle(!pOff, NAVY)} title="Show or hide the combined portfolio line">Portfolio {inr(A.net)}</button>
+        {A.strats.map((s, si) => (
+          <button key={si} type="button" onClick={() => clickStrat(si)} className={chipCls} style={chipStyle(isOn(si), s.color)} title="Click to show or hide this strategy">
+            {String(s.name).slice(0, 26) + '  ' + inr(s.net)}
+          </button>
+        ))}
+      </div>
+      <div className="px-3 pb-2">
+        {series.length ? <LineChart labels={labels} series={series} /> : <div className="py-10 text-center text-[12px] text-slate-400">Select at least one line above.</div>}
+      </div>
+      <div className="flex flex-wrap gap-4 px-5 pb-4">
+        <span className="flex items-center gap-1.5 text-[11px] text-slate-600"><span className="w-3 h-1 rounded" style={{ background: GREEN }} /><span className="w-3 h-1 rounded -ml-1" style={{ background: RED }} />Portfolio (green above 0, red below 0)</span>
+        <span className="text-[11px] text-slate-400">Click a strategy chip to show or hide its line.{legend && legend.length ? '' : ''}</span>
+      </div>
+    </Card>
+  );
+};
+
+const MtmLineCard = ({ m, isEst, A, showStrat, setShowStrat }) => {
+  const [off, setOff] = useState({});
+  const [pOff, setPOff] = useState(false);
+  const have = {};
+  m.lines.forEach((l) => { have[l.si] = l; });
+  const isOn = (si) => showStrat && !off[si];
+  const clickStrat = (si) => {
+    if (!have[si]) return;
+    if (!showStrat) {
+      const o = {};
+      m.lines.forEach((l) => { if (l.si !== si) o[l.si] = true; });
+      setOff(o);
+      setShowStrat(true);
+      return;
+    }
+    setOff((p) => ({ ...p, [si]: !p[si] }));
+  };
+  const allOn = () => { setOff({}); setPOff(false); setShowStrat(true); };
+  const onlyPortfolio = () => { setOff({}); setPOff(false); setShowStrat(false); };
+  const series = [];
+  if (!pOff) series.push({ name: 'Portfolio', color: NAVY, bold: true, area: true, posneg: true, values: m.total });
+  m.lines.forEach((l) => { if (isOn(l.si) && A.strats[l.si]) series.push({ name: A.strats[l.si].name, color: A.strats[l.si].color, values: l.v }); });
+  const chipCls = 'px-2.5 py-1 text-[11px] font-semibold rounded-full border cursor-pointer transition max-w-[220px] truncate ';
+  const chipStyle = (on, color) => ({ background: on ? color : '#FFFFFF', color: on ? '#FFFFFF' : '#64748B', borderColor: on ? color : '#CBD5E1' });
+  const btn = 'px-2.5 py-1 text-[11px] font-semibold rounded-lg bg-white border border-slate-300 text-slate-700 hover:bg-slate-100 cursor-pointer';
+  return (
+    <Card>
+      <Title right={<div className="flex gap-1.5"><button type="button" onClick={allOn} className={btn}>All lines</button><button type="button" onClick={onlyPortfolio} className={btn}>Portfolio only</button></div>}>{isEst ? 'Day curve (estimated from closed trades)' : 'Day MTM, minute by minute'}</Title>
+      <div className="px-5 pb-2 flex flex-wrap gap-1.5">
+        <button type="button" onClick={() => setPOff((v) => !v)} className={chipCls} style={chipStyle(!pOff, NAVY)} title="Show or hide the combined portfolio line">Portfolio</button>
+        {A.strats.map((s, si) => {
+          const l = have[si];
+          const last = l && l.v && l.v.length ? Number(l.v[l.v.length - 1]) : null;
+          const on = !!l && isOn(si);
+          return (
+            <button key={si} type="button" onClick={() => clickStrat(si)} className={chipCls} style={{ ...chipStyle(on, s.color), opacity: l ? 1 : 0.45, cursor: l ? 'pointer' : 'not-allowed' }} title={l ? 'Click to show or hide this strategy' : 'No MTM line for this strategy on this day'}>
+              {String(s.name).slice(0, 26) + (last !== null && isFinite(last) ? '  ' + inr(last) : '')}
+            </button>
+          );
+        })}
+      </div>
+      <div className="px-3 pb-3">
+        {series.length ? <LineChart labels={m.times} fmt={(s) => s} series={series} /> : <div className="py-10 text-center text-[12px] text-slate-400">Select at least one line above.</div>}
+      </div>
+      <div className="px-5 pb-4 text-[11px] text-slate-500 flex items-center gap-1.5"><span className="w-3 h-1 rounded" style={{ background: GREEN }} /><span className="w-3 h-1 rounded -ml-1" style={{ background: RED }} />Portfolio line: green above 0, red below 0. Click a strategy chip to show or hide its line.</div>
+    </Card>
+  );
+};
 
 const Gauge = ({ score, color }) => {
   const R = 34; const C = 2 * Math.PI * R;
@@ -1080,7 +1164,8 @@ export const ReportBody = ({ A, strats }) => {
               <div>
                 <div className="text-[10px] tracking-[0.2em] text-slate-400 font-semibold">MDD EDGE SCORE</div>
                 <div className="text-[18px] font-bold" style={{ color: edgeCol }}>{A.edgeGrade}</div>
-                <div className="text-[10px] text-slate-400">out of 100</div>
+                <div className="text-[10px] text-slate-400">out of 100 | {A.nTrades} trades, {A.nDays} day(s)</div>
+                {A.nDays < 60 ? <div className="mt-0.5 text-[10px] font-semibold text-amber-400">Low sample, read with caution</div> : null}
               </div>
             </div>
           </div>
@@ -1089,7 +1174,7 @@ export const ReportBody = ({ A, strats }) => {
             <Kpi label="Net P&L" value={inr(A.net)} t={tone(A.net)} sub={'Gross ' + inr(A.gross) + ' | Chg ' + inr(A.chg)} />
             <Kpi label="Return on capital" value={A.roc !== null ? pct(A.roc) : '-'} t={tone(A.roc)} sub={'Capital ' + inr(A.capital)} />
             <Kpi label="Max drawdown" value={inr(A.maxDd)} t={tone(A.maxDd)} sub={A.ddMin !== null ? 'Longest dip ' + A.ddMin + ' min' : 'Closed-trade basis'} />
-            <Kpi label="MDD edge score" value={A.edge + ' / 100'} t={A.edge >= 60 ? 'pos' : A.edge < 40 ? 'neg' : ''} sub={A.edgeGrade + ' | recovery, PF, win, expectancy, Sharpe'} />
+            <Kpi label="MDD edge score" value={A.edge + ' / 100'} t={A.edge >= 60 ? 'pos' : A.edge < 40 ? 'neg' : ''} sub={A.edgeGrade + ' | ' + A.nTrades + ' trades, ' + A.nDays + ' day(s)' + (A.nDays < 60 ? ' (low sample)' : '')} />
             <Kpi label="Win rate (days)" value={pct(dStat.winRate, 0)} sub={dStat.wins + ' of ' + dStat.n + ' days'} />
             <Kpi label="Profit factor" value={pfBox.v} sub={pfBox.s} />
             <Kpi label="Expectancy / day" value={inr(A.expectancyDay)} t={tone(A.expectancyDay)} sub="Average result of one day" />
@@ -1103,17 +1188,7 @@ export const ReportBody = ({ A, strats }) => {
             <Kpi label="Losing days" value={String(dStat.losses)} />
           </div>
 
-          <Card>
-            <Title right={<label className="flex items-center gap-2 text-[12px] text-slate-600 cursor-pointer"><input type="checkbox" checked={showStrat} onChange={(e) => setShowStrat(e.target.checked)} />Show individual strategies</label>}>Equity curve (daily, net of charges)</Title>
-            <div className="px-3 pb-2">
-              <LineChart labels={A.dates} series={[{ name: 'Portfolio', color: NAVY, bold: true, area: true, posneg: true, values: A.cumC }].concat(showStrat ? A.strats.map((s) => ({ name: s.name, color: s.color, values: s.cum })) : [])} />
-            </div>
-            <div className="flex flex-wrap gap-4 px-5 pb-4">
-              <span className="flex items-center gap-1.5 text-[11px] text-slate-600"><span className="w-3 h-1 rounded" style={{ background: GREEN }} /><span className="w-3 h-1 rounded -ml-1" style={{ background: RED }} />Portfolio (green above 0, red below 0)</span>
-              {legendShow.map((s) => <span key={s.name} className="flex items-center gap-1.5 text-[11px] text-slate-600"><span className="w-3 h-1 rounded" style={{ background: s.color }} />{s.name}</span>)}
-              {showStrat && A.strats.length > 12 ? <span className="text-[11px] text-slate-400">+{A.strats.length - 12} more strategies</span> : null}
-            </div>
-          </Card>
+          <EquityLineCard labels={A.dates} A={A} showStrat={showStrat} setShowStrat={setShowStrat} legend={legendShow} />
           <Card>
             <Title>Drawdown (underwater, close-to-close)</Title>
             <div className="px-3 pb-3"><LineChart labels={A.dates} h={200} series={[{ name: 'Drawdown', color: RED, bold: true, area: true, values: A.c2c }]} /></div>
@@ -1161,7 +1236,7 @@ export const ReportBody = ({ A, strats }) => {
               <Row k="Avg strategy correlation" v={A.strats.length > 1 ? A.avgCorr.toFixed(2) : '-'} />
             </Card>
           </div>
-          <p className="text-[11px] text-slate-400">MDD Edge Score (0-100) = 30% recovery factor (net / max drawdown, 5x = full marks) + 25% profit factor (3.0 = full marks) + 20% day win rate + 15% expectancy ratio + 10% Sharpe (4 = full marks). Higher is better.</p>
+          <p className="text-[11px] text-slate-400">MDD Edge Score (0-100) = 30% recovery factor (net / max drawdown, 5x = full marks) + 25% profit factor (3.0 = full marks) + 20% day win rate + 15% expectancy ratio + 10% Sharpe (4 = full marks). Higher is better. Sample size: {A.nTrades} trades over {A.nDays} trading day(s).{A.nDays < 60 ? ' Small sample, so the score can swing a lot. 60+ trading days gives a more reliable score.' : ''}</p>
         </>
       ) : null}
 
@@ -1452,13 +1527,7 @@ export const ReportBody = ({ A, strats }) => {
                 <Kpi label="Charges & taxes" value={inr(row ? row.chg : 0)} />
                 <Kpi label="Net P&L" value={inr(row ? row.net : 0)} t={tone(row ? row.net : 0)} sub="after charges" />
               </div>
-              <Card>
-                <Title right={<label className="flex items-center gap-2 text-[12px] text-slate-600 cursor-pointer"><input type="checkbox" checked={showStrat} onChange={(e) => setShowStrat(e.target.checked)} />Show individual strategies</label>}>{isEst ? 'Day curve (estimated from closed trades)' : 'Day MTM, minute by minute'}</Title>
-                <div className="px-3 pb-3">
-                  <LineChart labels={m.times} fmt={(s) => s} series={[{ name: 'Portfolio', color: NAVY, bold: true, area: true, posneg: true, values: m.total }].concat(showStrat ? m.lines.map((l) => ({ name: A.strats[l.si].name, color: A.strats[l.si].color, values: l.v })) : [])} />
-                </div>
-                <div className="px-5 pb-4 text-[11px] text-slate-500 flex items-center gap-1.5"><span className="w-3 h-1 rounded" style={{ background: GREEN }} /><span className="w-3 h-1 rounded -ml-1" style={{ background: RED }} />Portfolio line: green above 0, red below 0</div>
-              </Card>
+              <MtmLineCard m={m} isEst={isEst} A={A} showStrat={showStrat} setShowStrat={setShowStrat} />
             </>
           );
         })()
@@ -1678,6 +1747,59 @@ const PortfolioView = ({ user, result }) => {
   const shown = runs.filter((r) => (fsel === 'all' || (fsel === 'none' ? !r.folder : r.folder === fsel)) && (!q || (String(r.name) + ' ' + String(r.ticker)).toLowerCase().includes(q)));
   const selectShown = () => setSelected(shown.filter((r) => (r.version || 1) >= 2).slice(0, MAX_S).map((r) => r.id));
 
+  const [dragId, setDragId] = useState('');
+  const [overId, setOverId] = useState('');
+  const [renaming, setRenaming] = useState('');
+  const [renameVal, setRenameVal] = useState('');
+  const curFolder = folders.find((f) => f.id === fsel) || null;
+
+  const renameFolder = async (f, nm0) => {
+    const nm = String(nm0 || '').trim().slice(0, 40);
+    if (!nm || !uid) return;
+    if (nm === f.name) { setRenaming(''); return; }
+    if (folders.some((x) => x.id !== f.id && String(x.name).toLowerCase() === nm.toLowerCase())) { setErr('Folder already exists: ' + nm); return; }
+    try {
+      const b = writeBatch(db);
+      b.update(doc(db, 'users', uid, 'portfolio_folders', f.id), { name: nm });
+      await b.commit();
+      setFolders((fs) => fs.map((x) => (x.id === f.id ? { ...x, name: nm } : x)).sort((a, c) => String(a.name).localeCompare(String(c.name))));
+      setRenaming('');
+      setErr('');
+    } catch (e) {
+      setErr('Could not rename folder: ' + (e.message || e));
+    }
+  };
+
+  const dropOn = (e, fid) => {
+    e.preventDefault();
+    setOverId('');
+    const id = e.dataTransfer.getData('text/plain') || dragId;
+    setDragId('');
+    if (!id) return;
+    const to = fid === 'none' ? '' : fid;
+    const run = runs.find((r) => r.id === id);
+    if (run && (run.folder || '') === to) return;
+    moveRun(id, to);
+  };
+
+  const bulkDelete = async () => {
+    const list = shown.map((r) => r.id);
+    if (!list.length) return;
+    const label = fsel === 'all' ? 'All strategies' : fsel === 'none' ? 'Unfiled' : (curFolder ? curFolder.name : 'this view');
+    if (!window.confirm('Permanently delete ' + list.length + ' saved strateg' + (list.length === 1 ? 'y' : 'ies') + ' shown in "' + label + '"? This cannot be undone.')) return;
+    const oldConfirm = window.confirm;
+    window.confirm = () => true;
+    try {
+      for (const id of list) { await remove(id); }
+    } catch (e) {
+      setErr('Could not delete: ' + (e.message || e));
+    } finally {
+      window.confirm = oldConfirm;
+    }
+    setSelected((s) => s.filter((x) => list.indexOf(x) < 0));
+    try { await load(); } catch (e) { /* ignore */ }
+  };
+
   const pill = 'px-2 py-0.5 text-[11px] font-semibold rounded-md border ';
   const folderTabs = [{ id: 'all', name: 'All strategies', n: runs.length }, { id: 'none', name: 'Unfiled', n: counts[''] || 0 }].concat(folders.map((f) => ({ id: f.id, name: f.name, n: counts[f.id] || 0, real: f })));
   const iconBtn = 'flex items-center gap-2 px-3 py-2 rounded-lg text-[12px] font-semibold border border-white/20 text-white hover:bg-white/10 cursor-pointer transition';
@@ -1692,7 +1814,7 @@ const PortfolioView = ({ user, result }) => {
 
       {open ? (
         <div className="fixed inset-0 z-[998] flex flex-col bg-[#EEF1F6]">
-          <header className="shrink-0 text-white" style={{ background: 'linear-gradient(100deg,#0B1424 0%,#0F1B2D 45%,#10304A 100%)' }}>
+          <header className="shrink-0 text-white" style={{ background: 'linear-gradient(100deg,#070D1F 0%,#0B1530 50%,#0F2547 100%)' }}>
             <div className="flex items-center gap-4 px-4 md:px-6 h-16">
               <AlgoLogo />
               <div className="leading-none">
@@ -1718,7 +1840,7 @@ const PortfolioView = ({ user, result }) => {
                 </button>
               </div>
             </div>
-            <div className="h-[3px]" style={{ background: 'linear-gradient(90deg,#34D399,#38BDF8,#8B5CF6)' }} />
+            <div className="h-[3px]" style={{ background: 'linear-gradient(90deg,#2563EB,#38BDF8,#22C55E)' }} />
           </header>
 
           <div className="flex flex-1 min-h-0">
@@ -1759,19 +1881,49 @@ const PortfolioView = ({ user, result }) => {
 
                   <Card>
                     <Title right={<span className="text-[11px] font-semibold text-slate-400">{runs.length}/{MAX_SAVED} saved</span>}>Folders</Title>
-                    <div className="px-3 pb-3 space-y-1.5">
-                      {folderTabs.map((f) => (
-                        <div key={f.id} onClick={() => setFsel(f.id)} className={'flex items-center gap-2 px-2.5 py-1.5 rounded-lg cursor-pointer text-[12px] font-semibold border transition ' + (fsel === f.id ? 'text-white border-transparent' : 'bg-white text-slate-700 border-slate-200 hover:border-slate-300')} style={fsel === f.id ? { background: NAVY } : undefined}>
-                          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" /></svg>
-                          <span className="flex-1 truncate">{f.name}</span>
-                          <span className={'px-1.5 rounded text-[10px] ' + (fsel === f.id ? 'bg-white/20' : 'bg-slate-100 text-slate-500')}>{f.n}</span>
-                          {f.real ? <button type="button" title="Delete folder (strategies stay)" onClick={(e) => { e.stopPropagation(); removeFolder(f.real); }} className="opacity-60 hover:opacity-100 cursor-pointer"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round"><path d="M18 6L6 18M6 6l12 12" /></svg></button> : null}
-                        </div>
-                      ))}
-                      <div className="flex gap-2 pt-1">
-                        <input value={newFolder} onChange={(e) => setNewFolder(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') createFolder(); }} placeholder="New folder name" className="flex-1 min-w-0 px-3 py-1.5 text-[12px] rounded-lg border border-slate-300 bg-white outline-none focus:border-indigo-400" />
-                        <button type="button" onClick={createFolder} className="px-3 py-1.5 text-[12px] font-semibold rounded-lg text-white cursor-pointer" style={{ background: GREEN }}>Add</button>
+                    <div className="px-3 pb-3 space-y-2">
+                      <div className="flex flex-wrap gap-1.5">
+                        {folderTabs.map((f) => {
+                          const on = fsel === f.id;
+                          const target = f.id !== 'all';
+                          const over = overId === f.id && target;
+                          return (
+                            <div key={f.id} onClick={() => { setFsel(f.id); setRenaming(''); }}
+                              onDragOver={target ? (e) => { e.preventDefault(); if (overId !== f.id) setOverId(f.id); } : undefined}
+                              onDragLeave={target ? () => setOverId('') : undefined}
+                              onDrop={target ? (e) => dropOn(e, f.id) : undefined}
+                              title={target ? 'Drop a strategy here to move it' : 'Show every saved strategy'}
+                              className={'flex items-center gap-1.5 pl-2 pr-1.5 py-1 rounded-full cursor-pointer text-[11px] font-semibold border transition max-w-full ' + (over ? 'ring-2 ring-indigo-400 ' : '') + (on ? 'text-white border-transparent' : 'bg-white text-slate-700 border-slate-200 hover:border-slate-300')}
+                              style={on ? { background: NAVY } : undefined}>
+                              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" /></svg>
+                              <span className="truncate max-w-[110px]">{f.name}</span>
+                              <span className={'px-1.5 rounded-full text-[10px] ' + (on ? 'bg-white/20' : 'bg-slate-100 text-slate-500')}>{f.n}</span>
+                            </div>
+                          );
+                        })}
                       </div>
+                      <div className="flex flex-wrap items-center gap-1.5 pt-1.5 border-t border-slate-100">
+                        {curFolder ? (
+                          renaming === curFolder.id ? (
+                            <>
+                              <input autoFocus value={renameVal} onChange={(e) => setRenameVal(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') renameFolder(curFolder, renameVal); if (e.key === 'Escape') setRenaming(''); }} className="flex-1 min-w-0 px-2 py-1 text-[11px] rounded-md border border-slate-300 bg-white outline-none focus:border-indigo-400" />
+                              <button type="button" onClick={() => renameFolder(curFolder, renameVal)} className="px-2 py-1 text-[11px] font-semibold rounded-md text-white cursor-pointer" style={{ background: GREEN }}>Save</button>
+                              <button type="button" onClick={() => setRenaming('')} className="px-2 py-1 text-[11px] font-semibold rounded-md bg-white border border-slate-300 text-slate-600 cursor-pointer">Cancel</button>
+                            </>
+                          ) : (
+                            <>
+                              <button type="button" onClick={() => { setRenaming(curFolder.id); setRenameVal(curFolder.name); }} className="px-2 py-1 text-[11px] font-semibold rounded-md bg-white border border-slate-300 text-slate-700 hover:bg-slate-100 cursor-pointer">Rename</button>
+                              <button type="button" onClick={() => removeFolder(curFolder)} className="px-2 py-1 text-[11px] font-semibold rounded-md bg-white border border-slate-300 text-slate-700 hover:bg-slate-100 cursor-pointer" title="Strategies inside move to Unfiled">Delete folder</button>
+                            </>
+                          )
+                        ) : null}
+                        {shown.length ? <button type="button" onClick={bulkDelete} className="ml-auto px-2 py-1 text-[11px] font-semibold rounded-md bg-white border border-rose-300 text-rose-600 hover:bg-rose-50 cursor-pointer" title="Permanently deletes the strategies listed below">{'Delete ' + shown.length + ' strateg' + (shown.length === 1 ? 'y' : 'ies') + ' in this view'}</button> : null}
+                      </div>
+                      <div className="flex gap-1.5">
+                        <input value={newFolder} onChange={(e) => setNewFolder(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') createFolder(); }} placeholder="New folder name" className="flex-1 min-w-0 px-2.5 py-1 text-[12px] rounded-lg border border-slate-300 bg-white outline-none focus:border-indigo-400" />
+                        <button type="button" onClick={createFolder} className="px-3 py-1 text-[12px] font-semibold rounded-lg text-white cursor-pointer" style={{ background: GREEN }}>Add</button>
+                      </div>
+                      <p className="text-[10px] text-slate-400">Tip: drag a strategy onto a folder to move it.</p>
                     </div>
                   </Card>
 
@@ -1783,7 +1935,7 @@ const PortfolioView = ({ user, result }) => {
                         <button type="button" onClick={selectShown} className="flex-1 px-2 py-1.5 text-[11px] font-semibold rounded-lg bg-white border border-slate-300 text-slate-700 hover:bg-slate-100 cursor-pointer">Select all in this view</button>
                         <button type="button" onClick={() => setSelected([])} className="px-3 py-1.5 text-[11px] font-semibold rounded-lg bg-white border border-slate-300 text-slate-700 hover:bg-slate-100 cursor-pointer">Clear</button>
                       </div>
-                      <div className="space-y-2 max-h-[46vh] overflow-y-auto pr-0.5">
+                      <div className="space-y-1 max-h-[54vh] overflow-y-auto pr-0.5">
                         {loading ? <p className="px-2 pb-2 text-[12px] text-slate-500">Loading...</p> : null}
                         {!loading && shown.length === 0 ? <p className="px-2 pb-2 text-[12px] text-slate-500">{runs.length === 0 ? 'Nothing saved yet.' : 'No strategies in this view.'}</p> : null}
                         {shown.map((r) => {
@@ -1791,22 +1943,24 @@ const PortfolioView = ({ user, result }) => {
                           const idx = selected.indexOf(r.id);
                           const old = (r.version || 1) < 2;
                           return (
-                            <div key={r.id} onClick={() => toggle(r.id)} className={'flex items-start gap-3 p-3 rounded-lg border cursor-pointer transition ' + (on ? 'border-indigo-400 bg-indigo-50/50' : 'border-slate-200 hover:border-slate-300 bg-white')}>
-                              <div className="mt-0.5 w-5 h-5 shrink-0 rounded-md flex items-center justify-center text-[10px] font-bold text-white" style={{ background: on ? strategyColor(idx) : '#E2E8F0' }}>{on ? idx + 1 : ''}</div>
+                            <div key={r.id} draggable onDragStart={(e) => { e.dataTransfer.setData('text/plain', r.id); e.dataTransfer.effectAllowed = 'move'; setDragId(r.id); }} onDragEnd={() => { setDragId(''); setOverId(''); }} onClick={() => toggle(r.id)} className={'flex items-center gap-2 px-2 py-1.5 rounded-lg border cursor-pointer transition ' + (on ? 'border-indigo-400 bg-indigo-50/50' : 'border-slate-200 hover:border-slate-300 bg-white') + (dragId === r.id ? ' opacity-40' : '')}>
+                              <div className="w-5 h-5 shrink-0 rounded-md flex items-center justify-center text-[10px] font-bold text-white" style={{ background: on ? strategyColor(idx) : '#E2E8F0' }}>{on ? idx + 1 : ''}</div>
                               <div className="flex-1 min-w-0">
-                                <div className="text-[13px] font-semibold truncate" style={{ color: NAVY }}>{r.name}</div>
-                                <div className="text-[11px] text-slate-500 truncate">{r.ticker} | {r.start} to {r.end}</div>
-                                <div className="flex items-center gap-2">
-                                  <span className="text-[11px] font-semibold" style={{ color: num(r.totalPnl) >= 0 ? GREEN : RED }}>{inr(num(r.totalPnl))}</span>
-                                  {old ? <span className="text-[10px] font-semibold text-amber-700 bg-amber-50 border border-amber-200 rounded px-1.5">old format</span> : null}
+                                <div className="flex items-center gap-1.5">
+                                  <span className="text-[12px] font-semibold truncate" style={{ color: NAVY }}>{r.name}</span>
+                                  {old ? <span className="text-[9px] font-semibold text-amber-700 bg-amber-50 border border-amber-200 rounded px-1">old</span> : null}
                                 </div>
-                                <select value={r.folder || ''} onClick={(e) => e.stopPropagation()} onChange={(e) => moveRun(r.id, e.target.value)} className="mt-1.5 w-full px-2 py-1 text-[11px] rounded-md border border-slate-200 bg-white text-slate-600">
+                                <div className="text-[10px] text-slate-500 truncate">{r.ticker} | {r.start} to {r.end}</div>
+                              </div>
+                              <div className="text-right shrink-0">
+                                <div className="text-[11px] font-semibold" style={{ color: num(r.totalPnl) >= 0 ? GREEN : RED }}>{inr(num(r.totalPnl))}</div>
+                                <select value={r.folder || ''} onClick={(e) => e.stopPropagation()} onChange={(e) => moveRun(r.id, e.target.value)} className="mt-0.5 w-[84px] px-1 py-0.5 text-[10px] rounded border border-slate-200 bg-white text-slate-600">
                                   <option value="">Unfiled</option>
                                   {folders.map((f) => <option key={f.id} value={f.id}>{f.name}</option>)}
                                 </select>
                               </div>
                               <button type="button" onClick={(e) => { e.stopPropagation(); remove(r.id); }} className="p-1 text-slate-400 hover:text-rose-600 cursor-pointer" title="Remove">
-                                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round"><path d="M18 6L6 18M6 6l12 12" /></svg>
+                                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round"><path d="M18 6L6 18M6 6l12 12" /></svg>
                               </button>
                             </div>
                           );
