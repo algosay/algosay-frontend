@@ -1,6 +1,7 @@
 // PORTFOLIO_VIEW_V3
 // PORTFOLIO_UI_V4 (logo theme, edge sample size, per-strategy MTM chips)
 // PORTFOLIO_UI_V5 (compact folders: rename, drag and drop, bulk delete; equity strategy chips)
+// PORTFOLIO_UI_V6 (sidebar: top-to-bottom dropdown folders with strategies inside)
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { collection, doc, getDocs, writeBatch, serverTimestamp } from 'firebase/firestore';
 import { db } from '../firebase';
@@ -1546,7 +1547,9 @@ const PortfolioView = ({ user, result }) => {
   const [open, setOpen] = useState(false);
   const [runs, setRuns] = useState([]);
   const [folders, setFolders] = useState([]);
-  const [fsel, setFsel] = useState('all');
+  const [openF, setOpenF] = useState({});
+  const [adding, setAdding] = useState(false);
+  const [menu, setMenu] = useState('');
   const [newFolder, setNewFolder] = useState('');
   const [saveFolder, setSaveFolder] = useState('');
   const [search, setSearch] = useState('');
@@ -1618,7 +1621,6 @@ const PortfolioView = ({ user, result }) => {
   const upToDate = !!savedRun && (savedRun.version || 1) >= 2;
 
   useEffect(() => { if (savedRun) setSaveFolder(savedRun.folder || ''); }, [savedRun && savedRun.id]); // eslint-disable-line
-  useEffect(() => { if (fsel !== 'all' && fsel !== 'none') setSaveFolder(fsel); }, [fsel]);
 
   const save = async () => {
     if (!current || !uid) return;
@@ -1641,6 +1643,7 @@ const PortfolioView = ({ user, result }) => {
       await batch.commit();
       setFull((f) => { const n = { ...f }; delete n[docId]; return n; });
       setMsg('Saved to your portfolio.');
+      setOpenF((o) => ({ ...o, [saveFolder || 'none']: true }));
       await load();
     } catch (e) {
       setErr('Save failed: ' + (e.message || e));
@@ -1648,8 +1651,7 @@ const PortfolioView = ({ user, result }) => {
     setSaving(false);
   };
 
-  const remove = async (id) => {
-    if (!window.confirm('Remove this strategy from your portfolio?')) return;
+  const removeRaw = async (id) => {
     try {
       const base = ['users', uid, 'portfolio_runs', id];
       const parts = await getDocs(collection(db, ...base, 'parts'));
@@ -1662,6 +1664,10 @@ const PortfolioView = ({ user, result }) => {
     } catch (e) {
       setErr('Delete failed: ' + (e.message || e));
     }
+  };
+  const remove = async (id) => {
+    if (!window.confirm('Remove this strategy from your portfolio?')) return;
+    await removeRaw(id);
   };
 
   const createFolder = async () => {
@@ -1676,7 +1682,9 @@ const PortfolioView = ({ user, result }) => {
       await b.commit();
       setFolders((f) => f.concat([{ id: ref.id, name: nm }]).sort((a, c) => String(a.name).localeCompare(String(c.name))));
       setNewFolder('');
-      setFsel(ref.id);
+      setAdding(false);
+      setOpenF((o) => ({ ...o, [ref.id]: true }));
+      setSaveFolder(ref.id);
       setErr('');
     } catch (e) {
       setErr('Could not create folder: ' + (e.message || e));
@@ -1692,7 +1700,7 @@ const PortfolioView = ({ user, result }) => {
       await b.commit();
       setFolders((x) => x.filter((y) => y.id !== f.id));
       setRuns((rs) => rs.map((r) => (r.folder === f.id ? { ...r, folder: '' } : r)));
-      if (fsel === f.id) setFsel('all');
+      setMenu('');
       if (saveFolder === f.id) setSaveFolder('');
     } catch (e) {
       setErr('Could not delete folder: ' + (e.message || e));
@@ -1741,17 +1749,15 @@ const PortfolioView = ({ user, result }) => {
   const strats = ready.map((x) => ({ name: x.r.name, color: strategyColor(x.i), margin: x.r.margin, trades: full[x.r.id].trades || [], mtm: full[x.r.id].mtm || {} }));
   const A = useMemo(() => (strats.length >= MIN_S && !pending.length ? analyze(strats, common, Number(capInput) || 0) : null), [full, selected, runs, common, capInput]); // eslint-disable-line
 
-  const counts = {};
-  runs.forEach((r) => { const k = r.folder || ''; counts[k] = (counts[k] || 0) + 1; });
   const q = search.trim().toLowerCase();
-  const shown = runs.filter((r) => (fsel === 'all' || (fsel === 'none' ? !r.folder : r.folder === fsel)) && (!q || (String(r.name) + ' ' + String(r.ticker)).toLowerCase().includes(q)));
-  const selectShown = () => setSelected(shown.filter((r) => (r.version || 1) >= 2).slice(0, MAX_S).map((r) => r.id));
+  const matches = (r) => !q || (String(r.name) + ' ' + String(r.ticker)).toLowerCase().includes(q);
+  const selectable = (list) => list.filter((r) => (r.version || 1) >= 2).map((r) => r.id);
+  const toggleMany = (ids) => setSelected((s) => (ids.every((id) => s.includes(id)) ? s.filter((x) => !ids.includes(x)) : s.concat(ids.filter((id) => !s.includes(id))).slice(0, MAX_S)));
 
   const [dragId, setDragId] = useState('');
   const [overId, setOverId] = useState('');
   const [renaming, setRenaming] = useState('');
   const [renameVal, setRenameVal] = useState('');
-  const curFolder = folders.find((f) => f.id === fsel) || null;
 
   const renameFolder = async (f, nm0) => {
     const nm = String(nm0 || '').trim().slice(0, 40);
@@ -1782,26 +1788,129 @@ const PortfolioView = ({ user, result }) => {
     moveRun(id, to);
   };
 
-  const bulkDelete = async () => {
-    const list = shown.map((r) => r.id);
+  const bulkDelete = async (list, label) => {
     if (!list.length) return;
-    const label = fsel === 'all' ? 'All strategies' : fsel === 'none' ? 'Unfiled' : (curFolder ? curFolder.name : 'this view');
-    if (!window.confirm('Permanently delete ' + list.length + ' saved strateg' + (list.length === 1 ? 'y' : 'ies') + ' shown in "' + label + '"? This cannot be undone.')) return;
-    const oldConfirm = window.confirm;
-    window.confirm = () => true;
-    try {
-      for (const id of list) { await remove(id); }
-    } catch (e) {
-      setErr('Could not delete: ' + (e.message || e));
-    } finally {
-      window.confirm = oldConfirm;
-    }
-    setSelected((s) => s.filter((x) => list.indexOf(x) < 0));
-    try { await load(); } catch (e) { /* ignore */ }
+    if (!window.confirm('Permanently delete ' + list.length + ' saved strateg' + (list.length === 1 ? 'y' : 'ies') + ' in "' + label + '"? This cannot be undone.')) return;
+    for (const r of list) { await removeRaw(r.id); }
+    setMenu('');
+    await load();
   };
 
   const pill = 'px-2 py-0.5 text-[11px] font-semibold rounded-md border ';
-  const folderTabs = [{ id: 'all', name: 'All strategies', n: runs.length }, { id: 'none', name: 'Unfiled', n: counts[''] || 0 }].concat(folders.map((f) => ({ id: f.id, name: f.name, n: counts[f.id] || 0, real: f })));
+  const smallBtn = 'px-2.5 py-1 text-[11px] font-semibold rounded-md bg-white border border-slate-300 text-slate-700 hover:bg-slate-100 cursor-pointer';
+  const dangerBtn = 'px-2.5 py-1 text-[11px] font-semibold rounded-md bg-white border border-rose-300 text-rose-600 hover:bg-rose-50 cursor-pointer';
+
+  // folders first, Unfiled always last
+  const groups = folders.map((f) => ({ id: f.id, name: f.name, real: f })).concat([{ id: 'none', name: 'Unfiled', real: null }]).map((g) => {
+    const all = runs.filter((r) => (g.real ? r.folder === g.id : !r.folder || !folders.some((f) => f.id === r.folder)));
+    const nameHit = q && String(g.name).toLowerCase().includes(q);
+    return { ...g, all, list: nameHit ? all : all.filter(matches) };
+  }).filter((g) => !q || g.list.length);
+  const visibleIds = selectable(groups.reduce((a, g) => a.concat(g.list), []));
+  const allVisibleOn = visibleIds.length > 0 && visibleIds.every((id) => selected.includes(id));
+  const anyOpen = groups.some((g) => openF[g.id]);
+  const setAllOpen = (v) => setOpenF(groups.reduce((o, g) => ({ ...o, [g.id]: v }), {}));
+
+  const dots = (
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><circle cx="12" cy="5" r="1.8" /><circle cx="12" cy="12" r="1.8" /><circle cx="12" cy="19" r="1.8" /></svg>
+  );
+
+  const checkBox = (state, onClick, label, color) => (
+    <button type="button" role="checkbox" aria-checked={state === 'some' ? 'mixed' : state === 'all'} aria-label={label} title={label} onClick={(e) => { e.stopPropagation(); onClick(); }}
+      className={'w-[18px] h-[18px] shrink-0 rounded-[5px] border flex items-center justify-center text-[10px] font-bold text-white cursor-pointer ' + (state === 'off' ? 'bg-white border-slate-300 hover:border-slate-500' : 'border-transparent')}
+      style={state === 'off' ? undefined : { background: color || NAVY }}>
+      {state === 'all' ? <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="4" strokeLinecap="round" strokeLinejoin="round"><path d="M5 12l5 5 9-10" /></svg> : state === 'some' ? <span className="w-2 h-[2px] bg-white rounded" /> : null}
+    </button>
+  );
+
+  const strategyRow = (r) => {
+    const on = selected.includes(r.id);
+    const old = (r.version || 1) < 2;
+    const key = 'r:' + r.id;
+    return (
+      <div key={r.id} className={'border-t border-slate-100 ' + (on ? 'bg-indigo-50/60' : 'bg-white hover:bg-slate-50') + (dragId === r.id ? ' opacity-40' : '')}>
+        <div draggable onDragStart={(e) => { e.dataTransfer.setData('text/plain', r.id); e.dataTransfer.effectAllowed = 'move'; setDragId(r.id); }} onDragEnd={() => { setDragId(''); setOverId(''); }} onClick={() => toggle(r.id)} className="flex items-start gap-2.5 pl-4 pr-1.5 py-2.5 cursor-pointer">
+          <div className="pt-0.5">{checkBox(on ? 'all' : 'off', () => toggle(r.id), 'Select ' + r.name, on ? strategyColor(selected.indexOf(r.id)) : undefined)}</div>
+          <div className="flex-1 min-w-0">
+            <div className="flex items-center gap-1.5">
+              <span className="text-[12px] font-semibold truncate" style={{ color: NAVY }} title={r.name}>{r.name}</span>
+              {old ? <span className="text-[9px] font-semibold text-amber-700 bg-amber-50 border border-amber-200 rounded px-1">old</span> : null}
+            </div>
+            <div className="mt-0.5 text-[10px] text-slate-500 truncate">{r.ticker} | {fmtDate(r.start)} to {fmtDate(r.end)}</div>
+            <div className="mt-0.5 text-[12px] font-semibold tabular-nums" style={{ color: num(r.totalPnl) >= 0 ? GREEN : RED }}>{inr(num(r.totalPnl))}</div>
+          </div>
+          <button type="button" onClick={(e) => { e.stopPropagation(); setMenu(menu === key ? '' : key); }} className="p-1 rounded-md text-slate-400 hover:text-slate-800 hover:bg-slate-200/70 cursor-pointer" title="Move or remove" aria-expanded={menu === key}>{dots}</button>
+        </div>
+        {menu === key ? (
+          <div className="pl-11 pr-3 pb-2.5 space-y-1.5">
+            <label className="block text-[10px] font-semibold uppercase tracking-wider text-slate-500">Move to folder</label>
+            <div className="flex gap-1.5">
+              <select value={r.folder || ''} onChange={(e) => { moveRun(r.id, e.target.value); setOpenF((o) => ({ ...o, [e.target.value || 'none']: true })); setMenu(''); }} className="flex-1 min-w-0 px-2 py-1 text-[11px] rounded-md border border-slate-300 bg-white text-slate-700">
+                <option value="">Unfiled</option>
+                {folders.map((f) => <option key={f.id} value={f.id}>{f.name}</option>)}
+              </select>
+              <button type="button" onClick={() => remove(r.id)} className={dangerBtn}>Remove</button>
+            </div>
+          </div>
+        ) : null}
+      </div>
+    );
+  };
+
+  const folderBlock = (g) => {
+    const isOpen = q ? true : !!openF[g.id];
+    const ids = selectable(g.list);
+    const picked = g.all.filter((r) => selected.includes(r.id)).length;
+    const pickedShown = ids.filter((id) => selected.includes(id)).length;
+    const state = !pickedShown ? 'off' : pickedShown === ids.length ? 'all' : 'some';
+    const key = 'f:' + g.id;
+    const total = sum(g.all.map((r) => num(r.totalPnl)));
+    const flip = () => setOpenF((o) => ({ ...o, [g.id]: !o[g.id] }));
+    return (
+      <div key={g.id} onDragOver={(e) => { e.preventDefault(); if (overId !== g.id) setOverId(g.id); }} onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) setOverId(''); }} onDrop={(e) => dropOn(e, g.id)}
+        className={'rounded-xl border bg-white overflow-hidden transition ' + (overId === g.id ? 'border-indigo-500 ring-2 ring-indigo-300' : picked ? 'border-indigo-300' : 'border-slate-200')}>
+        <div className={'flex items-center gap-2.5 pl-3 pr-1.5 py-2.5 ' + (isOpen ? 'bg-slate-50' : 'hover:bg-slate-50')}>
+          {checkBox(state, () => toggleMany(ids), 'Select all in ' + g.name)}
+          <button type="button" onClick={flip} aria-expanded={isOpen} className="flex-1 min-w-0 flex items-center gap-2.5 text-left cursor-pointer">
+            <svg width="18" height="18" viewBox="0 0 24 24" className="shrink-0" fill={g.real ? '#DBEAFE' : '#F1F5F9'} stroke={g.real ? '#2563EB' : '#94A3B8'} strokeWidth="1.8" strokeLinejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" /></svg>
+            <span className="flex-1 min-w-0">
+              <span className="block text-[13px] font-semibold truncate" style={{ color: NAVY }}>{g.name}</span>
+              <span className="block text-[10px] text-slate-500 truncate">
+                {g.all.length} strateg{g.all.length === 1 ? 'y' : 'ies'}
+                {g.all.length ? <span className="font-semibold" style={{ color: total >= 0 ? GREEN : RED }}>{' | ' + inr(total)}</span> : null}
+              </span>
+            </span>
+            {picked ? <span className="shrink-0 px-1.5 py-0.5 rounded-full text-[10px] font-bold text-white" style={{ background: NAVY }}>{picked}</span> : null}
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" className={'shrink-0 text-slate-400 transition-transform ' + (isOpen ? 'rotate-180' : '')}><path d="M6 9l6 6 6-6" /></svg>
+          </button>
+          <button type="button" onClick={() => { setMenu(menu === key ? '' : key); setRenaming(''); }} className={'p-1 rounded-md text-slate-400 hover:text-slate-800 hover:bg-slate-200/70 cursor-pointer ' + (g.real || g.all.length ? '' : 'invisible')} title="Folder options" aria-expanded={menu === key}>{dots}</button>
+        </div>
+
+        {menu === key ? (
+          <div className="px-3 py-2 border-t border-slate-100 bg-slate-50">
+            {g.real && renaming === g.id ? (
+              <div className="flex gap-1.5">
+                <input autoFocus value={renameVal} onChange={(e) => setRenameVal(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') renameFolder(g.real, renameVal); if (e.key === 'Escape') setRenaming(''); }} className="flex-1 min-w-0 px-2 py-1 text-[12px] rounded-md border border-slate-300 bg-white outline-none focus:border-indigo-400" />
+                <button type="button" onClick={() => renameFolder(g.real, renameVal)} className="px-2.5 py-1 text-[11px] font-semibold rounded-md text-white cursor-pointer" style={{ background: GREEN }}>Save</button>
+                <button type="button" onClick={() => setRenaming('')} className={smallBtn}>Cancel</button>
+              </div>
+            ) : (
+              <div className="flex flex-wrap gap-1.5">
+                {g.real ? <button type="button" onClick={() => { setRenaming(g.id); setRenameVal(g.name); }} className={smallBtn}>Rename</button> : null}
+                {g.real ? <button type="button" onClick={() => removeFolder(g.real)} className={smallBtn} title="Strategies inside move to Unfiled">Delete folder</button> : null}
+                {g.all.length ? <button type="button" onClick={() => bulkDelete(g.all, g.name)} className={dangerBtn} title="Permanently deletes the strategies in this folder">Delete all strategies</button> : null}
+              </div>
+            )}
+          </div>
+        ) : null}
+
+        {isOpen ? (
+          g.list.length ? g.list.map(strategyRow) : <div className="border-t border-slate-100 px-4 py-4 text-center text-[11px] text-slate-400">Empty folder. Drag a strategy here.</div>
+        ) : null}
+      </div>
+    );
+  };
+
   const iconBtn = 'flex items-center gap-2 px-3 py-2 rounded-lg text-[12px] font-semibold border border-white/20 text-white hover:bg-white/10 cursor-pointer transition';
 
   return (
@@ -1845,7 +1954,7 @@ const PortfolioView = ({ user, result }) => {
 
           <div className="flex flex-1 min-h-0">
             {!sideHidden ? (
-              <aside className="w-full lg:w-[350px] shrink-0 overflow-y-auto border-r border-slate-200 bg-[#F6F8FB] relative">
+              <aside className="w-full lg:w-[370px] shrink-0 overflow-y-auto border-r border-slate-200 bg-[#F6F8FB] relative">
                 <div className="p-4 space-y-4">
                   <Card className="p-4">
                     <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 mb-2">Latest backtest</div>
@@ -1879,95 +1988,37 @@ const PortfolioView = ({ user, result }) => {
                     {msg ? <div className="mt-2 text-[12px] font-medium text-emerald-700">{msg}</div> : null}
                   </Card>
 
-                  <Card>
-                    <Title right={<span className="text-[11px] font-semibold text-slate-400">{runs.length}/{MAX_SAVED} saved</span>}>Folders</Title>
-                    <div className="px-3 pb-3 space-y-2">
-                      <div className="flex flex-wrap gap-1.5">
-                        {folderTabs.map((f) => {
-                          const on = fsel === f.id;
-                          const target = f.id !== 'all';
-                          const over = overId === f.id && target;
-                          return (
-                            <div key={f.id} onClick={() => { setFsel(f.id); setRenaming(''); }}
-                              onDragOver={target ? (e) => { e.preventDefault(); if (overId !== f.id) setOverId(f.id); } : undefined}
-                              onDragLeave={target ? () => setOverId('') : undefined}
-                              onDrop={target ? (e) => dropOn(e, f.id) : undefined}
-                              title={target ? 'Drop a strategy here to move it' : 'Show every saved strategy'}
-                              className={'flex items-center gap-1.5 pl-2 pr-1.5 py-1 rounded-full cursor-pointer text-[11px] font-semibold border transition max-w-full ' + (over ? 'ring-2 ring-indigo-400 ' : '') + (on ? 'text-white border-transparent' : 'bg-white text-slate-700 border-slate-200 hover:border-slate-300')}
-                              style={on ? { background: NAVY } : undefined}>
-                              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" /></svg>
-                              <span className="truncate max-w-[110px]">{f.name}</span>
-                              <span className={'px-1.5 rounded-full text-[10px] ' + (on ? 'bg-white/20' : 'bg-slate-100 text-slate-500')}>{f.n}</span>
-                            </div>
-                          );
-                        })}
+                  <div>
+                    <div className="flex items-center justify-between gap-2 mb-2">
+                      <div>
+                        <div className="text-[14px] font-bold" style={{ color: NAVY }}>My strategies</div>
+                        <div className="text-[11px] text-slate-500">{runs.length}/{MAX_SAVED} saved | {selected.length} selected</div>
                       </div>
-                      <div className="flex flex-wrap items-center gap-1.5 pt-1.5 border-t border-slate-100">
-                        {curFolder ? (
-                          renaming === curFolder.id ? (
-                            <>
-                              <input autoFocus value={renameVal} onChange={(e) => setRenameVal(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') renameFolder(curFolder, renameVal); if (e.key === 'Escape') setRenaming(''); }} className="flex-1 min-w-0 px-2 py-1 text-[11px] rounded-md border border-slate-300 bg-white outline-none focus:border-indigo-400" />
-                              <button type="button" onClick={() => renameFolder(curFolder, renameVal)} className="px-2 py-1 text-[11px] font-semibold rounded-md text-white cursor-pointer" style={{ background: GREEN }}>Save</button>
-                              <button type="button" onClick={() => setRenaming('')} className="px-2 py-1 text-[11px] font-semibold rounded-md bg-white border border-slate-300 text-slate-600 cursor-pointer">Cancel</button>
-                            </>
-                          ) : (
-                            <>
-                              <button type="button" onClick={() => { setRenaming(curFolder.id); setRenameVal(curFolder.name); }} className="px-2 py-1 text-[11px] font-semibold rounded-md bg-white border border-slate-300 text-slate-700 hover:bg-slate-100 cursor-pointer">Rename</button>
-                              <button type="button" onClick={() => removeFolder(curFolder)} className="px-2 py-1 text-[11px] font-semibold rounded-md bg-white border border-slate-300 text-slate-700 hover:bg-slate-100 cursor-pointer" title="Strategies inside move to Unfiled">Delete folder</button>
-                            </>
-                          )
-                        ) : null}
-                        {shown.length ? <button type="button" onClick={bulkDelete} className="ml-auto px-2 py-1 text-[11px] font-semibold rounded-md bg-white border border-rose-300 text-rose-600 hover:bg-rose-50 cursor-pointer" title="Permanently deletes the strategies listed below">{'Delete ' + shown.length + ' strateg' + (shown.length === 1 ? 'y' : 'ies') + ' in this view'}</button> : null}
-                      </div>
-                      <div className="flex gap-1.5">
-                        <input value={newFolder} onChange={(e) => setNewFolder(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') createFolder(); }} placeholder="New folder name" className="flex-1 min-w-0 px-2.5 py-1 text-[12px] rounded-lg border border-slate-300 bg-white outline-none focus:border-indigo-400" />
-                        <button type="button" onClick={createFolder} className="px-3 py-1 text-[12px] font-semibold rounded-lg text-white cursor-pointer" style={{ background: GREEN }}>Add</button>
-                      </div>
-                      <p className="text-[10px] text-slate-400">Tip: drag a strategy onto a folder to move it.</p>
+                      <button type="button" onClick={() => { setAdding((v) => !v); setNewFolder(''); }} className="flex items-center gap-1.5 px-3 py-1.5 text-[12px] font-semibold rounded-lg text-white cursor-pointer" style={{ background: NAVY }}>
+                        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round"><path d="M12 5v14M5 12h14" /></svg>
+                        New folder
+                      </button>
                     </div>
-                  </Card>
-
-                  <Card>
-                    <Title>{'Strategies (' + selected.length + '/' + MAX_S + ' selected)'}</Title>
-                    <div className="px-3 pb-3 space-y-2">
-                      <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search name or ticker" className="w-full px-3 py-1.5 text-[12px] rounded-lg border border-slate-300 bg-white outline-none focus:border-indigo-400" />
-                      <div className="flex gap-2">
-                        <button type="button" onClick={selectShown} className="flex-1 px-2 py-1.5 text-[11px] font-semibold rounded-lg bg-white border border-slate-300 text-slate-700 hover:bg-slate-100 cursor-pointer">Select all in this view</button>
-                        <button type="button" onClick={() => setSelected([])} className="px-3 py-1.5 text-[11px] font-semibold rounded-lg bg-white border border-slate-300 text-slate-700 hover:bg-slate-100 cursor-pointer">Clear</button>
+                    {adding ? (
+                      <div className="flex gap-1.5 mb-2 p-2 rounded-xl border border-slate-200 bg-white">
+                        <input autoFocus value={newFolder} maxLength={40} onChange={(e) => setNewFolder(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') createFolder(); if (e.key === 'Escape') setAdding(false); }} placeholder="Folder name" className="flex-1 min-w-0 px-2.5 py-1.5 text-[12px] rounded-lg border border-slate-300 bg-white outline-none focus:border-indigo-400" />
+                        <button type="button" onClick={createFolder} className="px-3 py-1.5 text-[12px] font-semibold rounded-lg text-white cursor-pointer" style={{ background: GREEN }}>Create</button>
+                        <button type="button" onClick={() => setAdding(false)} className={smallBtn}>Cancel</button>
                       </div>
-                      <div className="space-y-1 max-h-[54vh] overflow-y-auto pr-0.5">
-                        {loading ? <p className="px-2 pb-2 text-[12px] text-slate-500">Loading...</p> : null}
-                        {!loading && shown.length === 0 ? <p className="px-2 pb-2 text-[12px] text-slate-500">{runs.length === 0 ? 'Nothing saved yet.' : 'No strategies in this view.'}</p> : null}
-                        {shown.map((r) => {
-                          const on = selected.includes(r.id);
-                          const idx = selected.indexOf(r.id);
-                          const old = (r.version || 1) < 2;
-                          return (
-                            <div key={r.id} draggable onDragStart={(e) => { e.dataTransfer.setData('text/plain', r.id); e.dataTransfer.effectAllowed = 'move'; setDragId(r.id); }} onDragEnd={() => { setDragId(''); setOverId(''); }} onClick={() => toggle(r.id)} className={'flex items-center gap-2 px-2 py-1.5 rounded-lg border cursor-pointer transition ' + (on ? 'border-indigo-400 bg-indigo-50/50' : 'border-slate-200 hover:border-slate-300 bg-white') + (dragId === r.id ? ' opacity-40' : '')}>
-                              <div className="w-5 h-5 shrink-0 rounded-md flex items-center justify-center text-[10px] font-bold text-white" style={{ background: on ? strategyColor(idx) : '#E2E8F0' }}>{on ? idx + 1 : ''}</div>
-                              <div className="flex-1 min-w-0">
-                                <div className="flex items-center gap-1.5">
-                                  <span className="text-[12px] font-semibold truncate" style={{ color: NAVY }}>{r.name}</span>
-                                  {old ? <span className="text-[9px] font-semibold text-amber-700 bg-amber-50 border border-amber-200 rounded px-1">old</span> : null}
-                                </div>
-                                <div className="text-[10px] text-slate-500 truncate">{r.ticker} | {r.start} to {r.end}</div>
-                              </div>
-                              <div className="text-right shrink-0">
-                                <div className="text-[11px] font-semibold" style={{ color: num(r.totalPnl) >= 0 ? GREEN : RED }}>{inr(num(r.totalPnl))}</div>
-                                <select value={r.folder || ''} onClick={(e) => e.stopPropagation()} onChange={(e) => moveRun(r.id, e.target.value)} className="mt-0.5 w-[84px] px-1 py-0.5 text-[10px] rounded border border-slate-200 bg-white text-slate-600">
-                                  <option value="">Unfiled</option>
-                                  {folders.map((f) => <option key={f.id} value={f.id}>{f.name}</option>)}
-                                </select>
-                              </div>
-                              <button type="button" onClick={(e) => { e.stopPropagation(); remove(r.id); }} className="p-1 text-slate-400 hover:text-rose-600 cursor-pointer" title="Remove">
-                                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round"><path d="M18 6L6 18M6 6l12 12" /></svg>
-                              </button>
-                            </div>
-                          );
-                        })}
+                    ) : null}
+                    <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search folder, name or ticker" className="w-full px-3 py-2 text-[12px] rounded-lg border border-slate-300 bg-white outline-none focus:border-indigo-400" />
+                    <div className="flex items-center justify-between py-2 text-[11px] font-semibold text-slate-600">
+                      <button type="button" disabled={!visibleIds.length} onClick={() => toggleMany(visibleIds)} className="hover:text-slate-900 cursor-pointer disabled:opacity-40">{allVisibleOn ? 'Unselect all' : 'Select all'}</button>
+                      <div className="flex gap-3">
+                        {selected.length ? <button type="button" onClick={() => setSelected([])} className="hover:text-slate-900 cursor-pointer">Clear</button> : null}
+                        {!q ? <button type="button" onClick={() => setAllOpen(!anyOpen)} className="hover:text-slate-900 cursor-pointer">{anyOpen ? 'Collapse all' : 'Expand all'}</button> : null}
                       </div>
                     </div>
-                  </Card>
+                    {loading ? <p className="py-2 text-[12px] text-slate-500">Loading...</p> : null}
+                    {!loading && q && !groups.length ? <p className="py-2 text-[12px] text-slate-500">No match found.</p> : null}
+                    <div className="flex flex-col gap-2">{groups.map(folderBlock)}</div>
+                    <p className="mt-2 text-[10px] text-slate-400">Tip: drag a strategy onto a folder to move it.</p>
+                  </div>
 
                   <Card className="p-4 space-y-3">
                     <label className="flex items-center gap-2 text-[12px] font-semibold text-slate-700 cursor-pointer"><input type="checkbox" checked={common} onChange={(e) => setCommon(e.target.checked)} />Common period only</label>
@@ -1978,8 +2029,8 @@ const PortfolioView = ({ user, result }) => {
                   </Card>
                 </div>
                 {selected.length >= MIN_S ? (
-                  <div className="sticky bottom-0 p-3 bg-gradient-to-t from-[#F6F8FB] via-[#F6F8FB] to-transparent">
-                    <button type="button" onClick={() => setSideHidden(true)} className="w-full py-2.5 rounded-lg text-white text-[13px] font-semibold cursor-pointer shadow-lg active:scale-[0.99]" style={{ background: 'linear-gradient(90deg,#0F1B2D,#10445A)' }}>View report full screen</button>
+                  <div className="sticky bottom-0 z-10 p-3 bg-gradient-to-t from-[#F6F8FB] via-[#F6F8FB] to-transparent">
+                    <button type="button" onClick={() => setSideHidden(true)} className="w-full py-2.5 rounded-lg text-white text-[13px] font-semibold cursor-pointer shadow-lg active:scale-[0.99]" style={{ background: 'linear-gradient(90deg,#0F1B2D,#10445A)' }}>{'View report (' + selected.length + ' selected)'}</button>
                   </div>
                 ) : null}
               </aside>
