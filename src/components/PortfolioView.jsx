@@ -1,6 +1,7 @@
 // PORTFOLIO_VIEW_V3
 // PORTFOLIO_UI_V4 (logo theme, edge sample size, per-strategy MTM chips)
 // PORTFOLIO_UI_V5 (compact folders: rename, drag and drop, bulk delete; equity strategy chips)
+// PORTFOLIO_UI_V7 (view and copy the strategy prompt)
 // PORTFOLIO_UI_V6 (sidebar: top-to-bottom dropdown folders with strategies inside)
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { collection, doc, getDocs, writeBatch, serverTimestamp } from 'firebase/firestore';
@@ -147,7 +148,7 @@ export const buildRun = (result) => {
       recordId: result.record_id || null,
       ticker,
       timeframe: meta.timeframe || result.timeframe || '',
-      strategyText: text.slice(0, 400),
+      strategyText: String(meta.strategy_text || '').trim().slice(0, 5000),
       defaultName: text ? text.slice(0, 44) : ticker + ' strategy',
       start: dates[0],
       end: dates[dates.length - 1],
@@ -1550,6 +1551,8 @@ const PortfolioView = ({ user, result }) => {
   const [openF, setOpenF] = useState({});
   const [adding, setAdding] = useState(false);
   const [menu, setMenu] = useState('');
+  const [promptId, setPromptId] = useState('');
+  const [copied, setCopied] = useState('');
   const [newFolder, setNewFolder] = useState('');
   const [saveFolder, setSaveFolder] = useState('');
   const [search, setSearch] = useState('');
@@ -1823,6 +1826,40 @@ const PortfolioView = ({ user, result }) => {
     </button>
   );
 
+  const copyPrompt = async (key, value) => {
+    try {
+      await navigator.clipboard.writeText(value);
+      setCopied(key);
+      setTimeout(() => setCopied(''), 1500);
+    } catch (e) {
+      setErr('Could not copy. Select the text and copy it.');
+    }
+  };
+
+  const promptBlock = (key, value) => {
+    const isOpen = promptId === key;
+    return (
+      <div onClick={(e) => e.stopPropagation()}>
+        <button type="button" onClick={() => setPromptId(isOpen ? '' : key)} aria-expanded={isOpen} className="mt-1.5 flex items-center gap-1 text-[11px] font-semibold text-indigo-600 hover:text-indigo-800 cursor-pointer">
+          {isOpen ? 'Hide prompt' : 'View prompt'}
+          <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round" className={isOpen ? 'rotate-180' : ''}><path d="M6 9l6 6 6-6" /></svg>
+        </button>
+        {isOpen ? (
+          <div className="mt-1.5 rounded-lg border border-slate-200 bg-white p-2.5 cursor-auto">
+            {value ? (
+              <>
+                <div className="max-h-48 overflow-y-auto whitespace-pre-wrap break-words text-[11px] leading-relaxed text-slate-700 select-text">{value}</div>
+                <button type="button" onClick={() => copyPrompt(key, value)} className="mt-2 px-2.5 py-1 text-[11px] font-semibold rounded-md bg-white border border-slate-300 text-slate-700 hover:bg-slate-100 cursor-pointer">{copied === key ? 'Copied' : 'Copy'}</button>
+              </>
+            ) : (
+              <div className="text-[11px] text-slate-400">Prompt was not saved for this strategy.</div>
+            )}
+          </div>
+        ) : null}
+      </div>
+    );
+  };
+
   const strategyRow = (r) => {
     const on = selected.includes(r.id);
     const old = (r.version || 1) < 2;
@@ -1838,6 +1875,7 @@ const PortfolioView = ({ user, result }) => {
             </div>
             <div className="mt-0.5 text-[10px] text-slate-500 truncate">{r.ticker} | {fmtDate(r.start)} to {fmtDate(r.end)}</div>
             <div className="mt-0.5 text-[12px] font-semibold tabular-nums" style={{ color: num(r.totalPnl) >= 0 ? GREEN : RED }}>{inr(num(r.totalPnl))}</div>
+            {promptBlock(r.id, r.strategyText)}
           </div>
           <button type="button" onClick={(e) => { e.stopPropagation(); setMenu(menu === key ? '' : key); }} className="p-1 rounded-md text-slate-400 hover:text-slate-800 hover:bg-slate-200/70 cursor-pointer" title="Move or remove" aria-expanded={menu === key}>{dots}</button>
         </div>
@@ -1969,6 +2007,7 @@ const PortfolioView = ({ user, result }) => {
                         <div className="text-[12px] text-slate-500">{current.summary.start} to {current.summary.end}</div>
                         <div className="text-[15px] font-semibold mt-1" style={{ color: current.summary.totalPnl >= 0 ? GREEN : RED }}>{inr(current.summary.totalPnl)}</div>
                         <div className="text-[11px] mt-1" style={{ color: current.summary.mtmDays ? '#047857' : '#B45309' }}>{current.summary.mtmDays ? 'Minute MTM captured for ' + current.summary.mtmDays + ' of ' + current.summary.days + ' day(s)' : 'No minute MTM in this result (drawdown will use closed trades)'}</div>
+                        {promptBlock('latest', current.summary.strategyText)}
                         {upToDate ? (
                           <div className="mt-3 text-[12px] font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-lg px-3 py-2">Already saved in portfolio</div>
                         ) : (
