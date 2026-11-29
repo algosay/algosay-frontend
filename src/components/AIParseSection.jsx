@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import axios from 'axios';
+import StrategyHelper from './StrategyHelper';
 
 // ─────────────────────────────────────────────────────────────
 // Small UI helpers
@@ -368,6 +369,11 @@ const AIParseSection = ({
         }
       >
         <Box className="p-4">
+          <StrategyHelper
+            value={localPrompt}
+            disabled={isParsing}
+            onChange={(v) => { setLocalPrompt(v); if (setAiPrompt) setAiPrompt(v); }}
+          />
           <textarea
             ref={textareaRef}
             rows="8"
