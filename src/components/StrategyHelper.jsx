@@ -197,8 +197,8 @@ const Field = ({ name, children }) => <label className="sl-field">{name}{childre
 const StrategyHelper = ({ value, onChange, disabled }) => {
   const [tab, setTab] = useState('');
   const [index, setIndex] = useState(INDICES[0]);
-  const [from, setFrom] = useState('2026-06-03');
-  const [to, setTo] = useState('2026-06-07');
+  const [from, setFrom] = useState('2026-08-03');
+  const [to, setTo] = useState('2026-08-07');
   const [cat, setCat] = useState('A');
   const [query, setQuery] = useState('');
   const [seg, setSeg] = useState(SEGMENTS[0].tag);
