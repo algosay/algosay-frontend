@@ -1243,12 +1243,13 @@ const StrategySweep = ({ A, gStart, gStep, rules, setRules }) => { // STRAT_SIM_
   const dN = sim.net - (cur ? cur.base.net : sim.net);
   return (
     <Card>
-      <Title right={have.length ? <button type="button" onClick={sumCsv} className="px-3 py-1.5 text-[12px] font-semibold rounded-lg bg-white border border-slate-300 text-slate-700 hover:bg-slate-100 cursor-pointer">Download CSV</button> : null}>Strategy-wise best SL / Target</Title>
+      <Title right={have.length ? <button type="button" onClick={sumCsv} className="px-3 py-1.5 text-[12px] font-semibold rounded-lg bg-white border border-slate-300 text-slate-700 hover:bg-slate-100 cursor-pointer">Download CSV</button> : null}>Individual Strategy: SL / Target</Title>
       <div className="px-5 pb-4 space-y-4">
         <p className="text-[11px] text-slate-500 leading-relaxed">
           Each strategy is replayed on its own minute MTM. When its own SL or target is touched, only that strategy exits for the day and its later trades are skipped. Only days where the whole portfolio has minute MTM are simulated.
         </p>
-        <div className="overflow-auto">
+        <details className="rounded-lg border border-slate-200"><summary className="cursor-pointer px-3 py-2 text-[12px] font-semibold text-slate-700">All strategies summary (open to see every strategy)</summary>
+        <div className="overflow-auto max-h-[360px]">
           <table className="w-full text-[12px]">
             <thead className="bg-slate-50 text-slate-500 border-y border-slate-200"><tr><Th>Strategy</Th><Th right>Original net</Th><Th right>Best SL</Th><Th right>Best target</Th><Th right>Best net</Th><Th right>Change</Th><Th right>Max DD (orig / best)</Th></tr></thead>
             <tbody>
@@ -1275,13 +1276,13 @@ const StrategySweep = ({ A, gStart, gStep, rules, setRules }) => { // STRAT_SIM_
               ) : null}
             </tbody>
           </table>
-        </div>
+        </div></details>
         <p className="text-[11px] text-slate-400">Each strategy is tuned separately on the same days, so the total is optimistic and can be over-fitted. Prefer a setting that also works for the neighbouring cells.</p>
 
         {cur ? (
           <>
             <div className="flex flex-wrap items-center gap-3">
-              <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">Strategy</span>
+              <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">Select individual strategy</span>
               <select value={si} onChange={(e) => choose(Number(e.target.value))} className="min-w-[220px] max-w-full px-3 py-2 text-[13px] rounded-lg border border-slate-300 bg-white">
                 {strats.map((s, i) => <option key={i} value={i}>{s.name}</option>)}
               </select>
@@ -1371,12 +1372,12 @@ const RulesPortfolio = ({ A, rules, setRules, gStart, gStep }) => { // RULES_LOC
   };
   return (
     <Card>
-      <Title right={<div className="flex gap-1.5"><button type="button" onClick={lockBest} className="px-3 py-1.5 text-[12px] font-semibold rounded-lg bg-white border border-slate-300 text-slate-700 hover:bg-slate-100 cursor-pointer">Lock best of every strategy</button><button type="button" onClick={clearAll} className="px-3 py-1.5 text-[12px] font-semibold rounded-lg bg-white border border-slate-300 text-slate-700 hover:bg-slate-100 cursor-pointer">Clear all</button></div>}>Portfolio with locked strategy rules</Title>
+      <Title right={<div className="flex gap-1.5"><button type="button" onClick={lockBest} className="px-3 py-1.5 text-[12px] font-semibold rounded-lg bg-white border border-slate-300 text-slate-700 hover:bg-slate-100 cursor-pointer">Lock best of every strategy</button><button type="button" onClick={clearAll} className="px-3 py-1.5 text-[12px] font-semibold rounded-lg bg-white border border-slate-300 text-slate-700 hover:bg-slate-100 cursor-pointer">Clear all</button></div>}>Combined Portfolio + locked individual rules</Title>
       <div className="px-5 pb-4 space-y-4">
         <p className="text-[11px] text-slate-500 leading-relaxed">
           Set SL / target for each strategy and press Lock (or lock from the strategy grid above). Each locked strategy exits alone when its own MTM touches its level; the others keep running. The whole portfolio result below uses all locked rules together. You can also add an overall portfolio SL / target on top.
         </p>
-        <div className="overflow-auto">
+        <div className="overflow-auto max-h-[360px]">
           <table className="w-full text-[12px]">
             <thead className="bg-slate-50 text-slate-500 border-y border-slate-200"><tr><Th>Strategy</Th><Th>SL (Rs)</Th><Th>Target (Rs)</Th><Th>Status</Th><Th right>Exit days (SL / TP)</Th></tr></thead>
             <tbody>
@@ -1449,6 +1450,7 @@ const SimTab = ({ A, sl, tp, setSl, setTp }) => {
   const [gStart, setGStart] = useState(5000); // DEEP_SWEEP_V1
   const [gStep, setGStep] = useState(5000);
   const [rules, setRules] = useState({}); // RULES_LOCK_V1
+  const [view, setView] = useState('combined'); // SIM_VIEW_V1
   const sim = useMemo(() => simulateOverall(A, sl, tp), [A, sl, tp]);
   const grid = useMemo(() => {
     const ds = Object.keys(A.mtmDay);
@@ -1508,14 +1510,26 @@ const SimTab = ({ A, sl, tp, setSl, setTp }) => {
   };
   return (
     <div className="space-y-4">
+      <Card className="p-4"> {/* SIM_VIEW_V1 */}
+        <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 mb-2">What do you want to simulate?</div>
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-2">
+          {[['combined', 'Combined Portfolio', 'All ' + A.strats.length + ' strategies together as one portfolio'], ['strategy', 'Individual Strategy', 'Pick one strategy from a list and test it alone'], ['rules', 'Combined + Locked Rules', 'Lock SL / Target per strategy, see the whole portfolio result']].map((o) => (
+            <button key={o[0]} type="button" onClick={() => setView(o[0])} className="text-left px-4 py-3 rounded-lg border cursor-pointer" style={{ background: view === o[0] ? NAVY : '#fff', color: view === o[0] ? '#fff' : '#334155', borderColor: view === o[0] ? NAVY : '#CBD5E1' }}>
+              <div className="text-[13px] font-semibold">{o[1]}</div>
+              <div className="text-[11px] opacity-80 mt-0.5">{o[2]}</div>
+            </button>
+          ))}
+        </div>
+      </Card>
+      {view === 'combined' ? (<>
       <Card className="p-5">
         <div className="flex flex-wrap items-end gap-4">
           <div>
-            <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 mb-1">Overall MTM stop-loss (Rs)</div>
+            <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 mb-1">Combined portfolio stop-loss (Rs)</div>
             <input value={sl} onChange={(e) => setSl(e.target.value.replace(/[^0-9.]/g, ''))} placeholder="e.g. 20000" className="w-44 px-3 py-2 text-[13px] rounded-lg border border-slate-300 bg-white outline-none focus:border-indigo-400" />
           </div>
           <div>
-            <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 mb-1">Overall MTM target (Rs)</div>
+            <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 mb-1">Combined portfolio target (Rs)</div>
             <input value={tp} onChange={(e) => setTp(e.target.value.replace(/[^0-9.]/g, ''))} placeholder="e.g. 40000" className="w-44 px-3 py-2 text-[13px] rounded-lg border border-slate-300 bg-white outline-none focus:border-indigo-400" />
           </div>
           <button type="button" onClick={() => { setSl(''); setTp(''); }} className="px-3 py-2 text-[12px] font-semibold rounded-lg bg-white border border-slate-300 text-slate-700 hover:bg-slate-100 cursor-pointer">Reset</button>
@@ -1567,6 +1581,7 @@ const SimTab = ({ A, sl, tp, setSl, setTp }) => {
           </Card>
         </>
       ) : null}
+      </>) : null}
 
       <Card className="p-4"> {/* DEEP_SWEEP_V2 */}
         <div className="flex flex-wrap items-end gap-5">
@@ -1588,12 +1603,12 @@ const SimTab = ({ A, sl, tp, setSl, setTp }) => {
         </div>
         <p className="mt-2 text-[11px] text-slate-400">Each level is tested as SL (rows) and Target (columns). If your losses or profits are bigger than 20 levels, raise the Step.</p>
       </Card>
-      <StrategySweep A={A} gStart={gStart} gStep={gStep} rules={rules} setRules={setRules} />
-      <RulesPortfolio A={A} rules={rules} setRules={setRules} gStart={gStart} gStep={gStep} />
+      {view === 'strategy' ? <StrategySweep A={A} gStart={gStart} gStep={gStep} rules={rules} setRules={setRules} /> : null}
+      {view === 'rules' ? <RulesPortfolio A={A} rules={rules} setRules={setRules} gStart={gStart} gStep={gStep} /> : null}
 
-      {grid ? (
+      {view === 'combined' && grid ? (
         <Card>
-          <Title>Quick sweep: net P&amp;L for different SL / target pairs</Title>
+          <Title>Combined Portfolio: net P&amp;L for different SL / target pairs</Title>
           <div className="px-5 pb-4 overflow-x-auto">
             <table className="text-[12px]">
               <thead>
