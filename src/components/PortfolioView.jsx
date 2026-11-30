@@ -1,5 +1,6 @@
 // PORTFOLIO_VIEW_V3
 // PORTFOLIO_UI_V10 (fix: false 'Already saved in portfolio' when record_id is reused)
+// PORTFOLIO_UI_V11 (fix: even a small prompt change counts as a new strategy, not 'Already saved')
 // PORTFOLIO_UI_V4 (logo theme, edge sample size, per-strategy MTM chips)
 // PORTFOLIO_UI_V5 (compact folders: rename, drag and drop, bulk delete; equity strategy chips)
 // PORTFOLIO_UI_V9 (simulator: all metrics, original vs simulated)
@@ -2152,7 +2153,8 @@ export const ReportBody = ({ A, strats }) => {
 
 /* ---------- panel (Firestore save / load / select / folders) ---------- */
 const fpHash = (s) => { let h = 2166136261; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); } return (h >>> 0).toString(36); };
-const sameRun = (r, s) => r.start === s.start && r.end === s.end && num(r.tradesCount) === s.tradesCount && Math.abs(num(r.totalPnl) - s.totalPnl) < 1;
+const normTxt = (t) => String(t || '').replace(/\s+/g, ' ').trim().slice(0, 5000);
+const sameRun = (r, s) => r.start === s.start && r.end === s.end && num(r.tradesCount) === s.tradesCount && Math.abs(num(r.totalPnl) - s.totalPnl) < 1 && (!normTxt(r.strategyText) || normTxt(r.strategyText) === normTxt(s.strategyText));
 
 const PortfolioView = ({ user, result, onUsePrompt }) => {
   const uid = user && user.uid;
