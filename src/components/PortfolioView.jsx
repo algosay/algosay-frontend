@@ -1,4 +1,5 @@
 // PORTFOLIO_VIEW_V3
+// PORTFOLIO_UI_V10 (fix: false 'Already saved in portfolio' when record_id is reused)
 // PORTFOLIO_UI_V4 (logo theme, edge sample size, per-strategy MTM chips)
 // PORTFOLIO_UI_V5 (compact folders: rename, drag and drop, bulk delete; equity strategy chips)
 // PORTFOLIO_UI_V9 (simulator: all metrics, original vs simulated)
@@ -2150,6 +2151,9 @@ export const ReportBody = ({ A, strats }) => {
 };
 
 /* ---------- panel (Firestore save / load / select / folders) ---------- */
+const fpHash = (s) => { let h = 2166136261; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); } return (h >>> 0).toString(36); };
+const sameRun = (r, s) => r.start === s.start && r.end === s.end && num(r.tradesCount) === s.tradesCount && Math.abs(num(r.totalPnl) - s.totalPnl) < 1;
+
 const PortfolioView = ({ user, result, onUsePrompt }) => {
   const uid = user && user.uid;
   const [open, setOpen] = useState(false);
@@ -2226,8 +2230,10 @@ const PortfolioView = ({ user, result, onUsePrompt }) => {
   };
   useEffect(() => { if (open) load(); /* eslint-disable-next-line */ }, [open, uid]);
 
-  const docId = current ? (current.summary.recordId ? 'run_' + current.summary.recordId : 'run_' + Date.now()) : null;
-  const savedRun = current && current.summary.recordId ? runs.find((r) => r.id === docId) : null;
+  const oldId = current && current.summary.recordId ? 'run_' + current.summary.recordId : null;
+  const fpId = current ? 'run_' + (current.summary.recordId || 'x') + '_' + fpHash([current.summary.ticker, current.summary.start, current.summary.end, current.summary.tradesCount, Math.round(current.summary.totalPnl), current.summary.strategyText].join('|')) : null;
+  const savedRun = current ? (runs.find((r) => r.id === fpId) || (oldId ? runs.find((r) => r.id === oldId && sameRun(r, current.summary)) : null) || null) : null;
+  const docId = savedRun ? savedRun.id : fpId;
   const upToDate = !!savedRun && (savedRun.version || 1) >= 2;
 
   useEffect(() => { if (savedRun) setSaveFolder(savedRun.folder || ''); }, [savedRun && savedRun.id]); // eslint-disable-line
