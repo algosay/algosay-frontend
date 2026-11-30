@@ -292,11 +292,28 @@ const ProtectedDashboard = ({ logic }) => {
                     }`}
                   >
                     {logic.loading ? (
-                      <><svg className="animate-spin h-5 w-5 text-[#5B667A]" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24"><circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"></circle><path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path></svg> Running backtest...</>
+                      <><svg className="animate-spin h-5 w-5 text-[#5B667A]" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24"><circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"></circle><path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path></svg> Running backtest...{logic.progress && logic.progress.percent > 0 ? " " + Math.round(logic.progress.percent) + "%" : ""}</>
                     ) : !logic.isConfirmed ? 'Lock parameters to execute' : (logic.isSubscribed ? `Run backtest (Free - ${logic.subscriptionPlan})` : 'Run backtest (Cost: 1 Credit)')}
                   </button>
                 </div>
 
+                {/* [progress v1] progress bar */}
+                {logic.loading && logic.progress && (
+                  <div className="mb-4 bg-white border border-[#DDE2E9] rounded-lg p-3">
+                    <div className="flex justify-between items-center gap-3 mb-1.5 text-[12px] font-semibold text-[#121A2B]">
+                      <span className="truncate">{logic.progress.message || "Running backtest..."}</span>
+                      <span className="font-mono whitespace-nowrap">
+                        {Math.round(logic.progress.percent || 0)}% done / {Math.max(0, 100 - Math.round(logic.progress.percent || 0))}% pending
+                      </span>
+                    </div>
+                    <div className="w-full h-2.5 bg-[#E9EDF2] rounded-full overflow-hidden">
+                      <div
+                        className="h-full bg-[#1F9D6B] rounded-full transition-all duration-500"
+                        style={{ width: Math.min(100, Math.max(0, logic.progress.percent || 0)) + "%" }}
+                      />
+                    </div>
+                  </div>
+                )}
                 {logic.error && <div className="bg-[#FDECEC] text-[#B42F2F] p-3 rounded-lg border border-[#F5C2C2] mb-4 text-[13px] font-semibold">{logic.error}</div>}
 
                 <ResultsDashboard 

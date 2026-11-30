@@ -580,6 +580,63 @@ export const useAppLogic = () => {
     }
   };
 
+  // [progress v1] real progress bar: starts a background job on the server and polls it
+  const [progress, setProgress] = useState({ percent: 0, message: "" });
+
+  const progressFetch = async (url, opts) => {
+    const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+    const jsonResp = (obj, status) =>
+      new Response(JSON.stringify(obj), { status: status, headers: { "Content-Type": "application/json" } });
+
+    setProgress({ percent: 1, message: "Connecting to server (can take up to a minute if it was idle)..." });
+    const startRes = await fetch(url + "_async", opts);
+
+    if (startRes.status === 404 || startRes.status === 405) {
+      // older backend without progress support: old single-request behaviour
+      setProgress({ percent: 5, message: "Running backtest..." });
+      return fetch(url, opts);
+    }
+    if (!startRes.ok) return startRes;
+
+    let job = null;
+    try { job = await startRes.json(); } catch (e) { job = null; }
+    if (!job || !job.job_id) return jsonResp({ detail: "Server did not return a job id" }, 500);
+
+    const pollUrl = url + "_progress/" + job.job_id;
+    const started = Date.now();
+    let failures = 0;
+    for (;;) {
+      await sleep(1000);
+      if (Date.now() - started > 25 * 60 * 1000) {
+        return jsonResp({ detail: "Backtest timed out. Please try a shorter date range." }, 500);
+      }
+      let st = null;
+      try {
+        const r = await fetch(pollUrl, { cache: "no-store" });
+        if (r.status === 404) {
+          return jsonResp({ detail: "Backtest job expired or the server restarted. Please run again." }, 500);
+        }
+        st = await r.json();
+        failures = 0;
+      } catch (e) {
+        failures += 1;
+        if (failures >= 10) {
+          return jsonResp({ detail: "Lost connection to the server while the backtest was running." }, 500);
+        }
+        continue;
+      }
+      if (st.status === "done") {
+        setProgress({ percent: 100, message: "Done" });
+        return jsonResp(st.result, 200);
+      }
+      if (st.status === "error") {
+        return jsonResp({ detail: st.error || "Backtest failed", error: st.error || "Backtest failed" }, 500);
+      }
+      setProgress({ percent: st.percent || 0, message: st.message || "Running backtest..." });
+    }
+  };
+
+
   const runBacktest = async () => {
     if (!isConfirmed) return; 
 
@@ -767,7 +824,7 @@ export const useAppLogic = () => {
     };
 
     try {
-      const response = await fetch("https://algosay-backend.onrender.com/run_strategy", {
+      const response = await progressFetch("https://algosay-backend.onrender.com/run_strategy", {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
@@ -832,6 +889,6 @@ export const useAppLogic = () => {
     indicators, legs,
     loading, result, error, withTax, setWithTax,
     handleParsedDataSuccess, addLeg, updateLeg, removeLeg, addIndicator, updateIndicator, removeIndicator,
-    handleSaveStrategy, openStrategiesModal, loadStrategy, handleDeleteStrategy, runBacktest
+    handleSaveStrategy, openStrategiesModal, loadStrategy, handleDeleteStrategy, runBacktest, progress
   };
 };
