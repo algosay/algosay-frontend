@@ -622,15 +622,55 @@ const LegCard = ({ leg, index, updateLeg, removeLeg }) => {
                     <input type="number" min="0" value={leg.leg_mtm_sl ?? ''} onChange={(e) => updateLeg(leg.id, 'leg_mtm_sl', Number(e.target.value))} className={NUM} placeholder="0" />
                   </Field>
                 </div>
+                {/* [PHASE-STRIKE v1] */}
                 {Array.isArray(leg.phase_risk) && leg.phase_risk.length > 0 && (
                   <div className="mt-2 space-y-1">
-                    <p className="text-[10.5px] font-semibold text-slate-600">Phase SL / Target (by entry time)</p>
-                    {leg.phase_risk.map((ph, pi) => (
-                      <p key={pi} className="font-num text-[11px] text-slate-700">
-                        {(ph.from_time || ph.fromTime || '--:--')} to {(ph.to_time || ph.toTime || '--:--')}: SL {ph.stopLoss ?? ph.stop_loss ?? '-'}{ph.slUnit || ph.sl_unit || ''} | TGT {ph.target ?? '-'}{ph.targetUnit || ph.target_unit || ''}
-                      </p>
-                    ))}
-                    <button onClick={() => updateLeg(leg.id, 'phase_risk', [])} className="text-[10.5px] text-rose-600 hover:underline">Clear phases</button>
+                    <p className="text-[10.5px] font-semibold text-slate-600">Phases by entry time (strike / target)</p>
+                    <div className="grid grid-cols-12 gap-1 text-[9.5px] font-medium uppercase tracking-wide text-slate-400">
+                      <span className="col-span-3">From</span>
+                      <span className="col-span-3">To</span>
+                      <span className="col-span-2">Strike</span>
+                      <span className="col-span-1">Dist</span>
+                      <span className="col-span-3">Target</span>
+                    </div>
+                    {leg.phase_risk.map((ph, pi) => {
+                      const setPh = (patch) => updateLeg(leg.id, 'phase_risk', leg.phase_risk.map((p, i) => (i === pi ? { ...p, ...patch } : p)));
+                      const phStrike = String(ph.strike_type || ph.strikeType || '').toUpperCase();
+                      return (
+                        <div key={pi} className="grid grid-cols-12 items-center gap-1">
+                          <input type="time" value={ph.from_time || ph.fromTime || ''} onChange={(e) => setPh({ from_time: e.target.value })} className={`${INPUT} font-num col-span-3`} />
+                          <input type="time" value={ph.to_time || ph.toTime || ''} onChange={(e) => setPh({ to_time: e.target.value })} className={`${INPUT} font-num col-span-3`} />
+                          <select
+                            value={phStrike}
+                            onChange={(e) => setPh({ strike_type: e.target.value, strike_distance: e.target.value === 'ATM' ? 0 : (Number(ph.strike_distance) || 1) })}
+                            className={`${SELECT} col-span-2`}
+                          >
+                            <option value="">Leg</option>
+                            <option value="ATM">ATM</option>
+                            <option value="ITM">ITM</option>
+                            <option value="OTM">OTM</option>
+                          </select>
+                          <input
+                            type="number" min="0"
+                            value={ph.strike_distance ?? ''}
+                            disabled={phStrike !== 'ITM' && phStrike !== 'OTM'}
+                            onChange={(e) => setPh({ strike_distance: e.target.value === '' ? '' : Number(e.target.value) })}
+                            className={`${NUM} col-span-1`}
+                          />
+                          <input
+                            type="number" min="0"
+                            value={ph.target ?? ''}
+                            onChange={(e) => setPh({ target: e.target.value === '' ? '' : Number(e.target.value) })}
+                            className={`${NUM} col-span-3`}
+                            placeholder={ph.targetUnit || ph.target_unit || '%'}
+                          />
+                        </div>
+                      );
+                    })}
+                    <div className="flex gap-3">
+                      <button onClick={() => updateLeg(leg.id, 'phase_risk', [...leg.phase_risk, { from_time: '', to_time: '', target: '', targetUnit: '%', stopLoss: 0, slUnit: '%', strike_type: '', strike_distance: 0 }])} className="text-[10.5px] text-indigo-600 hover:underline">+ Add phase</button>
+                      <button onClick={() => updateLeg(leg.id, 'phase_risk', [])} className="text-[10.5px] text-rose-600 hover:underline">Clear phases</button>
+                    </div>
                   </div>
                 )}
               </Group>
