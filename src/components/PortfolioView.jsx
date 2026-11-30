@@ -468,7 +468,7 @@ export const analyze = (strats, common, capOverride) => {
     cumC, c2c, strats: sStats, corr, avgCorr, sumDd,
     ddBenefit: sumDd && maxDd ? (1 - Math.abs(maxDd) / Math.abs(sumDd)) * 100 : null,
     weekday, dte, hours, sides, reasons, monthly, calendar, yearly, years: yearsList,
-    mtmDay, estDay, tradesByDay, trades, insights: ins,
+    mtmDay, estDay, tradesByDay, tbS: tb, trades, insights: ins,
     expectancyDay: nD ? net / nD : 0,
   };
 };
@@ -521,6 +521,86 @@ export const simulateOverall = (A, sl, tp) => { /* SIM_CSV_V2 */
   });
   const ds = tstats(rows.map((x) => x.net));
   return { active, slv, tpv, rows, cumSim, dip: A.mtmDays ? longest : null, net: cum, maxDd: dd, slDays, tpDays, simDays, totalDays: A.days.length, winRate: ds.winRate, pf: ds.pf, losses: ds.losses };
+};
+
+// STRAT_SIM_V1: per-strategy MTM stop-loss / target simulator (uses the strategy's own minute line)
+export const simulateStrategy = (A, si, sl, tp) => {
+  const slv = Number(sl) > 0 ? Number(sl) : 0;
+  const tpv = Number(tp) > 0 ? Number(tp) : 0;
+  const active = !!(slv || tpv);
+  const tbd = (A.tbS && A.tbS[si]) || {};
+  let cum = 0; let peak = 0; let dd = 0;
+  let slDays = 0; let tpDays = 0; let simDays = 0;
+  const rows = [];
+  A.days.forEach((r) => {
+    const trs = tbd[r.date] || [];
+    if (!trs.length) return;
+    const origChg = trs.reduce((s, t) => s + t[T_CHG], 0);
+    const origNet = trs.reduce((s, t) => s + t[T_NET], 0);
+    let net = origNet; let chg = origChg; let trades = trs.length;
+    let hit = ''; let at = ''; let xm = null; let sim = false;
+    const m = A.mtmDay[r.date];
+    const ln = m && m.lines ? m.lines.find((l) => l.si === si) : null;
+    const v = ln && ln.v && m.times && ln.v.length === m.times.length ? ln.v : null;
+    if (v) {
+      let idx = -1;
+      if (active) {
+        sim = true;
+        for (let i = 0; i < v.length; i++) {
+          const x = v[i];
+          if (typeof x !== 'number' || !isFinite(x)) continue;
+          if (slv && x <= -slv) { idx = i; hit = 'SL'; break; }
+          if (tpv && x >= tpv) { idx = i; hit = 'TP'; break; }
+        }
+      }
+      const end = idx >= 0 ? idx : v.length - 1;
+      for (let i = 0; i <= end; i++) {
+        const x = v[i];
+        if (typeof x !== 'number' || !isFinite(x)) continue;
+        const eq = cum + x;
+        if (eq > peak) peak = eq;
+        if (eq - peak < dd) dd = eq - peak;
+      }
+      if (idx >= 0) {
+        at = m.times[idx]; xm = v[idx];
+        const taken = trs.filter((t) => !t[T_ET] || t[T_ET] <= at);
+        chg = taken.reduce((s, t) => s + t[T_CHG], 0);
+        trades = taken.length;
+        net = xm - chg;
+        if (hit === 'SL') slDays += 1; else tpDays += 1;
+      }
+      if (sim) simDays += 1;
+    }
+    cum += net;
+    if (cum > peak) peak = cum;
+    if (cum - peak < dd) dd = cum - peak;
+    rows.push({ date: r.date, orig: origNet, net, delta: net - origNet, hit, at, sim, chg, trades, origTrades: trs.length, mtmAt: xm, cum });
+  });
+  return { active, slv, tpv, rows, net: cum, maxDd: dd, slDays, tpDays, simDays, days: rows.length };
+};
+
+export const sweepStrategy = (A, si) => {
+  const lows = []; const highs = [];
+  Object.keys(A.mtmDay || {}).forEach((d) => {
+    const m = A.mtmDay[d];
+    const ln = m && m.lines ? m.lines.find((l) => l.si === si) : null;
+    if (!ln || !ln.v || !ln.v.length) return;
+    const vv = ln.v.filter((x) => typeof x === 'number' && isFinite(x));
+    if (!vv.length) return;
+    lows.push(Math.min.apply(null, vv));
+    highs.push(Math.max.apply(null, vv));
+  });
+  if (!lows.length) return null;
+  const bs = Math.max(1000, Math.abs(Math.min(0, Math.min.apply(null, lows))));
+  const bt = Math.max(1000, Math.max(0, Math.max.apply(null, highs)));
+  const nice = (v) => { const stp = v >= 100000 ? 10000 : v >= 20000 ? 5000 : v >= 5000 ? 1000 : 500; return Math.max(stp, Math.round(v / stp) * stp); };
+  const fr = [0.25, 0.4, 0.6, 0.8, 1];
+  const sls = [0].concat(Array.from(new Set(fr.map((q) => nice(bs * q)))).sort((a, b) => a - b));
+  const tps = [0].concat(Array.from(new Set(fr.map((q) => nice(bt * q)))).sort((a, b) => a - b));
+  const cells = sls.map((s) => tps.map((t) => simulateStrategy(A, si, s, t)));
+  let best = cells[0][0].net; let bi = 0; let bj = 0;
+  cells.forEach((row, i) => row.forEach((c, j) => { if (c.net > best) { best = c.net; bi = i; bj = j; } }));
+  return { sls, tps, cells, best, bestS: sls[bi], bestT: tps[bj], bestCell: cells[bi][bj], base: cells[0][0] };
 };
 
 /* ---------- minimal .xlsx writer (no extra npm package needed) ---------- */
@@ -1049,6 +1129,123 @@ const SimCompare = ({ A, sim }) => {
   );
 };
 
+const StrategySweep = ({ A }) => { // STRAT_SIM_V1
+  const strats = A.strats || [];
+  const [pick, setPick] = useState(0);
+  const [sl, setSl] = useState('');
+  const [tp, setTp] = useState('');
+  const sweeps = useMemo(() => strats.map((s, i) => sweepStrategy(A, i)), [A]);
+  const si = pick < strats.length ? pick : 0;
+  const cur = sweeps[si] || null;
+  const sim = useMemo(() => simulateStrategy(A, si, sl, tp), [A, si, sl, tp]);
+  if (!strats.length) return null;
+  const choose = (i) => { setPick(i); setSl(''); setTp(''); };
+  const have = sweeps.map((s, i) => (s ? i : -1)).filter((i) => i >= 0);
+  const sumBase = have.reduce((a, i) => a + sweeps[i].base.net, 0);
+  const sumBest = have.reduce((a, i) => a + sweeps[i].best, 0);
+  const sumCsv = () => {
+    const hd = ['Strategy', 'Original net', 'Best SL (Rs)', 'Best target (Rs)', 'Best net', 'Change', 'Original max DD', 'Best max DD'];
+    const body = have.map((i) => { const s = sweeps[i]; return [strats[i].name, round2(s.base.net), s.bestS || '', s.bestT || '', round2(s.best), round2(s.best - s.base.net), round2(s.base.maxDd), round2(s.bestCell.maxDd)]; });
+    body.push(['TOTAL (each tuned separately, optimistic)', round2(sumBase), '', '', round2(sumBest), round2(sumBest - sumBase), '', '']);
+    downloadCsv('Strategywise_Best_SL_Target.csv', hd, body);
+  };
+  const dayCsv = () => {
+    const hd = ['Date', 'SL set (Rs)', 'Target set (Rs)', 'Original net', 'Simulated net', 'Change', 'Trades original', 'Trades simulated', 'Exit by', 'Exit at', 'MTM at exit', 'Cumulative simulated'];
+    const body = sim.rows.map((r) => [r.date, sim.slv || '', sim.tpv || '', round2(r.orig), round2(r.net), round2(r.delta), r.origTrades, r.trades, r.hit, r.at, r.mtmAt === null ? '' : round2(r.mtmAt), round2(r.cum)]);
+    downloadCsv('Strategy_' + String(strats[si].name).replace(/[^A-Za-z0-9_-]+/g, '_') + '_SL_Target_Sim.csv', hd, body);
+  };
+  const dN = sim.net - (cur ? cur.base.net : sim.net);
+  return (
+    <Card>
+      <Title right={have.length ? <button type="button" onClick={sumCsv} className="px-3 py-1.5 text-[12px] font-semibold rounded-lg bg-white border border-slate-300 text-slate-700 hover:bg-slate-100 cursor-pointer">Download CSV</button> : null}>Strategy-wise best SL / Target</Title>
+      <div className="px-5 pb-4 space-y-4">
+        <p className="text-[11px] text-slate-500 leading-relaxed">
+          Each strategy is replayed on its own minute MTM. When its own SL or target is touched, only that strategy exits for the day and its later trades are skipped. Only days where the whole portfolio has minute MTM are simulated.
+        </p>
+        <div className="overflow-auto">
+          <table className="w-full text-[12px]">
+            <thead className="bg-slate-50 text-slate-500 border-y border-slate-200"><tr><Th>Strategy</Th><Th right>Original net</Th><Th right>Best SL</Th><Th right>Best target</Th><Th right>Best net</Th><Th right>Change</Th><Th right>Max DD (orig / best)</Th></tr></thead>
+            <tbody>
+              {strats.map((s, i) => {
+                const w = sweeps[i];
+                return (
+                  <tr key={i} onClick={() => choose(i)} className={'border-b border-slate-100 cursor-pointer hover:bg-slate-50 ' + (i === si ? 'bg-indigo-50' : '')}>
+                    <Td bold>{s.name}</Td>
+                    {w ? (
+                      <>
+                        <Td right t={tone(w.base.net)}>{inr(w.base.net)}</Td>
+                        <Td right>{w.bestS ? inr(w.bestS) : 'None'}</Td>
+                        <Td right>{w.bestT ? inr(w.bestT) : 'None'}</Td>
+                        <Td right t={tone(w.best)} bold>{inr(w.best)}</Td>
+                        <Td right t={tone(w.best - w.base.net)}>{w.best - w.base.net ? inr(w.best - w.base.net) : '-'}</Td>
+                        <Td right>{inr(w.base.maxDd) + ' / ' + inr(w.bestCell.maxDd)}</Td>
+                      </>
+                    ) : (<Td right>No minute MTM</Td>)}
+                  </tr>
+                );
+              })}
+              {have.length > 1 ? (
+                <tr className="bg-slate-50 font-semibold"><Td bold>Total</Td><Td right t={tone(sumBase)}>{inr(sumBase)}</Td><Td right /><Td right /><Td right t={tone(sumBest)} bold>{inr(sumBest)}</Td><Td right t={tone(sumBest - sumBase)}>{sumBest - sumBase ? inr(sumBest - sumBase) : '-'}</Td><Td right /></tr>
+              ) : null}
+            </tbody>
+          </table>
+        </div>
+        <p className="text-[11px] text-slate-400">Each strategy is tuned separately on the same days, so the total is optimistic and can be over-fitted. Prefer a setting that also works for the neighbouring cells.</p>
+
+        {cur ? (
+          <>
+            <div className="text-[12px] font-semibold text-slate-700">{strats[si].name}: net P&amp;L for SL / target pairs</div>
+            <div className="overflow-x-auto">
+              <table className="text-[12px]">
+                <thead>
+                  <tr><th className="pr-3 pb-1 text-left text-slate-500 font-semibold">SL \ Target</th>{cur.tps.map((t) => <th key={t} className="px-1 pb-1 text-slate-500 font-semibold">{t ? compact(t) : 'None'}</th>)}</tr>
+                </thead>
+                <tbody>
+                  {cur.sls.map((s, ri) => (
+                    <tr key={s}>
+                      <td className="pr-3 py-0.5 font-semibold text-slate-600 whitespace-nowrap">{s ? compact(s) : 'None'}</td>
+                      {cur.tps.map((t, ci) => {
+                        const c = cur.cells[ri][ci];
+                        const isBest = c.net === cur.best;
+                        return (
+                          <td key={t} className="px-1 py-0.5">
+                            <button type="button" title={'Max DD ' + inr(c.maxDd)} onClick={() => { setSl(s ? String(s) : ''); setTp(t ? String(t) : ''); }} className="w-24 h-9 rounded-md font-semibold cursor-pointer border" style={{ background: c.net >= 0 ? 'rgba(31,157,107,0.14)' : 'rgba(214,69,69,0.14)', color: c.net >= 0 ? '#14744F' : '#B42F2F', borderColor: isBest ? NAVY : 'transparent', borderWidth: isBest ? 2 : 1 }}>{compact(c.net)}</button>
+                          </td>
+                        );
+                      })}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            <div className="flex flex-wrap items-end gap-3">
+              <div>
+                <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 mb-1">Strategy SL (Rs)</div>
+                <input value={sl} onChange={(e) => setSl(e.target.value.replace(/[^0-9.]/g, ''))} placeholder="e.g. 5000" className="w-36 px-3 py-2 text-[13px] rounded-lg border border-slate-300 bg-white outline-none focus:border-indigo-400" />
+              </div>
+              <div>
+                <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 mb-1">Strategy target (Rs)</div>
+                <input value={tp} onChange={(e) => setTp(e.target.value.replace(/[^0-9.]/g, ''))} placeholder="e.g. 10000" className="w-36 px-3 py-2 text-[13px] rounded-lg border border-slate-300 bg-white outline-none focus:border-indigo-400" />
+              </div>
+              <button type="button" onClick={() => { setSl(''); setTp(''); }} className="px-3 py-2 text-[12px] font-semibold rounded-lg bg-white border border-slate-300 text-slate-700 hover:bg-slate-100 cursor-pointer">Reset</button>
+              {sim.active ? <button type="button" onClick={dayCsv} className="px-3 py-2 text-[12px] font-semibold rounded-lg bg-white border border-slate-300 text-slate-700 hover:bg-slate-100 cursor-pointer">Download this strategy CSV</button> : null}
+            </div>
+            {sim.active ? (
+              <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
+                <Kpi label="Simulated net" value={inr(sim.net)} t={tone(sim.net)} sub={'Original ' + inr(cur.base.net)} />
+                <Kpi label="Change vs original" value={inr(dN)} t={tone(dN)} />
+                <Kpi label="Max drawdown" value={inr(sim.maxDd)} t={tone(sim.maxDd)} sub={'Original ' + inr(cur.base.maxDd)} />
+                <Kpi label="SL hit days" value={String(sim.slDays)} t={sim.slDays ? 'neg' : ''} />
+                <Kpi label="Target hit days" value={String(sim.tpDays)} t={sim.tpDays ? 'pos' : ''} />
+              </div>
+            ) : null}
+          </>
+        ) : (<div className="text-[12px] text-slate-500">No minute MTM for this strategy, so it cannot be simulated.</div>)}
+      </div>
+    </Card>
+  );
+};
+
 const SimTab = ({ A, sl, tp, setSl, setTp }) => {
   const sim = useMemo(() => simulateOverall(A, sl, tp), [A, sl, tp]);
   const grid = useMemo(() => {
@@ -1170,6 +1367,8 @@ const SimTab = ({ A, sl, tp, setSl, setTp }) => {
           </Card>
         </>
       ) : null}
+
+      <StrategySweep A={A} />
 
       {grid ? (
         <Card>
