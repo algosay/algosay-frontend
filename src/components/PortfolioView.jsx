@@ -524,15 +524,13 @@ export const simulateOverall = (A, sl, tp) => { /* SIM_CSV_V2 */
 };
 
 // DEEP_SWEEP_V1: dense SL / target levels (start, start+step, ...), max 14 per side
-export const sweepLevels = (maxVal, start, step, cap) => {
-  const lim = cap || 14;
-  const s0 = Math.max(500, Number(start) || 5000);
-  const base = Math.max(500, Number(step) || 5000);
-  let st = base;
+export const sweepLevels = (maxVal, start, step, cap) => { // DEEP_SWEEP_V2: even steps, max 20 levels
+  const lim = cap || 20;
+  const s0 = Math.max(500, Number(start) || 1000);
+  const st = Math.max(500, Number(step) || 1000);
   const top = Math.max(maxVal || 0, s0);
-  while (Math.floor((top - s0) / st) + 1 > lim) st += base;
   const out = [0];
-  for (let v = s0; v <= top + 1e-9; v += st) out.push(v);
+  for (let v = s0; v < top + st - 1e-9 && out.length <= lim; v += st) out.push(v);
   return out;
 };
 
@@ -1282,7 +1280,13 @@ const StrategySweep = ({ A, gStart, gStep, rules, setRules }) => { // STRAT_SIM_
 
         {cur ? (
           <>
-            <div className="text-[12px] font-semibold text-slate-700">{strats[si].name}: net P&amp;L for SL / target pairs</div>
+            <div className="flex flex-wrap items-center gap-3">
+              <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">Strategy</span>
+              <select value={si} onChange={(e) => choose(Number(e.target.value))} className="min-w-[220px] max-w-full px-3 py-2 text-[13px] rounded-lg border border-slate-300 bg-white">
+                {strats.map((s, i) => <option key={i} value={i}>{s.name}</option>)}
+              </select>
+              <span className="text-[12px] text-slate-500">Net P&amp;L for each SL (rows) / Target (columns) pair. Dark border = best. Click a cell to load it.</span>
+            </div>
             <div className="overflow-x-auto">
               <table className="text-[12px]">
                 <thead>
@@ -1296,8 +1300,8 @@ const StrategySweep = ({ A, gStart, gStep, rules, setRules }) => { // STRAT_SIM_
                         const c = cur.cells[ri][ci];
                         const isBest = c.net === cur.best;
                         return (
-                          <td key={t} className="px-1 py-0.5">
-                            <button type="button" title={'Max DD ' + inr(c.maxDd)} onClick={() => { setSl(s ? String(s) : ''); setTp(t ? String(t) : ''); }} className="w-24 h-9 rounded-md font-semibold cursor-pointer border" style={{ background: c.net >= 0 ? 'rgba(31,157,107,0.14)' : 'rgba(214,69,69,0.14)', color: c.net >= 0 ? '#14744F' : '#B42F2F', borderColor: isBest ? NAVY : 'transparent', borderWidth: isBest ? 2 : 1 }}>{compact(c.net)}</button>
+                          <td key={t} className="px-0.5 py-0.5">
+                            <button type="button" title={'Max DD ' + inr(c.maxDd)} onClick={() => { setSl(s ? String(s) : ''); setTp(t ? String(t) : ''); }} className="w-[68px] h-8 text-[11px] rounded-md font-semibold cursor-pointer border" style={{ background: c.net >= 0 ? 'rgba(31,157,107,0.14)' : 'rgba(214,69,69,0.14)', color: c.net >= 0 ? '#14744F' : '#B42F2F', borderColor: isBest ? NAVY : 'transparent', borderWidth: isBest ? 2 : 1 }}>{compact(c.net)}</button>
                           </td>
                         );
                       })}
@@ -1564,21 +1568,25 @@ const SimTab = ({ A, sl, tp, setSl, setTp }) => {
         </>
       ) : null}
 
-      <Card className="p-4"> {/* DEEP_SWEEP_V1 */}
-        <div className="flex flex-wrap items-center gap-4 text-[12px] text-slate-600">
-          <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">Sweep depth</span>
-          <label className="flex items-center gap-2">Start from
-            <select value={gStart} onChange={(e) => setGStart(Number(e.target.value))} className="px-2 py-1.5 text-[12px] rounded-lg border border-slate-300 bg-white">
-              {[1000, 2500, 5000, 10000].map((v) => <option key={v} value={v}>{v.toLocaleString('en-IN')}</option>)}
-            </select>
-          </label>
-          <label className="flex items-center gap-2">Step
-            <select value={gStep} onChange={(e) => setGStep(Number(e.target.value))} className="px-2 py-1.5 text-[12px] rounded-lg border border-slate-300 bg-white">
+      <Card className="p-4"> {/* DEEP_SWEEP_V2 */}
+        <div className="flex flex-wrap items-end gap-5">
+          <div>
+            <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 mb-1">Start from (Rs)</div>
+            <select value={gStart} onChange={(e) => setGStart(Number(e.target.value))} className="w-36 px-3 py-2 text-[13px] rounded-lg border border-slate-300 bg-white">
               {[500, 1000, 2500, 5000, 10000].map((v) => <option key={v} value={v}>{v.toLocaleString('en-IN')}</option>)}
             </select>
-          </label>
-          <span className="text-[11px] text-slate-400">Levels: start, start + step, ... up to your deepest loss / highest profit. Max 14 per side, the step widens automatically if the range is bigger.</span>
+          </div>
+          <div>
+            <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 mb-1">Step (Rs)</div>
+            <select value={gStep} onChange={(e) => setGStep(Number(e.target.value))} className="w-36 px-3 py-2 text-[13px] rounded-lg border border-slate-300 bg-white">
+              {[500, 1000, 2500, 5000, 10000].map((v) => <option key={v} value={v}>{v.toLocaleString('en-IN')}</option>)}
+            </select>
+          </div>
+          <div className="text-[12px] text-slate-600 pb-2">
+            Levels: <b>{[0, 1, 2, 3].map((k) => compact(gStart + k * gStep)).join(', ')} ...</b> up to 20 per side
+          </div>
         </div>
+        <p className="mt-2 text-[11px] text-slate-400">Each level is tested as SL (rows) and Target (columns). If your losses or profits are bigger than 20 levels, raise the Step.</p>
       </Card>
       <StrategySweep A={A} gStart={gStart} gStep={gStep} rules={rules} setRules={setRules} />
       <RulesPortfolio A={A} rules={rules} setRules={setRules} gStart={gStart} gStep={gStep} />
@@ -1599,8 +1607,8 @@ const SimTab = ({ A, sl, tp, setSl, setTp }) => {
                       const c = grid.cells[ri][ci];
                       const isBest = c.net === grid.best;
                       return (
-                        <td key={t} className="px-1 py-0.5">
-                          <button type="button" title={'Max DD ' + inr(c.maxDd)} onClick={() => { setSl(s ? String(s) : ''); setTp(t ? String(t) : ''); }} className="w-24 h-9 rounded-md font-semibold cursor-pointer border" style={{ background: c.net >= 0 ? 'rgba(31,157,107,0.14)' : 'rgba(214,69,69,0.14)', color: c.net >= 0 ? '#14744F' : '#B42F2F', borderColor: isBest ? NAVY : 'transparent', borderWidth: isBest ? 2 : 1 }}>{compact(c.net)}</button>
+                        <td key={t} className="px-0.5 py-0.5">
+                          <button type="button" title={'Max DD ' + inr(c.maxDd)} onClick={() => { setSl(s ? String(s) : ''); setTp(t ? String(t) : ''); }} className="w-[68px] h-8 text-[11px] rounded-md font-semibold cursor-pointer border" style={{ background: c.net >= 0 ? 'rgba(31,157,107,0.14)' : 'rgba(214,69,69,0.14)', color: c.net >= 0 ? '#14744F' : '#B42F2F', borderColor: isBest ? NAVY : 'transparent', borderWidth: isBest ? 2 : 1 }}>{compact(c.net)}</button>
                         </td>
                       );
                     })}
