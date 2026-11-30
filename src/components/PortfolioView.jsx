@@ -523,6 +523,19 @@ export const simulateOverall = (A, sl, tp) => { /* SIM_CSV_V2 */
   return { active, slv, tpv, rows, cumSim, dip: A.mtmDays ? longest : null, net: cum, maxDd: dd, slDays, tpDays, simDays, totalDays: A.days.length, winRate: ds.winRate, pf: ds.pf, losses: ds.losses };
 };
 
+// DEEP_SWEEP_V1: dense SL / target levels (start, start+step, ...), max 14 per side
+export const sweepLevels = (maxVal, start, step, cap) => {
+  const lim = cap || 14;
+  const s0 = Math.max(500, Number(start) || 5000);
+  const base = Math.max(500, Number(step) || 5000);
+  let st = base;
+  const top = Math.max(maxVal || 0, s0);
+  while (Math.floor((top - s0) / st) + 1 > lim) st += base;
+  const out = [0];
+  for (let v = s0; v <= top + 1e-9; v += st) out.push(v);
+  return out;
+};
+
 // STRAT_SIM_V1: per-strategy MTM stop-loss / target simulator (uses the strategy's own minute line)
 export const simulateStrategy = (A, si, sl, tp) => {
   const slv = Number(sl) > 0 ? Number(sl) : 0;
@@ -579,7 +592,84 @@ export const simulateStrategy = (A, si, sl, tp) => {
   return { active, slv, tpv, rows, net: cum, maxDd: dd, slDays, tpDays, simDays, days: rows.length };
 };
 
-export const sweepStrategy = (A, si) => {
+// RULES_LOCK_V1: locked per-strategy SL / target rules applied to the whole portfolio
+export const simulateRules = (A, rules, osl, otp) => {
+  const oslv = Number(osl) > 0 ? Number(osl) : 0;
+  const otpv = Number(otp) > 0 ? Number(otp) : 0;
+  const ruled = Object.keys(rules || {}).filter((k) => rules[k] && (Number(rules[k].sl) > 0 || Number(rules[k].tp) > 0)).map(Number);
+  const active = ruled.length > 0 || !!oslv || !!otpv;
+  let cum = 0; let peak = 0; let dd = 0;
+  let stratExitDays = 0; let ovSl = 0; let ovTp = 0; let simDays = 0;
+  const hits = {};
+  const rows = [];
+  A.days.forEach((r) => {
+    const m = A.mtmDay[r.date];
+    let net = r.net; let chg = r.chg; let trades = r.trades;
+    let hit = ''; let at = ''; let xm = null; let sim = false; let exitsTxt = '';
+    if (m && active && m.total && m.times) {
+      sim = true; simDays += 1;
+      const n = m.total.length;
+      const adj = m.total.slice();
+      const exitAt = {};
+      const parts = [];
+      ruled.forEach((si) => {
+        const ln = m.lines ? m.lines.find((l) => l.si === si) : null;
+        if (!ln || !ln.v || ln.v.length !== n) return;
+        const rl = rules[si];
+        const sl = Number(rl.sl) || 0; const tp = Number(rl.tp) || 0;
+        let e = -1; let why = '';
+        for (let i = 0; i < n; i++) {
+          const x = ln.v[i];
+          if (typeof x !== 'number' || !isFinite(x)) continue;
+          if (sl && x <= -sl) { e = i; why = 'SL'; break; }
+          if (tp && x >= tp) { e = i; why = 'TP'; break; }
+        }
+        if (e < 0) return;
+        const fz = ln.v[e];
+        for (let i = e + 1; i < n; i++) { const x = ln.v[i]; if (typeof x === 'number' && isFinite(x)) adj[i] += fz - x; }
+        exitAt[si] = m.times[e];
+        const h = hits[si] || { sl: 0, tp: 0 };
+        if (why === 'SL') h.sl += 1; else h.tp += 1;
+        hits[si] = h;
+        parts.push((A.strats[si] ? A.strats[si].name : si) + ' ' + why + ' ' + m.times[e]);
+      });
+      let idx = -1;
+      for (let i = 0; i < n; i++) {
+        if (oslv && adj[i] <= -oslv) { idx = i; hit = 'SL'; break; }
+        if (otpv && adj[i] >= otpv) { idx = i; hit = 'TP'; break; }
+      }
+      const end = idx >= 0 ? idx : n - 1;
+      for (let i = 0; i <= end; i++) {
+        const eq = cum + adj[i];
+        if (eq > peak) peak = eq;
+        if (eq - peak < dd) dd = eq - peak;
+      }
+      if (idx >= 0) { at = m.times[idx]; xm = adj[idx]; if (hit === 'SL') ovSl += 1; else ovTp += 1; }
+      const anyExit = parts.length > 0 || idx >= 0;
+      if (parts.length) stratExitDays += 1;
+      exitsTxt = parts.join('; ');
+      if (anyExit) {
+        chg = 0; trades = 0;
+        Object.keys(A.tbS || {}).forEach((k) => {
+          const trs = (A.tbS[k] && A.tbS[k][r.date]) || [];
+          let cut = exitAt[k];
+          if (at && (!cut || at < cut)) cut = at;
+          const taken = cut ? trs.filter((t) => !t[T_ET] || t[T_ET] <= cut) : trs;
+          chg += taken.reduce((s, t) => s + t[T_CHG], 0);
+          trades += taken.length;
+        });
+        net = adj[end] - chg;
+      }
+    }
+    cum += net;
+    if (cum > peak) peak = cum;
+    if (cum - peak < dd) dd = cum - peak;
+    rows.push({ date: r.date, orig: r.net, net, delta: net - r.net, hit, at, sim, chg, trades, origTrades: r.trades, mtmAt: xm, cum, exits: exitsTxt });
+  });
+  return { active, rows, net: cum, maxDd: dd, stratExitDays, ovSl, ovTp, simDays, hits, ruled };
+};
+
+export const sweepStrategy = (A, si, gStart, gStep) => {
   const lows = []; const highs = [];
   Object.keys(A.mtmDay || {}).forEach((d) => {
     const m = A.mtmDay[d];
@@ -591,12 +681,10 @@ export const sweepStrategy = (A, si) => {
     highs.push(Math.max.apply(null, vv));
   });
   if (!lows.length) return null;
-  const bs = Math.max(1000, Math.abs(Math.min(0, Math.min.apply(null, lows))));
-  const bt = Math.max(1000, Math.max(0, Math.max.apply(null, highs)));
-  const nice = (v) => { const stp = v >= 100000 ? 10000 : v >= 20000 ? 5000 : v >= 5000 ? 1000 : 500; return Math.max(stp, Math.round(v / stp) * stp); };
-  const fr = [0.25, 0.4, 0.6, 0.8, 1];
-  const sls = [0].concat(Array.from(new Set(fr.map((q) => nice(bs * q)))).sort((a, b) => a - b));
-  const tps = [0].concat(Array.from(new Set(fr.map((q) => nice(bt * q)))).sort((a, b) => a - b));
+  const bs = Math.abs(Math.min(0, Math.min.apply(null, lows)));
+  const bt = Math.max(0, Math.max.apply(null, highs));
+  const sls = sweepLevels(bs, gStart, gStep);
+  const tps = sweepLevels(bt, gStart, gStep);
   const cells = sls.map((s) => tps.map((t) => simulateStrategy(A, si, s, t)));
   let best = cells[0][0].net; let bi = 0; let bj = 0;
   cells.forEach((row, i) => row.forEach((c, j) => { if (c.net > best) { best = c.net; bi = i; bj = j; } }));
@@ -1129,12 +1217,12 @@ const SimCompare = ({ A, sim }) => {
   );
 };
 
-const StrategySweep = ({ A }) => { // STRAT_SIM_V1
+const StrategySweep = ({ A, gStart, gStep, rules, setRules }) => { // STRAT_SIM_V1
   const strats = A.strats || [];
   const [pick, setPick] = useState(0);
   const [sl, setSl] = useState('');
   const [tp, setTp] = useState('');
-  const sweeps = useMemo(() => strats.map((s, i) => sweepStrategy(A, i)), [A]);
+  const sweeps = useMemo(() => strats.map((s, i) => sweepStrategy(A, i, gStart, gStep)), [A, gStart, gStep]);
   const si = pick < strats.length ? pick : 0;
   const cur = sweeps[si] || null;
   const sim = useMemo(() => simulateStrategy(A, si, sl, tp), [A, si, sl, tp]);
@@ -1228,6 +1316,7 @@ const StrategySweep = ({ A }) => { // STRAT_SIM_V1
                 <input value={tp} onChange={(e) => setTp(e.target.value.replace(/[^0-9.]/g, ''))} placeholder="e.g. 10000" className="w-36 px-3 py-2 text-[13px] rounded-lg border border-slate-300 bg-white outline-none focus:border-indigo-400" />
               </div>
               <button type="button" onClick={() => { setSl(''); setTp(''); }} className="px-3 py-2 text-[12px] font-semibold rounded-lg bg-white border border-slate-300 text-slate-700 hover:bg-slate-100 cursor-pointer">Reset</button>
+              {sim.active ? <button type="button" onClick={() => setRules((r) => ({ ...r, [si]: { sl: sim.slv, tp: sim.tpv } }))} className="px-3 py-2 text-[12px] font-semibold rounded-lg text-white cursor-pointer active:scale-[0.98]" style={{ background: NAVY }}>{rules && rules[si] ? 'Update lock in portfolio' : 'Lock into portfolio'}</button> : null}
               {sim.active ? <button type="button" onClick={dayCsv} className="px-3 py-2 text-[12px] font-semibold rounded-lg bg-white border border-slate-300 text-slate-700 hover:bg-slate-100 cursor-pointer">Download this strategy CSV</button> : null}
             </div>
             {sim.active ? (
@@ -1246,24 +1335,131 @@ const StrategySweep = ({ A }) => { // STRAT_SIM_V1
   );
 };
 
+const RulesPortfolio = ({ A, rules, setRules, gStart, gStep }) => { // RULES_LOCK_V1
+  const strats = A.strats || [];
+  const [draft, setDraft] = useState({});
+  const [osl, setOsl] = useState('');
+  const [otp, setOtp] = useState('');
+  const sim = useMemo(() => simulateRules(A, rules, osl, otp), [A, rules, osl, otp]);
+  if (!strats.length) return null;
+  const val = (i, k) => (draft[i] && draft[i][k] !== undefined ? draft[i][k] : (rules[i] && rules[i][k]) || '');
+  const setD = (i, k, v) => setDraft((d) => ({ ...d, [i]: { sl: val(i, 'sl'), tp: val(i, 'tp'), [k]: v.replace(/[^0-9.]/g, '') } }));
+  const lock = (i) => {
+    const sl = Number(val(i, 'sl')) || 0; const tp = Number(val(i, 'tp')) || 0;
+    setRules((r) => { const n = { ...r }; if (sl || tp) n[i] = { sl, tp }; else delete n[i]; return n; });
+    setDraft((d) => { const n = { ...d }; delete n[i]; return n; });
+  };
+  const unlock = (i) => { setRules((r) => { const n = { ...r }; delete n[i]; return n; }); setDraft((d) => { const n = { ...d }; delete n[i]; return n; }); };
+  const lockBest = () => {
+    const n = {};
+    strats.forEach((s, i) => { const w = sweepStrategy(A, i, gStart, gStep); if (w && (w.bestS || w.bestT)) n[i] = { sl: w.bestS, tp: w.bestT }; });
+    setRules(n); setDraft({});
+  };
+  const clearAll = () => { setRules({}); setDraft({}); setOsl(''); setOtp(''); };
+  const dNet = sim.net - A.net;
+  const csv = () => {
+    const hd = ['Date', 'Original net', 'Simulated net', 'Change', 'Trades original', 'Trades simulated', 'Strategy exits', 'Overall exit', 'Overall exit at', 'Cumulative simulated'];
+    const body = sim.rows.map((r) => [r.date, round2(r.orig), round2(r.net), round2(r.delta), r.origTrades, r.trades, r.exits, r.hit, r.at, round2(r.cum)]);
+    body.push(['TOTAL', round2(A.net), round2(sim.net), round2(dNet), '', '', 'Strategy exit days ' + sim.stratExitDays, 'SL ' + sim.ovSl + ' / TP ' + sim.ovTp, '', '']);
+    body.push(['MAX DRAWDOWN', round2(A.maxDd), round2(sim.maxDd), round2(sim.maxDd - A.maxDd), '', '', '', '', '', '']);
+    strats.forEach((s, i) => { if (rules[i]) body.push(['RULE: ' + s.name, '', '', '', '', '', 'SL ' + (rules[i].sl || 'none') + ' / Target ' + (rules[i].tp || 'none'), '', '', '']); });
+    downloadCsv('Portfolio_With_Locked_Strategy_Rules.csv', hd, body);
+  };
+  return (
+    <Card>
+      <Title right={<div className="flex gap-1.5"><button type="button" onClick={lockBest} className="px-3 py-1.5 text-[12px] font-semibold rounded-lg bg-white border border-slate-300 text-slate-700 hover:bg-slate-100 cursor-pointer">Lock best of every strategy</button><button type="button" onClick={clearAll} className="px-3 py-1.5 text-[12px] font-semibold rounded-lg bg-white border border-slate-300 text-slate-700 hover:bg-slate-100 cursor-pointer">Clear all</button></div>}>Portfolio with locked strategy rules</Title>
+      <div className="px-5 pb-4 space-y-4">
+        <p className="text-[11px] text-slate-500 leading-relaxed">
+          Set SL / target for each strategy and press Lock (or lock from the strategy grid above). Each locked strategy exits alone when its own MTM touches its level; the others keep running. The whole portfolio result below uses all locked rules together. You can also add an overall portfolio SL / target on top.
+        </p>
+        <div className="overflow-auto">
+          <table className="w-full text-[12px]">
+            <thead className="bg-slate-50 text-slate-500 border-y border-slate-200"><tr><Th>Strategy</Th><Th>SL (Rs)</Th><Th>Target (Rs)</Th><Th>Status</Th><Th right>Exit days (SL / TP)</Th></tr></thead>
+            <tbody>
+              {strats.map((s, i) => {
+                const locked = !!rules[i];
+                const h = sim.hits[i];
+                return (
+                  <tr key={i} className="border-b border-slate-100">
+                    <Td bold>{s.name}</Td>
+                    <Td><input value={val(i, 'sl')} onChange={(e) => setD(i, 'sl', e.target.value)} placeholder="none" className="w-28 px-2 py-1.5 text-[12px] rounded-lg border border-slate-300 bg-white outline-none focus:border-indigo-400" /></Td>
+                    <Td><input value={val(i, 'tp')} onChange={(e) => setD(i, 'tp', e.target.value)} placeholder="none" className="w-28 px-2 py-1.5 text-[12px] rounded-lg border border-slate-300 bg-white outline-none focus:border-indigo-400" /></Td>
+                    <Td>
+                      <button type="button" onClick={() => lock(i)} className="px-2.5 py-1 text-[11px] font-semibold rounded-md text-white cursor-pointer mr-1.5" style={{ background: NAVY }}>{locked ? 'Update lock' : 'Lock'}</button>
+                      {locked ? <button type="button" onClick={() => unlock(i)} className="px-2.5 py-1 text-[11px] font-semibold rounded-md bg-white border border-slate-300 text-slate-700 cursor-pointer">Unlock</button> : null}
+                      {locked ? <span className="ml-2 text-[11px] text-emerald-700 font-semibold">Locked: SL {rules[i].sl ? inr(rules[i].sl) : 'none'} / T {rules[i].tp ? inr(rules[i].tp) : 'none'}</span> : null}
+                    </Td>
+                    <Td right>{h ? h.sl + ' / ' + h.tp : '-'}</Td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+        <div className="flex flex-wrap items-end gap-3">
+          <div>
+            <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 mb-1">Overall portfolio SL on top (Rs, optional)</div>
+            <input value={osl} onChange={(e) => setOsl(e.target.value.replace(/[^0-9.]/g, ''))} placeholder="none" className="w-40 px-3 py-2 text-[13px] rounded-lg border border-slate-300 bg-white outline-none focus:border-indigo-400" />
+          </div>
+          <div>
+            <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 mb-1">Overall portfolio target on top (Rs, optional)</div>
+            <input value={otp} onChange={(e) => setOtp(e.target.value.replace(/[^0-9.]/g, ''))} placeholder="none" className="w-40 px-3 py-2 text-[13px] rounded-lg border border-slate-300 bg-white outline-none focus:border-indigo-400" />
+          </div>
+          {sim.active ? <button type="button" onClick={csv} className="px-3 py-2 text-[12px] font-semibold rounded-lg bg-white border border-slate-300 text-slate-700 hover:bg-slate-100 cursor-pointer">Download CSV</button> : null}
+        </div>
+        {sim.active ? (
+          <>
+            <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-3">
+              <Kpi label="Portfolio net (with rules)" value={inr(sim.net)} t={tone(sim.net)} sub={'Original ' + inr(A.net)} />
+              <Kpi label="Change vs original" value={inr(dNet)} t={tone(dNet)} sub={A.net ? (dNet >= 0 ? '+' : '') + ((100 * dNet) / Math.abs(A.net)).toFixed(1) + '%' : ''} />
+              <Kpi label="Max drawdown" value={inr(sim.maxDd)} t={tone(sim.maxDd)} sub={'Original ' + inr(A.maxDd)} />
+              <Kpi label="Days a strategy exited" value={String(sim.stratExitDays)} sub={sim.simDays + ' day(s) simulated'} />
+              <Kpi label="Overall SL days" value={String(sim.ovSl)} t={sim.ovSl ? 'neg' : ''} />
+              <Kpi label="Overall target days" value={String(sim.ovTp)} t={sim.ovTp ? 'pos' : ''} />
+            </div>
+            <div>
+              <div className="text-[12px] font-semibold text-slate-700 mb-1">Equity curve: original vs locked rules</div>
+              <LineChart labels={A.dates} series={[{ name: 'Original', color: '#94A3B8', values: A.cumC }, { name: 'With locked rules', color: NAVY, bold: true, area: true, posneg: true, values: sim.rows.map((r) => r.cum) }]} />
+            </div>
+            <div className="overflow-auto max-h-[420px]">
+              <table className="w-full text-[12px]">
+                <thead className="sticky top-0 bg-slate-50 text-slate-500 border-y border-slate-200"><tr><Th>Date</Th><Th right>Original net</Th><Th right>With rules</Th><Th right>Change</Th><Th>Strategy exits</Th><Th>Overall exit</Th><Th right>Cumulative</Th></tr></thead>
+                <tbody>
+                  {sim.rows.map((r) => (
+                    <tr key={r.date} className="border-b border-slate-100 hover:bg-slate-50">
+                      <Td>{fmtDate(r.date)}</Td><Td right t={tone(r.orig)}>{inr(r.orig)}</Td><Td right t={tone(r.net)} bold>{inr(r.net)}</Td><Td right t={tone(r.delta)}>{r.delta ? inr(r.delta) : '-'}</Td>
+                      <Td>{r.sim ? (r.exits || '-') : 'No minute data'}</Td><Td>{r.hit ? (r.hit === 'SL' ? 'SL ' : 'Target ') + r.at : '-'}</Td><Td right t={tone(r.cum)}>{inr(r.cum)}</Td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </>
+        ) : (<div className="text-[12px] text-slate-500">No rules locked yet. Lock at least one strategy (or use "Lock best of every strategy") to see the portfolio result.</div>)}
+      </div>
+    </Card>
+  );
+};
+
 const SimTab = ({ A, sl, tp, setSl, setTp }) => {
+  const [gStart, setGStart] = useState(5000); // DEEP_SWEEP_V1
+  const [gStep, setGStep] = useState(5000);
+  const [rules, setRules] = useState({}); // RULES_LOCK_V1
   const sim = useMemo(() => simulateOverall(A, sl, tp), [A, sl, tp]);
   const grid = useMemo(() => {
     const ds = Object.keys(A.mtmDay);
     if (!ds.length) return null;
     const lows = ds.map((d) => Math.min.apply(null, A.mtmDay[d].total));
     const highs = ds.map((d) => Math.max.apply(null, A.mtmDay[d].total));
-    const bs = Math.max(1000, Math.abs(Math.min(0, Math.min.apply(null, lows))));
-    const bt = Math.max(1000, Math.max(0, Math.max.apply(null, highs)));
-    const nice = (v) => { const stp = v >= 100000 ? 10000 : v >= 20000 ? 5000 : v >= 5000 ? 1000 : 500; return Math.max(stp, Math.round(v / stp) * stp); };
-    const fr = [0.25, 0.4, 0.6, 0.8, 1];
-    const sls = [0].concat(Array.from(new Set(fr.map((q) => nice(bs * q)))).sort((a, b) => a - b));
-    const tps = [0].concat(Array.from(new Set(fr.map((q) => nice(bt * q)))).sort((a, b) => a - b));
+    const bs = Math.abs(Math.min(0, Math.min.apply(null, lows)));
+    const bt = Math.max(0, Math.max.apply(null, highs));
+    const sls = sweepLevels(bs, gStart, gStep);
+    const tps = sweepLevels(bt, gStart, gStep);
     const cells = sls.map((s) => tps.map((t) => simulateOverall(A, s, t)));
     let best = -Infinity;
     cells.forEach((row) => row.forEach((c) => { if (c.net > best) best = c.net; }));
     return { sls, tps, cells, best };
-  }, [A]);
+  }, [A, gStart, gStep]);
 
   if (!A.mtmDays) {
     return (
@@ -1368,7 +1564,24 @@ const SimTab = ({ A, sl, tp, setSl, setTp }) => {
         </>
       ) : null}
 
-      <StrategySweep A={A} />
+      <Card className="p-4"> {/* DEEP_SWEEP_V1 */}
+        <div className="flex flex-wrap items-center gap-4 text-[12px] text-slate-600">
+          <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">Sweep depth</span>
+          <label className="flex items-center gap-2">Start from
+            <select value={gStart} onChange={(e) => setGStart(Number(e.target.value))} className="px-2 py-1.5 text-[12px] rounded-lg border border-slate-300 bg-white">
+              {[1000, 2500, 5000, 10000].map((v) => <option key={v} value={v}>{v.toLocaleString('en-IN')}</option>)}
+            </select>
+          </label>
+          <label className="flex items-center gap-2">Step
+            <select value={gStep} onChange={(e) => setGStep(Number(e.target.value))} className="px-2 py-1.5 text-[12px] rounded-lg border border-slate-300 bg-white">
+              {[500, 1000, 2500, 5000, 10000].map((v) => <option key={v} value={v}>{v.toLocaleString('en-IN')}</option>)}
+            </select>
+          </label>
+          <span className="text-[11px] text-slate-400">Levels: start, start + step, ... up to your deepest loss / highest profit. Max 14 per side, the step widens automatically if the range is bigger.</span>
+        </div>
+      </Card>
+      <StrategySweep A={A} gStart={gStart} gStep={gStep} rules={rules} setRules={setRules} />
+      <RulesPortfolio A={A} rules={rules} setRules={setRules} gStart={gStart} gStep={gStep} />
 
       {grid ? (
         <Card>
