@@ -499,16 +499,16 @@ export const simulateOverall = (A, sl, tp) => { /* SIM_CSV_V2 */
       }
       const end = idx >= 0 ? idx : m.total.length - 1;
       for (let i = 0; i <= end; i++) {
-        const eq = cum + m.total[i];
+        const eq = cum + (i === idx ? (hit === 'SL' ? -slv : tpv) : m.total[i]); // EXACT_EXIT_V1
         if (eq > peak) { peak = eq; below = 0; } else { below += 1; if (below > longest) longest = below; }
         if (eq - peak < dd) dd = eq - peak;
       }
       if (idx >= 0) {
-        at = m.times[idx]; xm = m.total[idx];
+        at = m.times[idx]; xm = hit === 'SL' ? -slv : tpv;
         const taken = (A.tradesByDay[r.date] || []).filter((t) => !t[T_ET] || t[T_ET] <= at);
         chg = taken.reduce((s, t) => s + t[T_CHG], 0);
         trades = taken.length;
-        net = m.total[idx] - chg;
+        net = xm - chg;
         if (hit === 'SL') slDays += 1; else tpDays += 1;
       }
       if (sim) simDays += 1;
@@ -568,12 +568,12 @@ export const simulateStrategy = (A, si, sl, tp) => {
       for (let i = 0; i <= end; i++) {
         const x = v[i];
         if (typeof x !== 'number' || !isFinite(x)) continue;
-        const eq = cum + x;
+        const eq = cum + (i === idx ? (hit === 'SL' ? -slv : tpv) : x);
         if (eq > peak) peak = eq;
         if (eq - peak < dd) dd = eq - peak;
       }
       if (idx >= 0) {
-        at = m.times[idx]; xm = v[idx];
+        at = m.times[idx]; xm = hit === 'SL' ? -slv : tpv;
         const taken = trs.filter((t) => !t[T_ET] || t[T_ET] <= at);
         chg = taken.reduce((s, t) => s + t[T_CHG], 0);
         trades = taken.length;
@@ -590,7 +590,7 @@ export const simulateStrategy = (A, si, sl, tp) => {
   return { active, slv, tpv, rows, net: cum, maxDd: dd, slDays, tpDays, simDays, days: rows.length };
 };
 
-// RULES_LOCK_V1: locked per-strategy SL / target rules applied to the whole portfolio
+// RULES_FIX_V2: strategy exits after the overall exit are dropped; gross MTM + charges exposed per day
 export const simulateRules = (A, rules, osl, otp) => {
   const oslv = Number(osl) > 0 ? Number(osl) : 0;
   const otpv = Number(otp) > 0 ? Number(otp) : 0;
@@ -603,13 +603,13 @@ export const simulateRules = (A, rules, osl, otp) => {
   A.days.forEach((r) => {
     const m = A.mtmDay[r.date];
     let net = r.net; let chg = r.chg; let trades = r.trades;
+    let gross = r.net + r.chg;
     let hit = ''; let at = ''; let xm = null; let sim = false; let exitsTxt = '';
     if (m && active && m.total && m.times) {
       sim = true; simDays += 1;
       const n = m.total.length;
       const adj = m.total.slice();
-      const exitAt = {};
-      const parts = [];
+      const found = [];
       ruled.forEach((si) => {
         const ln = m.lines ? m.lines.find((l) => l.si === si) : null;
         if (!ln || !ln.v || ln.v.length !== n) return;
@@ -623,30 +623,36 @@ export const simulateRules = (A, rules, osl, otp) => {
           if (tp && x >= tp) { e = i; why = 'TP'; break; }
         }
         if (e < 0) return;
-        const fz = ln.v[e];
-        for (let i = e + 1; i < n; i++) { const x = ln.v[i]; if (typeof x === 'number' && isFinite(x)) adj[i] += fz - x; }
-        exitAt[si] = m.times[e];
-        const h = hits[si] || { sl: 0, tp: 0 };
-        if (why === 'SL') h.sl += 1; else h.tp += 1;
-        hits[si] = h;
-        parts.push((A.strats[si] ? A.strats[si].name : si) + ' ' + why + ' ' + m.times[e]);
+        const fz = why === 'SL' ? -sl : tp;
+        for (let i = e; i < n; i++) { const x = ln.v[i]; if (typeof x === 'number' && isFinite(x)) adj[i] += fz - x; }
+        found.push({ si, e, why });
       });
       let idx = -1;
       for (let i = 0; i < n; i++) {
         if (oslv && adj[i] <= -oslv) { idx = i; hit = 'SL'; break; }
         if (otpv && adj[i] >= otpv) { idx = i; hit = 'TP'; break; }
       }
+      // a strategy exit that would happen after the overall exit never happens
+      const kept = (idx >= 0 ? found.filter((x) => x.e <= idx) : found).sort((a, b) => a.e - b.e);
+      const exitAt = {};
+      const parts = [];
+      kept.forEach((x) => {
+        exitAt[x.si] = m.times[x.e];
+        const h = hits[x.si] || { sl: 0, tp: 0 };
+        if (x.why === 'SL') h.sl += 1; else h.tp += 1;
+        hits[x.si] = h;
+        parts.push((A.strats[x.si] ? A.strats[x.si].name : x.si) + ' ' + x.why + ' ' + m.times[x.e]);
+      });
       const end = idx >= 0 ? idx : n - 1;
       for (let i = 0; i <= end; i++) {
-        const eq = cum + adj[i];
+        const eq = cum + (i === idx ? (hit === 'SL' ? -oslv : otpv) : adj[i]);
         if (eq > peak) peak = eq;
         if (eq - peak < dd) dd = eq - peak;
       }
-      if (idx >= 0) { at = m.times[idx]; xm = adj[idx]; if (hit === 'SL') ovSl += 1; else ovTp += 1; }
-      const anyExit = parts.length > 0 || idx >= 0;
-      if (parts.length) stratExitDays += 1;
+      if (idx >= 0) { at = m.times[idx]; xm = hit === 'SL' ? -oslv : otpv; if (hit === 'SL') ovSl += 1; else ovTp += 1; }
+      if (kept.length) stratExitDays += 1;
       exitsTxt = parts.join('; ');
-      if (anyExit) {
+      if (kept.length || idx >= 0) {
         chg = 0; trades = 0;
         Object.keys(A.tbS || {}).forEach((k) => {
           const trs = (A.tbS[k] && A.tbS[k][r.date]) || [];
@@ -656,13 +662,14 @@ export const simulateRules = (A, rules, osl, otp) => {
           chg += taken.reduce((s, t) => s + t[T_CHG], 0);
           trades += taken.length;
         });
-        net = adj[end] - chg;
+        gross = idx >= 0 ? xm : adj[end];
+        net = gross - chg;
       }
     }
     cum += net;
     if (cum > peak) peak = cum;
     if (cum - peak < dd) dd = cum - peak;
-    rows.push({ date: r.date, orig: r.net, net, delta: net - r.net, hit, at, sim, chg, trades, origTrades: r.trades, mtmAt: xm, cum, exits: exitsTxt });
+    rows.push({ date: r.date, orig: r.net, net, delta: net - r.net, hit, at, sim, chg, gross, trades, origTrades: r.trades, mtmAt: xm, cum, exits: exitsTxt });
   });
   return { active, rows, net: cum, maxDd: dd, stratExitDays, ovSl, ovTp, simDays, hits, ruled };
 };
@@ -1363,11 +1370,11 @@ const RulesPortfolio = ({ A, rules, setRules, gStart, gStep }) => { // RULES_LOC
   const clearAll = () => { setRules({}); setDraft({}); setOsl(''); setOtp(''); };
   const dNet = sim.net - A.net;
   const csv = () => {
-    const hd = ['Date', 'Original net', 'Simulated net', 'Change', 'Trades original', 'Trades simulated', 'Strategy exits', 'Overall exit', 'Overall exit at', 'Cumulative simulated'];
-    const body = sim.rows.map((r) => [r.date, round2(r.orig), round2(r.net), round2(r.delta), r.origTrades, r.trades, r.exits, r.hit, r.at, round2(r.cum)]);
-    body.push(['TOTAL', round2(A.net), round2(sim.net), round2(dNet), '', '', 'Strategy exit days ' + sim.stratExitDays, 'SL ' + sim.ovSl + ' / TP ' + sim.ovTp, '', '']);
-    body.push(['MAX DRAWDOWN', round2(A.maxDd), round2(sim.maxDd), round2(sim.maxDd - A.maxDd), '', '', '', '', '', '']);
-    strats.forEach((s, i) => { if (rules[i]) body.push(['RULE: ' + s.name, '', '', '', '', '', 'SL ' + (rules[i].sl || 'none') + ' / Target ' + (rules[i].tp || 'none'), '', '', '']); });
+    const hd = ['Date', 'Original net', 'Simulated gross (before charges)', 'Charges', 'Simulated net', 'Change', 'Trades original', 'Trades simulated', 'Strategy exits', 'Overall exit', 'Overall exit at', 'Gross MTM at overall exit', 'Cumulative simulated'];
+    const body = sim.rows.map((r) => [r.date, round2(r.orig), round2(r.gross), round2(r.chg), round2(r.net), round2(r.delta), r.origTrades, r.trades, r.exits, r.hit, r.at, r.mtmAt === null ? '' : round2(r.mtmAt), round2(r.cum)]);
+    body.push(['TOTAL', round2(A.net), round2(sum(sim.rows.map((r) => r.gross))), round2(sum(sim.rows.map((r) => r.chg))), round2(sim.net), round2(dNet), '', '', 'Strategy exit days ' + sim.stratExitDays, 'SL ' + sim.ovSl + ' / TP ' + sim.ovTp, '', '', '']);
+    body.push(['MAX DRAWDOWN', round2(A.maxDd), '', '', round2(sim.maxDd), round2(sim.maxDd - A.maxDd), '', '', '', '', '', '', '']);
+    strats.forEach((s, i) => { if (rules[i]) body.push(['RULE: ' + s.name, '', '', '', '', '', '', '', 'SL ' + (rules[i].sl || 'none') + ' / Target ' + (rules[i].tp || 'none'), '', '', '', '']); });
     downloadCsv('Portfolio_With_Locked_Strategy_Rules.csv', hd, body);
   };
   return (
@@ -1428,12 +1435,12 @@ const RulesPortfolio = ({ A, rules, setRules, gStart, gStep }) => { // RULES_LOC
             </div>
             <div className="overflow-auto max-h-[420px]">
               <table className="w-full text-[12px]">
-                <thead className="sticky top-0 bg-slate-50 text-slate-500 border-y border-slate-200"><tr><Th>Date</Th><Th right>Original net</Th><Th right>With rules</Th><Th right>Change</Th><Th>Strategy exits</Th><Th>Overall exit</Th><Th right>Cumulative</Th></tr></thead>
+                <thead className="sticky top-0 bg-slate-50 text-slate-500 border-y border-slate-200"><tr><Th>Date</Th><Th right>Original net</Th><Th right>With rules</Th><Th right>Change</Th><Th>Strategy exits</Th><Th>Overall exit</Th><Th right>Gross (before charges)</Th><Th right>Charges</Th><Th right>Gross at overall exit</Th><Th right>Cumulative</Th></tr></thead>
                 <tbody>
                   {sim.rows.map((r) => (
                     <tr key={r.date} className="border-b border-slate-100 hover:bg-slate-50">
                       <Td>{fmtDate(r.date)}</Td><Td right t={tone(r.orig)}>{inr(r.orig)}</Td><Td right t={tone(r.net)} bold>{inr(r.net)}</Td><Td right t={tone(r.delta)}>{r.delta ? inr(r.delta) : '-'}</Td>
-                      <Td>{r.sim ? (r.exits || '-') : 'No minute data'}</Td><Td>{r.hit ? (r.hit === 'SL' ? 'SL ' : 'Target ') + r.at : '-'}</Td><Td right t={tone(r.cum)}>{inr(r.cum)}</Td>
+                      <Td>{r.sim ? (r.exits || '-') : 'No minute data'}</Td><Td>{r.hit ? (r.hit === 'SL' ? 'SL ' : 'Target ') + r.at : '-'}</Td><Td right>{r.sim ? inr(r.gross) : '-'}</Td><Td right>{r.sim ? inr(r.chg) : '-'}</Td><Td right>{r.mtmAt !== null && r.mtmAt !== undefined ? inr(r.mtmAt) : '-'}</Td><Td right t={tone(r.cum)}>{inr(r.cum)}</Td>
                     </tr>
                   ))}
                 </tbody>
