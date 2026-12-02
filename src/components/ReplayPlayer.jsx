@@ -1,7 +1,7 @@
 import React, { useState, useMemo, useEffect, useRef } from 'react';
 import { ResponsiveContainer, LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ReferenceLine, ReferenceDot } from 'recharts';
 
-// [replay_player v3] Day replay: always-light theme (also in fullscreen), compact layout, no overlaps.
+// [replay_player v4] Day replay: light theme, auto narration + event timeline, HD video export with AlgoSay watermark.
 // MTM chart always on, Spot / Premium charts open only on click.
 
 const SPEEDS = [1, 5, 20, 60];
@@ -122,6 +122,478 @@ const parseTrades = (ledger) => {
   return byDay;
 };
 
+// ---------- v4: auto narration + HD video export ----------
+const WM_NAME = 'AlgoSay';
+const WM_SITE = 'algosay.com';
+const ASPECTS = { '16:9': { w: 1920, h: 1080 }, '9:16': { w: 1080, h: 1920 }, '1:1': { w: 1080, h: 1080 } };
+
+const legLabel = (sym) => {
+  const m = String(sym || '').toUpperCase().match(/(CE|PE)\s*$/);
+  return m ? m[1] + ' leg' : (sym || 'Leg');
+};
+
+const reasonLabel = (r, lang) => {
+  const s = String(r || '').toUpperCase();
+  if (/SL|STOP/.test(s)) return lang === 'ta' ? 'SL hit' : 'stop-loss hit';
+  if (/TARGET|TGT|PROFIT/.test(s)) return 'target hit';
+  if (/EOD|SQUARE|TIME|CLOSE|EXPIR/.test(s)) return 'time exit';
+  return r ? String(r) : (lang === 'ta' ? 'close aachu' : 'closed');
+};
+
+const buildNarration = (trades, pts, lang) => {
+  const ta = lang === 'ta';
+  const groups = {};
+  trades.forEach((t) => {
+    [['ENTRY', t.et], ['EXIT', t.xt]].forEach(([kind, m]) => {
+      const k = kind + '|' + m;
+      if (!groups[k]) groups[k] = { kind, m, list: [] };
+      groups[k].list.push(t);
+    });
+  });
+  const px = (v) => (v !== null && v !== undefined ? v.toFixed(1) : '-');
+  const out = Object.values(groups).map((g) => {
+    const n = g.list.length;
+    const labels = g.list.map((t) => legLabel(t.sym));
+    if (g.kind === 'ENTRY') {
+      const t = g.list[0];
+      const buy = t.side === 'BUY';
+      const narr = n === 1
+        ? (ta ? `${labels[0]} ${buy ? 'BUY' : 'SELL'} order place aachu @ ${px(t.ep)}` : `${buy ? 'Bought' : 'Sold'} ${labels[0]} (${t.sym}) @ ${px(t.ep)}`)
+        : (ta ? `${n} legs place aachu (${labels.join(', ')})` : `Placed ${n} legs (${labels.join(', ')})`);
+      return { m: g.m, kind: 'ENTRY', pnl: 0, narr };
+    }
+    const pnl = g.list.reduce((s, t) => s + t.realized, 0);
+    const a0 = valueAt(pts, g.m);
+    const a = a0 === null ? 0 : a0;
+    const b0 = valueAt(pts, g.m - 5);
+    const b = b0 === null ? a : b0;
+    const down = a < b;
+    const whys = g.list.map((t) => reasonLabel(t.reason, lang));
+    const why = new Set(whys).size === 1 ? whys[0] : 'exit';
+    let narr;
+    if (n === 1) {
+      narr = ta
+        ? `${labels[0]} ${why}, MTM ${compact(a)}-ku ${down ? 'drop' : 'jump'} aachu (${inr(pnl)})`
+        : `${labels[0]} ${why} (${inr(pnl)}). MTM ${down ? 'dropped' : 'rose'} to ${inr(a)}`;
+    } else {
+      narr = ta
+        ? `${n} legs ${why}, MTM ${compact(a)}-ku ${down ? 'drop' : 'jump'} aachu (${inr(pnl)})`
+        : `${n} legs closed: ${why} (${inr(pnl)}). MTM ${down ? 'dropped' : 'rose'} to ${inr(a)}`;
+    }
+    return { m: g.m, kind: 'EXIT', pnl, narr };
+  });
+  return out.sort((p, q) => p.m - q.m || (p.kind < q.kind ? -1 : 1));
+};
+
+const pickMime = () => {
+  if (typeof MediaRecorder === 'undefined') return null;
+  const c = ['video/mp4;codecs=avc1', 'video/mp4', 'video/webm;codecs=vp9', 'video/webm;codecs=vp8', 'video/webm'];
+  for (const m of c) {
+    try { if (MediaRecorder.isTypeSupported(m)) return m; } catch (e) { /* ignore */ }
+  }
+  return null;
+};
+
+const rr = (ctx, x, y, w, h, r) => {
+  const k = Math.min(r, w / 2, h / 2);
+  ctx.beginPath();
+  ctx.moveTo(x + k, y);
+  ctx.arcTo(x + w, y, x + w, y + h, k);
+  ctx.arcTo(x + w, y + h, x, y + h, k);
+  ctx.arcTo(x, y + h, x, y, k);
+  ctx.arcTo(x, y, x + w, y, k);
+  ctx.closePath();
+};
+
+const wrapText = (ctx, text, maxW, maxLines) => {
+  const words = String(text).split(' ');
+  const lines = [];
+  let line = '';
+  for (const w of words) {
+    const t = line ? line + ' ' + w : w;
+    if (ctx.measureText(t).width > maxW && line) { lines.push(line); line = w; } else { line = t; }
+  }
+  if (line) lines.push(line);
+  if (lines.length > maxLines) { lines.length = maxLines; lines[maxLines - 1] = lines[maxLines - 1] + '...'; }
+  return lines;
+};
+
+const fitText = (ctx, s, maxW) => {
+  let t = String(s);
+  if (ctx.measureText(t).width <= maxW) return t;
+  while (t.length > 4 && ctx.measureText(t + '...').width > maxW) t = t.slice(0, -1);
+  return t + '...';
+};
+
+const vfont = (px, w = 600) => `${w} ${px}px 'Segoe UI', Inter, Arial, sans-serif`;
+const vmono = (px, w = 700) => `${w} ${px}px Consolas, 'Courier New', monospace`;
+
+const drawFrame = (ctx, W, H, o, m, outroT) => {
+  const wide = W > H;
+  const portrait = H > W;
+  const square = W === H;
+  const P = 56;
+  const GREEN = '#34d399';
+  const RED = '#fb7185';
+  const IND = '#818cf8';
+  const sgn = (v) => (v > 0 ? GREEN : v < 0 ? RED : '#94a3b8');
+  const { pts, trades, evs, start, end } = o;
+
+  const shown = [];
+  for (let i = 0; i < pts.length; i++) {
+    if (pts[i].m <= m) shown.push(pts[i]); else break;
+  }
+  let curV = shown.length ? shown[shown.length - 1].v : pts[0].v;
+  let drawPts = shown;
+  const nxt = pts[shown.length];
+  if (shown.length && nxt && m > shown[shown.length - 1].m) {
+    const l = shown[shown.length - 1];
+    curV = l.v + (nxt.v - l.v) * ((m - l.m) / (nxt.m - l.m));
+    drawPts = shown.concat([{ m, v: curV }]);
+  }
+  let pk = 0;
+  let lo = 0;
+  let run = 0;
+  let dd = 0;
+  drawPts.forEach((p) => {
+    if (p.v > pk) pk = p.v;
+    if (p.v < lo) lo = p.v;
+    if (p.v > run) run = p.v;
+    if (p.v - run < dd) dd = p.v - run;
+  });
+  const booked = trades.reduce((s, t) => (m >= t.xt ? s + t.realized : s), 0);
+  const openPnl = curV - booked;
+  const closedCnt = trades.filter((t) => m >= t.xt).length;
+  const openCnt = trades.filter((t) => m >= t.et && m < t.xt).length;
+
+  // background
+  const bg = ctx.createLinearGradient(0, 0, W, H);
+  bg.addColorStop(0, '#0b1220');
+  bg.addColorStop(1, '#131f3a');
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, W, H);
+  const ac = ctx.createLinearGradient(0, 0, W, 0);
+  ac.addColorStop(0, '#34d399');
+  ac.addColorStop(0.5, '#0ea5e9');
+  ac.addColorStop(1, '#6366f1');
+  ctx.fillStyle = ac;
+  ctx.fillRect(0, 0, W, 8);
+  ctx.textBaseline = 'middle';
+
+  // header
+  let y = P;
+  const lg = ctx.createLinearGradient(P, y, P + 64, y + 64);
+  lg.addColorStop(0, '#34d399');
+  lg.addColorStop(1, '#6366f1');
+  ctx.fillStyle = lg;
+  rr(ctx, P, y, 64, 64, 16);
+  ctx.fill();
+  ctx.fillStyle = '#ffffff';
+  ctx.font = vfont(40, 800);
+  ctx.textAlign = 'center';
+  ctx.fillText('A', P + 32, y + 34);
+  ctx.textAlign = 'left';
+  ctx.font = vfont(36, 800);
+  ctx.fillText(WM_NAME, P + 82, y + 22);
+  ctx.fillStyle = '#94a3b8';
+  ctx.font = vfont(20, 500);
+  ctx.fillText('Backtest day replay', P + 82, y + 50);
+  ctx.textAlign = 'right';
+  ctx.fillStyle = '#cbd5e1';
+  ctx.font = vfont(28, 600);
+  ctx.fillText(`${o.day} (${o.dow})`, W - P, y + 20);
+  ctx.fillStyle = '#ffffff';
+  ctx.font = vmono(36, 700);
+  ctx.fillText(hhmm(m), W - P, y + 50);
+  y += 64 + 26;
+
+  // big MTM + tiles
+  ctx.textAlign = 'left';
+  ctx.fillStyle = '#94a3b8';
+  ctx.font = vfont(20, 600);
+  ctx.fillText('MTM (before charges)', P, y + 14);
+  ctx.fillStyle = sgn(curV);
+  ctx.font = vfont(92, 800);
+  ctx.fillText(inr(curV), P, y + 70);
+  const tiles = [
+    ['BOOKED', inr(booked), sgn(booked)],
+    ['OPEN P&L', inr(openPnl), sgn(openPnl)],
+    ['PEAK', inr(pk), sgn(pk)],
+    ['LOW', inr(lo), sgn(lo)],
+    ['MAX DD', inr(dd), sgn(dd)],
+    ['OPEN / CLOSED', `${openCnt} / ${closedCnt}`, '#e2e8f0'],
+  ];
+  const drawTile = (x, ty, w, h, t) => {
+    ctx.fillStyle = 'rgba(255,255,255,0.06)';
+    rr(ctx, x, ty, w, h, 14);
+    ctx.fill();
+    ctx.textAlign = 'left';
+    ctx.fillStyle = '#94a3b8';
+    ctx.font = vfont(17, 600);
+    ctx.fillText(t[0], x + 16, ty + 22);
+    ctx.fillStyle = t[2];
+    ctx.font = vfont(30, 700);
+    ctx.fillText(t[1], x + 16, ty + h - 26);
+  };
+  if (wide) {
+    const x0 = P + 600;
+    const gap = 12;
+    const tw = (W - P - x0 - gap * 5) / 6;
+    tiles.forEach((t, i) => drawTile(x0 + i * (tw + gap), y + 13, tw, 84, t));
+    y += 110 + 16;
+  } else {
+    y += 110 + 10;
+    const gap = 12;
+    const tw = (W - 2 * P - gap * 2) / 3;
+    tiles.forEach((t, i) => drawTile(P + (i % 3) * (tw + gap), y + Math.floor(i / 3) * (84 + gap), tw, 84, t));
+    y += 84 * 2 + gap + 16;
+  }
+
+  // chart
+  const bannerH = wide ? 150 : square ? 170 : 240;
+  const footH = 56;
+  const bannerY = H - footH - 12 - bannerH;
+  const chartTop = y;
+  const chartBot = bannerY - 16;
+  ctx.fillStyle = 'rgba(255,255,255,0.04)';
+  rr(ctx, P, chartTop, W - 2 * P, chartBot - chartTop, 18);
+  ctx.fill();
+  const cx0 = P + 92;
+  const cx1 = W - P - 24;
+  const cy0 = chartTop + 24;
+  const cy1 = chartBot - 44;
+  const xs = (t) => cx0 + ((t - start) / (end - start || 1)) * (cx1 - cx0);
+  const ys = (v) => cy1 - ((v - o.yl) / (o.yh - o.yl || 1)) * (cy1 - cy0);
+
+  ctx.lineWidth = 1;
+  ctx.font = vfont(18, 500);
+  ctx.fillStyle = '#94a3b8';
+  ctx.textAlign = 'right';
+  for (let i = 0; i <= 4; i++) {
+    const v = o.yl + ((o.yh - o.yl) * i) / 4;
+    const gy = ys(v);
+    ctx.strokeStyle = 'rgba(255,255,255,0.08)';
+    ctx.beginPath();
+    ctx.moveTo(cx0, gy);
+    ctx.lineTo(cx1, gy);
+    ctx.stroke();
+    ctx.fillText(compact(v), cx0 - 12, gy);
+  }
+  ctx.textAlign = 'center';
+  for (let i = 0; i <= 6; i++) {
+    const t = start + ((end - start) * i) / 6;
+    ctx.fillText(hhmm(t), xs(t), cy1 + 24);
+  }
+  ctx.strokeStyle = 'rgba(255,255,255,0.35)';
+  ctx.setLineDash([8, 8]);
+  ctx.beginPath();
+  ctx.moveTo(cx0, ys(0));
+  ctx.lineTo(cx1, ys(0));
+  ctx.stroke();
+  ctx.setLineDash([]);
+
+  if (drawPts.length > 1) {
+    ctx.beginPath();
+    ctx.moveTo(xs(drawPts[0].m), ys(0));
+    drawPts.forEach((p) => ctx.lineTo(xs(p.m), ys(p.v)));
+    ctx.lineTo(xs(drawPts[drawPts.length - 1].m), ys(0));
+    ctx.closePath();
+    ctx.fillStyle = curV >= 0 ? 'rgba(52,211,153,0.12)' : 'rgba(251,113,133,0.12)';
+    ctx.fill();
+    ctx.lineWidth = 4;
+    ctx.lineJoin = 'round';
+    ctx.lineCap = 'round';
+    for (let i = 1; i < drawPts.length; i++) {
+      ctx.strokeStyle = drawPts[i].v >= 0 ? GREEN : RED;
+      ctx.beginPath();
+      ctx.moveTo(xs(drawPts[i - 1].m), ys(drawPts[i - 1].v));
+      ctx.lineTo(xs(drawPts[i].m), ys(drawPts[i].v));
+      ctx.stroke();
+    }
+  }
+
+  evs.forEach((e) => {
+    if (e.m > m || e.v === null) return;
+    const ex = xs(e.m);
+    const ey = ys(e.v);
+    const col = e.kind === 'ENTRY' ? IND : e.pnl >= 0 ? GREEN : RED;
+    const age = (m - e.m) * o.secPerMin;
+    if (age < 1) {
+      ctx.strokeStyle = col;
+      ctx.globalAlpha = 1 - age;
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.arc(ex, ey, 10 + age * 30, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.globalAlpha = 1;
+    }
+    ctx.fillStyle = col;
+    ctx.strokeStyle = '#0b1220';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.arc(ex, ey, 9, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+  });
+
+  if (drawPts.length) {
+    ctx.shadowColor = curV >= 0 ? GREEN : RED;
+    ctx.shadowBlur = 24;
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.arc(xs(drawPts[drawPts.length - 1].m), ys(curV), 9, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.shadowBlur = 0;
+  }
+
+  // narration banner
+  const shownEv = evs.filter((e) => e.m <= m);
+  const last = shownEv.length ? shownEv[shownEv.length - 1] : null;
+  const prev = shownEv.length > 1 ? shownEv[shownEv.length - 2] : null;
+  ctx.fillStyle = 'rgba(255,255,255,0.07)';
+  rr(ctx, P, bannerY, W - 2 * P, bannerH, 18);
+  ctx.fill();
+  const accent = last ? (last.kind === 'ENTRY' ? IND : last.pnl >= 0 ? GREEN : RED) : '#475569';
+  ctx.fillStyle = accent;
+  rr(ctx, P, bannerY, 10, bannerH, 5);
+  ctx.fill();
+  ctx.textAlign = 'left';
+  const tx = P + 34;
+  const maxW = W - 2 * P - 34 - 28;
+  if (prev) {
+    ctx.fillStyle = '#64748b';
+    ctx.font = vfont(22, 500);
+    ctx.fillText(fitText(ctx, `${hhmm(prev.m)}   ${prev.narr}`, maxW), tx, bannerY + 28);
+  }
+  if (last) {
+    ctx.fillStyle = accent;
+    ctx.font = vmono(32, 700);
+    ctx.fillText(hhmm(last.m), tx, bannerY + 74);
+    ctx.fillStyle = '#f1f5f9';
+    ctx.font = vfont(34, 600);
+    wrapText(ctx, last.narr, maxW - 120, portrait ? 3 : 2).forEach((ln, i) => ctx.fillText(ln, tx + 120, bannerY + 74 + i * 44));
+  } else {
+    ctx.fillStyle = '#94a3b8';
+    ctx.font = vfont(30, 500);
+    ctx.fillText('Waiting for first order...', tx, bannerY + bannerH / 2);
+  }
+
+  // outro card
+  if (outroT >= 0) {
+    const a = Math.min(1, outroT * 4);
+    ctx.globalAlpha = a * 0.92;
+    ctx.fillStyle = '#070c18';
+    ctx.fillRect(0, 0, W, H);
+    ctx.globalAlpha = a;
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#94a3b8';
+    ctx.font = vfont(36, 600);
+    ctx.fillText(`Day closed  |  ${o.day} (${o.dow})`, W / 2, H / 2 - 150);
+    ctx.fillStyle = sgn(curV);
+    ctx.font = vfont(wide ? 150 : 128, 800);
+    ctx.fillText(inr(curV), W / 2, H / 2 - 40);
+    ctx.fillStyle = '#cbd5e1';
+    ctx.font = vfont(wide ? 32 : 26, 500);
+    ctx.fillText(`Peak ${inr(pk)}    Low ${inr(lo)}    Max DD ${inr(dd)}`, W / 2, H / 2 + 70);
+    ctx.fillStyle = '#64748b';
+    ctx.font = vfont(26, 500);
+    ctx.fillText('Final MTM before charges', W / 2, H / 2 + 125);
+    ctx.fillStyle = '#ffffff';
+    ctx.font = vfont(52, 800);
+    ctx.fillText(WM_NAME, W / 2, H / 2 + 230);
+    ctx.fillStyle = '#94a3b8';
+    ctx.font = vfont(28, 500);
+    ctx.fillText(WM_SITE, W / 2, H / 2 + 282);
+    ctx.globalAlpha = 1;
+  }
+
+  // watermark (always on top)
+  ctx.save();
+  ctx.translate(W / 2, H / 2);
+  ctx.rotate(-0.35);
+  ctx.fillStyle = 'rgba(255,255,255,0.045)';
+  ctx.font = vfont(170, 800);
+  ctx.textAlign = 'center';
+  ctx.fillText(WM_NAME, 0, 0);
+  ctx.restore();
+  ctx.textAlign = 'left';
+  ctx.fillStyle = '#64748b';
+  ctx.font = vfont(18, 500);
+  ctx.fillText(wide ? 'Backtest result. Past performance is not a guarantee. MTM before charges.' : 'Backtest | MTM before charges', P, H - 36);
+  ctx.textAlign = 'right';
+  ctx.fillStyle = 'rgba(255,255,255,0.92)';
+  ctx.font = vfont(26, 800);
+  ctx.fillText(`${WM_NAME}  |  ${WM_SITE}`, W - P, H - 36);
+  ctx.globalAlpha = 1;
+};
+
+const recordReplayVideo = ({ pts, trades, narr, day, dow, start, end, aspect, seconds, onProgress, shouldStop }) =>
+  new Promise((resolve, reject) => {
+    const mime = pickMime();
+    if (!mime) { reject(new Error('This browser cannot record video. Use latest Chrome or Edge.')); return; }
+    const dim = ASPECTS[aspect] || ASPECTS['16:9'];
+    const canvas = document.createElement('canvas');
+    canvas.width = dim.w;
+    canvas.height = dim.h;
+    const ctx = canvas.getContext('2d');
+    const sp = pts.slice().sort((a, b) => a.m - b.m);
+    let lo = 0;
+    let hi = 0;
+    sp.forEach((p) => { if (p.v < lo) lo = p.v; if (p.v > hi) hi = p.v; });
+    const pad = Math.max(1, (hi - lo) * 0.1);
+    const o = {
+      pts: sp, trades, day, dow, start, end,
+      yl: lo - pad, yh: hi + pad,
+      secPerMin: seconds / ((end - start) || 1),
+      evs: narr.map((e) => ({ ...e, v: valueAt(sp, e.m) })),
+    };
+    const stream = canvas.captureStream(30);
+    let cancelled = false;
+    let rec;
+    try {
+      rec = new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: 12000000 });
+    } catch (e) { reject(e); return; }
+    const chunks = [];
+    rec.ondataavailable = (ev) => { if (ev.data && ev.data.size) chunks.push(ev.data); };
+    rec.onerror = (ev) => reject((ev && ev.error) || new Error('Recorder error'));
+    rec.onstop = () => {
+      if (cancelled) { reject(new Error('Cancelled')); return; }
+      const type = mime.split(';')[0];
+      const blob = new Blob(chunks, { type });
+      const ext = type.indexOf('mp4') >= 0 ? 'mp4' : 'webm';
+      const name = `AlgoSay_replay_${day}_${aspect.replace(':', 'x')}.${ext}`;
+      resolve({ url: URL.createObjectURL(blob), name, file: new File([blob], name, { type }), ext });
+    };
+    const stopAll = () => {
+      try { rec.stop(); } catch (e) { /* ignore */ }
+      stream.getTracks().forEach((t) => t.stop());
+    };
+    const introMs = 600;
+    const outroMs = 2500;
+    const playMs = seconds * 1000;
+    const total = introMs + playMs + outroMs;
+    let t0 = 0;
+    let lastPct = -1;
+    const frame = (now) => {
+      if (!t0) t0 = now;
+      const el = now - t0;
+      if (shouldStop && shouldStop()) { cancelled = true; stopAll(); return; }
+      const p = Math.min(1, Math.max(0, (el - introMs) / playMs));
+      const m = start + p * (end - start);
+      const outroT = el > introMs + playMs ? (el - introMs - playMs) / outroMs : -1;
+      try {
+        drawFrame(ctx, dim.w, dim.h, o, m, outroT);
+      } catch (err) { cancelled = true; stopAll(); reject(err); return; }
+      const pct = Math.min(99, Math.round((el / total) * 100));
+      if (pct !== lastPct) { lastPct = pct; if (onProgress) onProgress(pct); }
+      if (el >= total) { stopAll(); return; }
+      requestAnimationFrame(frame);
+    };
+    drawFrame(ctx, dim.w, dim.h, o, start, -1);
+    rec.start(250);
+    requestAnimationFrame(frame);
+  });
+
 const useAnimNum = (target) => {
   const [val, setVal] = useState(target);
   const ref = useRef(target);
@@ -162,6 +634,11 @@ const ReplayPlayer = ({ ledger, dayMtm }) => {
   const [isFs, setIsFs] = useState(false);
   const [toasts, setToasts] = useState([]);
   const [flash, setFlash] = useState('');
+  const [lang, setLang] = useState('ta');
+  const [aspect, setAspect] = useState('16:9');
+  const [vidSec, setVidSec] = useState(30);
+  const [exp, setExp] = useState({ busy: false, pct: 0, url: '', name: '', err: '', file: null });
+  const stopRef = useRef(false);
   const rootRef = useRef(null);
   const prevRef = useRef(null);
   const lastV = useRef(0);
@@ -229,6 +706,14 @@ const ReplayPlayer = ({ ledger, dayMtm }) => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [curM]);
 
+  const narrEvents = useMemo(() => buildNarration(trades, pts, lang), [trades, pts, lang]);
+  const shownNarr = narrEvents.filter((e) => e.m <= curM);
+  const lastNarr = shownNarr.length ? shownNarr[shownNarr.length - 1] : null;
+
+  useEffect(() => () => {
+    if (exp.url) { try { URL.revokeObjectURL(exp.url); } catch (e) { /* ignore */ } }
+  }, [exp.url]);
+
   const shown = useMemo(() => pts.filter((p) => p.m <= curM), [pts, curM]);
   const curV = shown.length ? shown[shown.length - 1].v : (pts[0] ? pts[0].v : 0);
 
@@ -280,6 +765,31 @@ const ReplayPlayer = ({ ledger, dayMtm }) => {
   const done = pts.length > 0 && curM >= end;
   const up = curV >= 0;
   const dark = false; // always light theme (normal view and fullscreen)
+
+  const exportVideo = async () => {
+    if (exp.busy || !pts.length) return;
+    setPlaying(false);
+    stopRef.current = false;
+    setExp({ busy: true, pct: 0, url: '', name: '', err: '', file: null });
+    try {
+      const out = await recordReplayVideo({
+        pts, trades, narr: narrEvents, day: sel, dow: dowOf(sel), start, end, aspect, seconds: vidSec,
+        onProgress: (pct) => setExp((x) => ({ ...x, pct })),
+        shouldStop: () => stopRef.current,
+      });
+      setExp({ busy: false, pct: 100, url: out.url, name: out.name, err: '', file: out.file });
+    } catch (e) {
+      const msg = String((e && e.message) || e);
+      setExp({ busy: false, pct: 0, url: '', name: '', err: msg === 'Cancelled' ? '' : msg, file: null });
+    }
+  };
+  const canShare = typeof navigator !== 'undefined' && !!navigator.canShare && !!exp.file && navigator.canShare({ files: [exp.file] });
+  const shareVideo = async () => {
+    if (!exp.file || !navigator.share) return;
+    try {
+      await navigator.share({ files: [exp.file], title: 'AlgoSay day replay', text: `AlgoSay backtest replay ${sel}` });
+    } catch (e) { /* cancelled */ }
+  };
 
   const togglePlay = () => {
     if (playing) {
@@ -444,6 +954,18 @@ const ReplayPlayer = ({ ledger, dayMtm }) => {
               <Tile tileCls={tile} label="Spot" value={spotNow !== null ? spotNow.toFixed(2) : '-'} cls="text-slate-700" />
             </div>
 
+            <div
+              className="mt-2 flex items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5"
+              style={{ borderLeft: '4px solid ' + (lastNarr ? (lastNarr.kind === 'ENTRY' ? '#6366f1' : lastNarr.pnl >= 0 ? '#10b981' : '#f43f5e') : '#cbd5e1') }}
+            >
+              <span className="font-mono text-[11px] font-semibold tabular-nums text-slate-500">{lastNarr ? hhmm(lastNarr.m) : hhmm(curM)}</span>
+              <p className="min-w-0 flex-1 break-words text-[11.5px] font-medium text-slate-800">
+                {lastNarr ? lastNarr.narr : 'Press Play - live narration will appear here as orders place and close.'}
+              </p>
+              <button type="button" onClick={() => setLang('ta')} className={lang === 'ta' ? chipOn : btn}>TA</button>
+              <button type="button" onClick={() => setLang('en')} className={lang === 'en' ? chipOn : btn}>EN</button>
+            </div>
+
             {/* MTM chart with toasts inside (no overlap with header / buttons) */}
             <div className={`relative mt-2 w-full rounded-lg border p-2 ${box}`} style={{ height: chartH }}>
               <div className="pointer-events-none absolute right-3 top-2 z-20 space-y-1">
@@ -554,6 +1076,70 @@ const ReplayPlayer = ({ ledger, dayMtm }) => {
               value={Math.floor(curM)}
               onChange={(e) => setCur(Number(e.target.value))}
             />
+
+            <div className="mt-2 rounded-lg border border-slate-200 bg-slate-50/40 p-2">
+              <p className={`mb-1 text-[10.5px] font-semibold ${muted}`}>Event timeline (click an event to jump)</p>
+              {narrEvents.length === 0 ? (
+                <p className="text-[11px] text-slate-400">No orders for this day.</p>
+              ) : (
+                <div className="flex max-h-[150px] flex-col gap-0.5 overflow-auto">
+                  {narrEvents.map((e, i) => (
+                    <button
+                      key={`${e.kind}-${e.m}-${i}`}
+                      type="button"
+                      onClick={() => { setPlaying(false); setCur(e.m); }}
+                      className={`flex items-start gap-2 rounded px-1.5 py-0.5 text-left text-[11px] hover:bg-slate-100 ${e.m <= curM ? 'text-slate-800' : 'text-slate-400'}`}
+                    >
+                      <span className="font-mono tabular-nums text-slate-500">{hhmm(e.m)}</span>
+                      <span className="mt-1 inline-block h-2 w-2 shrink-0 rounded-full" style={{ background: e.kind === 'ENTRY' ? '#6366f1' : e.pnl >= 0 ? '#10b981' : '#f43f5e' }} />
+                      <span className="min-w-0 flex-1">{e.narr}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <div className="mt-2 rounded-lg border border-slate-200 bg-slate-50/40 p-2.5">
+              <p className={`mb-1.5 text-[10.5px] font-semibold ${muted}`}>Export HD video (AlgoSay watermark) - YouTube / X / Instagram / WhatsApp</p>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <select
+                  value={aspect}
+                  onChange={(e) => setAspect(e.target.value)}
+                  disabled={exp.busy}
+                  className="rounded-md border border-slate-200 bg-white px-2 py-1 text-[11px] font-semibold text-slate-700"
+                >
+                  <option value="16:9">16:9 - 1920x1080 (YouTube / X)</option>
+                  <option value="9:16">9:16 - 1080x1920 (Reels / Shorts)</option>
+                  <option value="1:1">1:1 - 1080x1080 (Instagram / X)</option>
+                </select>
+                <select
+                  value={vidSec}
+                  onChange={(e) => setVidSec(Number(e.target.value))}
+                  disabled={exp.busy}
+                  className="rounded-md border border-slate-200 bg-white px-2 py-1 text-[11px] font-semibold text-slate-700"
+                >
+                  <option value={15}>15 sec</option>
+                  <option value={30}>30 sec</option>
+                  <option value={60}>60 sec</option>
+                </select>
+                <button type="button" onClick={exportVideo} disabled={exp.busy} className={exp.busy ? chipOn : btn}>
+                  {exp.busy ? `Recording ${exp.pct}%` : 'Record video'}
+                </button>
+                {exp.busy && (
+                  <button type="button" onClick={() => { stopRef.current = true; }} className={btn}>Cancel</button>
+                )}
+                {exp.url && !exp.busy && (
+                  <a href={exp.url} download={exp.name} className={chipOn}>Download {exp.name}</a>
+                )}
+                {canShare && !exp.busy && (
+                  <button type="button" onClick={shareVideo} className={btn}>Share</button>
+                )}
+              </div>
+              <p className="mt-1 text-[9.5px] text-slate-400">
+                Recording nadakkum bodhu indha tab-ah front-la vechchirukkunga (switch panna video freeze aagum). Instagram-ku MP4 venum - browser WebM kuduthaa convert pannunga.
+              </p>
+              {exp.err && <p className="mt-1 text-[11px] text-rose-600">{exp.err}</p>}
+            </div>
 
             {done && (
               <div className="mt-1.5 rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-[11.5px] text-slate-700">
