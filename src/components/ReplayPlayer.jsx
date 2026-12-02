@@ -1,17 +1,19 @@
 import React, { useState, useMemo, useEffect, useRef } from 'react';
 import { ResponsiveContainer, LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ReferenceLine, ReferenceDot } from 'recharts';
 
-// [replay_player v7] Day replay: light theme, narration in Tamil / English / Hindi, live voice-over,
-// v7 changes:
-//  - event tags on the video chart never overlap (auto stacking)
-//  - voice-over is queued: one comment finishes before the next starts (chart waits for the voice)
-//  - unique comments: strategy aware + MTM aware (new low, recovery from low, back in profit, give-back, new peak)
-//  - export: No sound / Soft music + effects / + voice-over / Voice only, much softer background music
-//  - export section can be hidden, "Chart only (full)" view for the MTM chart
-//  - premium video: 1080p / 1440p / 4K, glass look, glow line, smooth intro/outro, higher bitrate
+// [replay_player v8] Day replay: light theme, narration in English / Hindi, live voice-over.
+// v8 changes:
+//  - Tamil removed (English + Hindi only)
+//  - comments are short, and only the important ones are kept (first entry, key exits, new low / high ...)
+//    max 5 comments for a 30 sec video (about 1 comment per 6 sec)
+//  - chart never stops for the voice: voice lines are queued, the chart keeps running
+//  - order tags (CE / PE pills) removed from the video chart: only clean dots + pulse ring remain
+//  - MTM text in the video is crisp (no glow / blur on text)
+//  - speed 10x added
 
-const SPEEDS = [1, 5, 20, 60];
+const SPEEDS = [1, 5, 10, 20, 60];
 const DOW = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+const LIVE_COMMENTS = 5;
 
 const pick = (t, keys) => {
   for (const k of keys) {
@@ -129,7 +131,7 @@ const parseTrades = (ledger) => {
   return byDay;
 };
 
-// ---------- narration (TA / EN / HI), voice, pro video export ----------
+// ---------- narration (EN / HI), voice, pro video export ----------
 const WM_NAME = 'AlgoSay';
 const WM_SITE = 'algosay.com';
 const ASPECTS = { '16:9': { w: 1920, h: 1080 }, '9:16': { w: 1080, h: 1920 }, '1:1': { w: 1080, h: 1080 } };
@@ -138,14 +140,14 @@ const QUALITY = {
   '1440p': { s: 4 / 3, br: 24e6 },
   '2160p': { s: 2, br: 46e6 },
 };
-const VLANG = { ta: 'ta-IN', en: 'en-IN', hi: 'hi-IN' };
-const VNAME = { ta: 'Tamil', en: 'English', hi: 'Hindi' };
+const VLANG = { en: 'en-IN', hi: 'hi-IN' };
+const VNAME = { en: 'English', hi: 'Hindi' };
 
 // Voice (browser text-to-speech) - queued, never cut. busy.n = number of lines still being spoken.
 const busy = { n: 0, gen: 0 };
 const isSpeaking = () => busy.n > 0;
 
-const speakText = (text, lang, rate = 1.03, queue = true) => {
+const speakText = (text, lang, rate = 1.05, queue = true) => {
   try {
     if (typeof window === 'undefined' || !window.speechSynthesis || !text) return false;
     const synth = window.speechSynthesis;
@@ -169,7 +171,7 @@ const speakText = (text, lang, rate = 1.03, queue = true) => {
     };
     u.onend = fin;
     u.onerror = fin;
-    setTimeout(fin, 20000); // safety: never hold the replay forever
+    setTimeout(fin, 15000); // safety
     busy.n += 1;
     synth.speak(u);
     return true;
@@ -186,10 +188,10 @@ const stopSpeech = () => {
   } catch (e) { /* ignore */ }
 };
 
-const NEG = { en: 'minus ', ta: '\u0BAE\u0BC8\u0BA9\u0BB8\u0BCD ', hi: '\u092E\u093E\u0907\u0928\u0938 ' };
-const RUP = { en: ' rupees', ta: ' \u0BB0\u0BC2\u0BAA\u0BBE\u0BAF\u0BCD', hi: ' \u0930\u0941\u092A\u092F\u0947' };
+const NEG = { en: 'minus ', hi: '\u092E\u093E\u0907\u0928\u0938 ' };
+const RUP = { en: ' rupees', hi: ' \u0930\u0941\u092A\u092F\u0947' };
 const amtSay = (v, lang) => (v < 0 ? NEG[lang] : '') + Math.round(Math.abs(v));
-const LEGS_S = { en: 'legs', ta: '\u0BB2\u0BC6\u0B95\u0BCD\u0B95\u0BB3\u0BCD', hi: '\u0932\u0947\u0917' };
+const LEGS_S = { en: 'legs', hi: '\u0932\u0947\u0917' };
 
 const legLabel = (sym) => {
   const m = String(sym || '').toUpperCase().match(/(CE|PE)\s*$/);
@@ -199,7 +201,6 @@ const legLabel = (sym) => {
 const legSay = (sym, lang) => {
   const m = String(sym || '').toUpperCase().match(/(CE|PE)\s*$/);
   const w = m ? m[1] : '';
-  if (lang === 'ta') return (w === 'CE' ? '\u0B95\u0BBE\u0BB2\u0BCD' : w === 'PE' ? '\u0BAA\u0BC1\u0B9F\u0BCD' : '\u0B86\u0BB0\u0BCD\u0B9F\u0BB0\u0BCD') + ' \u0BB2\u0BC6\u0B95\u0BCD';
   if (lang === 'hi') return (w === 'CE' ? '\u0915\u0949\u0932' : w === 'PE' ? '\u092A\u0941\u091F' : '\u0911\u0930\u094D\u0921\u0930') + ' \u0932\u0947\u0917';
   return (w === 'CE' ? 'call' : w === 'PE' ? 'put' : 'order') + ' leg';
 };
@@ -211,197 +212,57 @@ const reasonKey = (r) => {
   if (/EOD|SQUARE|TIME|CLOSE|EXPIR/.test(s)) return 'time';
   return 'other';
 };
-const WHY_TAG = { sl: 'SL', tgt: 'TARGET', time: 'TIME EXIT', exit: 'EXIT', other: 'EXIT' };
 
-// Templates: [text shown on screen, text spoken]. Placeholders: {leg} {act} {at} {res} {amt} {mtm} {low} {peak}
-// Every group has 2 variants and they rotate, so the same kind of event is never worded the same way twice in a row.
-const E = (s) => [s, s];
+// Short templates: [text shown on screen, text spoken]. Placeholders: {leg} {act} {at} {res} {amt}
 const TPL = {
   en: {
-    entryFirst: [
-      E('Strategy is live. {leg} {act}{at}. Let us see how the day unfolds.'),
-      E('First move of the day: {leg} {act}{at}. The position is on.'),
-    ],
-    entryNext: [
-      E('Fresh entry. {leg} {act}{at}. The strategy adds to the book.'),
-      E('Next order fired. {leg} {act}{at}.'),
-    ],
-    sl: [
-      E('{leg} stopped out, {res} of {amt}. The stop-loss did its job.'),
-      E('Stop-loss triggered on {leg}. {res} of {amt}, risk stays controlled.'),
-    ],
-    tgt: [
-      E('{leg} hit its target. {res} of {amt} booked.'),
-      E('Target achieved on {leg}, locking in {amt} {res}.'),
-    ],
-    time: [
-      E('Time exit. {leg} squared off with {res} of {amt}.'),
-      E('End of day square-off, {leg} closed. {res} of {amt}.'),
-    ],
-    other: [
-      E('{leg} closed with {res} of {amt}.'),
-      E('Exit on {leg}. {res} of {amt}.'),
-    ],
-    newLow: [
-      E('MTM dips to a fresh low of {mtm}, the weakest point of the day.'),
-      E('Pressure builds. MTM slides to {mtm}, a new low.'),
-    ],
-    recover: [
-      E('Recovery underway. MTM climbs back from the {low} low to {mtm}.'),
-      E('The strategy fights back. MTM is up from the bottom at {low} to {mtm}.'),
-    ],
-    turnProfit: [
-      E('MTM turns positive at {mtm}.'),
-      E('Back in the green. MTM now {mtm}.'),
-    ],
-    turnLoss: [
-      E('MTM slips into the red at {mtm}.'),
-      E('The profit fades. MTM now {mtm}.'),
-    ],
-    newPeak: [
-      E('New high for the day. MTM at {mtm}.'),
-      E('Best moment so far, MTM touches {mtm}.'),
-    ],
-    giveback: [
-      E('Some profit given back. MTM falls to {mtm} from the {peak} peak.'),
-      E('Pulled back from the {peak} peak. MTM now {mtm}.'),
-    ],
-    drop: [E('MTM eases to {mtm}.'), E('MTM drops a little to {mtm}.')],
-    rise: [E('MTM improves to {mtm}.'), E('MTM moves up to {mtm}.')],
-  },
-  ta: {
-    entryFirst: [
-      ['Strategy start aachu! {leg} {act}{at}.', '\u0BB8\u0BCD\u0B9F\u0BCD\u0BB0\u0BC7\u0B9F\u0BCD\u0B9F\u0B9C\u0BBF \u0BA4\u0BCA\u0B9F\u0B99\u0BCD\u0B95\u0BBF\u0BB5\u0BBF\u0B9F\u0BCD\u0B9F\u0BA4\u0BC1. {leg} {act}{at}.'],
-      ['Naal-oda mudhal order: {leg} {act}{at}.', '\u0B87\u0BA9\u0BCD\u0BB1\u0BC8\u0BAF \u0BAE\u0BC1\u0BA4\u0BB2\u0BCD \u0B86\u0BB0\u0BCD\u0B9F\u0BB0\u0BCD. {leg} {act}{at}.'],
-    ],
-    entryNext: [
-      ['Pudhu entry: {leg} {act}{at}.', '\u0BAA\u0BC1\u0BA4\u0BBF\u0BAF \u0B8E\u0BA9\u0BCD\u0B9F\u0BCD\u0BB0\u0BBF. {leg} {act}{at}.'],
-      ['Adutha order fire aachu: {leg} {act}{at}.', '\u0B85\u0B9F\u0BC1\u0BA4\u0BCD\u0BA4 \u0B86\u0BB0\u0BCD\u0B9F\u0BB0\u0BCD \u0BAA\u0BCB\u0B9F\u0BAA\u0BCD\u0BAA\u0B9F\u0BCD\u0B9F\u0BA4\u0BC1. {leg} {act}{at}.'],
-    ],
-    sl: [
-      ['{leg} SL hit aachu, {res} {amt}. Risk control-la irukku.', '{leg} \u0BB8\u0BCD\u0B9F\u0BBE\u0BAA\u0BCD \u0BB2\u0BBE\u0BB8\u0BCD \u0BB9\u0BBF\u0B9F\u0BCD \u0B86\u0BA9\u0BA4\u0BC1. {res} {amt}. \u0BB0\u0BBF\u0BB8\u0BCD\u0B95\u0BCD \u0B95\u0B9F\u0BCD\u0B9F\u0BC1\u0B95\u0BCD\u0B95\u0BC1\u0BB3\u0BCD \u0B87\u0BB0\u0BC1\u0B95\u0BCD\u0B95\u0BBF\u0BB1\u0BA4\u0BC1.'],
-      ['{leg} stop-loss trigger aachu, {res} {amt}.', '{leg} \u0BB8\u0BCD\u0B9F\u0BBE\u0BAA\u0BCD \u0BB2\u0BBE\u0BB8\u0BCD \u0B87\u0BAF\u0B99\u0BCD\u0B95\u0BBF\u0BAF\u0BA4\u0BC1. {res} {amt}.'],
-    ],
-    tgt: [
-      ['{leg} target hit! {res} {amt} book aachu.', '{leg} \u0B9F\u0BBE\u0BB0\u0BCD\u0B95\u0BC6\u0B9F\u0BCD \u0BB9\u0BBF\u0B9F\u0BCD. {res} {amt} \u0BAA\u0BC1\u0B95\u0BCD \u0B86\u0BA9\u0BA4\u0BC1.'],
-      ['Target achieve aachu, {leg} moolama {res} {amt}.', '\u0B9F\u0BBE\u0BB0\u0BCD\u0B95\u0BC6\u0B9F\u0BCD \u0B85\u0B9F\u0BC8\u0BA8\u0BCD\u0BA4\u0BA4\u0BC1. {leg} \u0BAE\u0BC2\u0BB2\u0BAE\u0BCD {res} {amt}.'],
-    ],
-    time: [
-      ['Time exit - {leg} square-off, {res} {amt}.', '\u0BA8\u0BC7\u0BB0 \u0BAE\u0BC1\u0B9F\u0BBF\u0BB5\u0BC1. {leg} \u0BB8\u0BCD\u0B95\u0BCA\u0BAF\u0BB0\u0BCD \u0B86\u0BAB\u0BCD, {res} {amt}.'],
-      ['Naal mudivu: {leg} close, {res} {amt}.', '\u0BA8\u0BBE\u0BB3\u0BCD \u0BAE\u0BC1\u0B9F\u0BBF\u0BB5\u0BBF\u0BB2\u0BCD {leg} \u0B95\u0BCD\u0BB3\u0BCB\u0BB8\u0BCD. {res} {amt}.'],
-    ],
-    other: [
-      ['{leg} close aachu, {res} {amt}.', '{leg} \u0B95\u0BCD\u0BB3\u0BCB\u0BB8\u0BCD \u0B86\u0BA9\u0BA4\u0BC1. {res} {amt}.'],
-      ['{leg} exit aachu, {res} {amt}.', '{leg} \u0B8E\u0B95\u0BCD\u0BB8\u0BBF\u0B9F\u0BCD \u0B86\u0BA9\u0BA4\u0BC1. {res} {amt}.'],
-    ],
-    newLow: [
-      ['MTM {mtm}-ku sarinjadhu, innaiku lowest!', '\u0B8E\u0BAE\u0BCD \u0B9F\u0BBF \u0B8E\u0BAE\u0BCD {mtm}\u0B95\u0BCD\u0B95\u0BC1 \u0B9A\u0BB0\u0BBF\u0BA8\u0BCD\u0BA4\u0BA4\u0BC1, \u0B87\u0BA9\u0BCD\u0BB1\u0BC8\u0BAF \u0B95\u0BC1\u0BB1\u0BC8\u0BA8\u0BCD\u0BA4 \u0B85\u0BB3\u0BB5\u0BC1.'],
-      ['Pressure adhigam - MTM {mtm}, pudhu low.', '\u0B85\u0BB4\u0BC1\u0BA4\u0BCD\u0BA4\u0BAE\u0BCD \u0B85\u0BA4\u0BBF\u0B95\u0BAE\u0BCD. \u0B8E\u0BAE\u0BCD \u0B9F\u0BBF \u0B8E\u0BAE\u0BCD {mtm}, \u0BAA\u0BC1\u0BA4\u0BBF\u0BAF \u0BB2\u0BCB.'],
-    ],
-    recover: [
-      ['Recovery start! {low} low-la irundhu MTM {mtm}-ku mela vandhuduchu.', '\u0BB0\u0BBF\u0B95\u0BCD\u0B95\u0BB5\u0BB0\u0BBF \u0BA4\u0BCA\u0B9F\u0B99\u0BCD\u0B95\u0BBF\u0BAF\u0BA4\u0BC1. {low} \u0BB2\u0BCB\u0BB5\u0BBF\u0BB2\u0BBF\u0BB0\u0BC1\u0BA8\u0BCD\u0BA4\u0BC1 \u0B8E\u0BAE\u0BCD \u0B9F\u0BBF \u0B8E\u0BAE\u0BCD {mtm}\u0B95\u0BCD\u0B95\u0BC1 \u0B89\u0BAF\u0BB0\u0BCD\u0BA8\u0BCD\u0BA4\u0BA4\u0BC1.'],
-      ['Strategy thirumbi pooradudhu - bottom {low}-la irundhu {mtm}.', '\u0BB8\u0BCD\u0B9F\u0BCD\u0BB0\u0BC7\u0B9F\u0BCD\u0B9F\u0B9C\u0BBF \u0BAE\u0BC0\u0BA3\u0BCD\u0B9F\u0BC1 \u0BB5\u0BB0\u0BC1\u0B95\u0BBF\u0BB1\u0BA4\u0BC1. {low} \u0B85\u0B9F\u0BBF\u0BAE\u0B9F\u0BCD\u0B9F\u0BA4\u0BCD\u0BA4\u0BBF\u0BB2\u0BBF\u0BB0\u0BC1\u0BA8\u0BCD\u0BA4\u0BC1 \u0B8E\u0BAE\u0BCD \u0B9F\u0BBF \u0B8E\u0BAE\u0BCD {mtm} \u0BB5\u0BB0\u0BC8 \u0BAE\u0BC0\u0BA3\u0BCD\u0B9F\u0BA4\u0BC1.'],
-    ],
-    turnProfit: [
-      ['MTM green-ku vandhuduchu: {mtm}.', '\u0B8E\u0BAE\u0BCD \u0B9F\u0BBF \u0B8E\u0BAE\u0BCD \u0BB2\u0BBE\u0BAA\u0BA4\u0BCD\u0BA4\u0BC1\u0B95\u0BCD\u0B95\u0BC1 \u0BA4\u0BBF\u0BB0\u0BC1\u0BAE\u0BCD\u0BAA\u0BBF\u0BAF\u0BA4\u0BC1. {mtm}.'],
-      ['Nashtam-la irundhu profit-ku thirumbi, MTM {mtm}.', '\u0BA8\u0BB7\u0BCD\u0B9F\u0BA4\u0BCD\u0BA4\u0BBF\u0BB2\u0BBF\u0BB0\u0BC1\u0BA8\u0BCD\u0BA4\u0BC1 \u0BB2\u0BBE\u0BAA\u0BA4\u0BCD\u0BA4\u0BC1\u0B95\u0BCD\u0B95\u0BC1 \u0BB5\u0BA8\u0BCD\u0BA4\u0BC1\u0BB5\u0BBF\u0B9F\u0BCD\u0B9F\u0BA4\u0BC1. \u0B8E\u0BAE\u0BCD \u0B9F\u0BBF \u0B8E\u0BAE\u0BCD {mtm}.'],
-    ],
-    turnLoss: [
-      ['MTM red-ku poiduchu: {mtm}.', '\u0B8E\u0BAE\u0BCD \u0B9F\u0BBF \u0B8E\u0BAE\u0BCD \u0BA8\u0BB7\u0BCD\u0B9F\u0BA4\u0BCD\u0BA4\u0BC1\u0B95\u0BCD\u0B95\u0BC1\u0BB3\u0BCD \u0B9A\u0BC6\u0BA9\u0BCD\u0BB1\u0BA4\u0BC1. {mtm}.'],
-      ['Profit karaindhu MTM {mtm}-ku vandhuduchu.', '\u0BB2\u0BBE\u0BAA\u0BAE\u0BCD \u0B95\u0BB0\u0BC8\u0BA8\u0BCD\u0BA4\u0BC1 \u0B8E\u0BAE\u0BCD \u0B9F\u0BBF \u0B8E\u0BAE\u0BCD {mtm} \u0B86\u0BA9\u0BA4\u0BC1.'],
-    ],
-    newPeak: [
-      ['Innaiku best high! MTM {mtm}.', '\u0B87\u0BA9\u0BCD\u0BB1\u0BC8\u0BAF \u0B9A\u0BBF\u0BB1\u0BA8\u0BCD\u0BA4 \u0B89\u0BAF\u0BB0\u0BCD\u0BB5\u0BC1. \u0B8E\u0BAE\u0BCD \u0B9F\u0BBF \u0B8E\u0BAE\u0BCD {mtm}.'],
-      ['Peak touch aachu - MTM {mtm}.', '\u0B89\u0B9A\u0BCD\u0B9A\u0BA4\u0BCD\u0BA4\u0BC8\u0BA4\u0BCD \u0BA4\u0BCA\u0B9F\u0BCD\u0B9F\u0BA4\u0BC1. \u0B8E\u0BAE\u0BCD \u0B9F\u0BBF \u0B8E\u0BAE\u0BCD {mtm}.'],
-    ],
-    giveback: [
-      ['{peak} peak-la irundhu konjam profit thirumbi koduthuchu, MTM {mtm}.', '{peak} \u0B89\u0B9A\u0BCD\u0B9A\u0BA4\u0BCD\u0BA4\u0BBF\u0BB2\u0BBF\u0BB0\u0BC1\u0BA8\u0BCD\u0BA4\u0BC1 \u0B9A\u0BBF\u0BB1\u0BBF\u0BA4\u0BC1 \u0BB2\u0BBE\u0BAA\u0BAE\u0BCD \u0BA4\u0BBF\u0BB0\u0BC1\u0BAE\u0BCD\u0BAA\u0B95\u0BCD \u0B95\u0BCA\u0B9F\u0BC1\u0BA4\u0BCD\u0BA4\u0BA4\u0BC1. \u0B8E\u0BAE\u0BCD \u0B9F\u0BBF \u0B8E\u0BAE\u0BCD {mtm}.'],
-      ['Peak {peak}-la irundhu pullback, MTM {mtm}.', '{peak} \u0B89\u0B9A\u0BCD\u0B9A\u0BA4\u0BCD\u0BA4\u0BBF\u0BB2\u0BBF\u0BB0\u0BC1\u0BA8\u0BCD\u0BA4\u0BC1 \u0BAA\u0BBF\u0BA9\u0BCD\u0BB5\u0BBE\u0B99\u0BCD\u0B95\u0BB2\u0BCD. \u0B8E\u0BAE\u0BCD \u0B9F\u0BBF \u0B8E\u0BAE\u0BCD {mtm}.'],
-    ],
-    drop: [
-      ['MTM {mtm}-ku kuraindhadhu.', '\u0B8E\u0BAE\u0BCD \u0B9F\u0BBF \u0B8E\u0BAE\u0BCD {mtm}\u0B95\u0BCD\u0B95\u0BC1 \u0B95\u0BC1\u0BB1\u0BC8\u0BA8\u0BCD\u0BA4\u0BA4\u0BC1.'],
-      ['MTM konjam drop - {mtm}.', '\u0B8E\u0BAE\u0BCD \u0B9F\u0BBF \u0B8E\u0BAE\u0BCD \u0B9A\u0BB1\u0BCD\u0BB1\u0BC1 \u0B87\u0BB1\u0B99\u0BCD\u0B95\u0BBF {mtm} \u0B86\u0BA9\u0BA4\u0BC1.'],
-    ],
-    rise: [
-      ['MTM {mtm}-ku uyarndhadhu.', '\u0B8E\u0BAE\u0BCD \u0B9F\u0BBF \u0B8E\u0BAE\u0BCD {mtm}\u0B95\u0BCD\u0B95\u0BC1 \u0B89\u0BAF\u0BB0\u0BCD\u0BA8\u0BCD\u0BA4\u0BA4\u0BC1.'],
-      ['MTM konjam mela - {mtm}.', '\u0B8E\u0BAE\u0BCD \u0B9F\u0BBF \u0B8E\u0BAE\u0BCD \u0B9A\u0BB1\u0BCD\u0BB1\u0BC1 \u0B8F\u0BB1\u0BBF {mtm} \u0B86\u0BA9\u0BA4\u0BC1.'],
-    ],
+    entryFirst: ['Strategy live. {leg} {act}{at}.', 'Strategy live. {leg} {act}{at}.'],
+    sl: ['{leg} stopped out, {res} {amt}.', '{leg} stopped out, {res} {amt}.'],
+    tgt: ['{leg} target hit, {res} {amt}.', '{leg} target hit, {res} {amt}.'],
+    time: ['Time exit, {res} {amt}.', 'Time exit, {res} {amt}.'],
+    other: ['{leg} closed, {res} {amt}.', '{leg} closed, {res} {amt}.'],
   },
   hi: {
-    entryFirst: [
-      ['Strategy shuru! {leg} {act}{at}.', '\u0938\u094D\u091F\u094D\u0930\u0948\u091F\u0947\u091C\u0940 \u0936\u0941\u0930\u0942 \u0939\u094B \u0917\u0908\u0964 {leg} {act}{at}\u0964'],
-      ['Din ka pehla order: {leg} {act}{at}.', '\u0926\u093F\u0928 \u0915\u093E \u092A\u0939\u0932\u093E \u0911\u0930\u094D\u0921\u0930\u0964 {leg} {act}{at}\u0964'],
-    ],
-    entryNext: [
-      ['Naya entry: {leg} {act}{at}.', '\u0928\u0908 \u090F\u0902\u091F\u094D\u0930\u0940\u0964 {leg} {act}{at}\u0964'],
-      ['Agla order fire hua: {leg} {act}{at}.', '\u0905\u0917\u0932\u093E \u0911\u0930\u094D\u0921\u0930 \u0932\u0917\u093E\u0964 {leg} {act}{at}\u0964'],
-    ],
-    sl: [
-      ['{leg} SL hit hua, {res} {amt}. Risk control mein hai.', '{leg} \u0938\u094D\u091F\u0949\u092A \u0932\u0949\u0938 \u0939\u093F\u091F \u0939\u0941\u0906\u0964 {res} {amt}\u0964 \u0930\u093F\u0938\u094D\u0915 \u0915\u0902\u091F\u094D\u0930\u094B\u0932 \u092E\u0947\u0902 \u0939\u0948\u0964'],
-      ['{leg} stop-loss chala, {res} {amt}.', '{leg} \u0915\u093E \u0938\u094D\u091F\u0949\u092A \u0932\u0949\u0938 \u091A\u0932\u093E\u0964 {res} {amt}\u0964'],
-    ],
-    tgt: [
-      ['{leg} target hit! {res} {amt} book hua.', '{leg} \u091F\u093E\u0930\u0917\u0947\u091F \u0939\u093F\u091F\u0964 {res} {amt} \u092C\u0941\u0915 \u0939\u0941\u0906\u0964'],
-      ['Target mil gaya, {leg} se {res} {amt}.', '\u091F\u093E\u0930\u0917\u0947\u091F \u092E\u093F\u0932 \u0917\u092F\u093E\u0964 {leg} \u0938\u0947 {res} {amt}\u0964'],
-    ],
-    time: [
-      ['Time exit - {leg} square-off, {res} {amt}.', '\u091F\u093E\u0907\u092E \u090F\u0917\u094D\u091C\u093C\u093F\u091F\u0964 {leg} \u0938\u094D\u0915\u094D\u0935\u0947\u092F\u0930 \u0911\u092B, {res} {amt}\u0964'],
-      ['Din ke ant mein {leg} close, {res} {amt}.', '\u0926\u093F\u0928 \u0915\u0947 \u0905\u0902\u0924 \u092E\u0947\u0902 {leg} \u0915\u094D\u0932\u094B\u091C\u093C\u0964 {res} {amt}\u0964'],
-    ],
-    other: [
-      ['{leg} close hua, {res} {amt}.', '{leg} \u0915\u094D\u0932\u094B\u091C\u093C \u0939\u0941\u0906\u0964 {res} {amt}\u0964'],
-      ['{leg} se exit, {res} {amt}.', '{leg} \u0938\u0947 \u090F\u0917\u094D\u091C\u093C\u093F\u091F\u0964 {res} {amt}\u0964'],
-    ],
-    newLow: [
-      ['MTM {mtm} tak gira, aaj ka sabse neeche.', '\u090F\u092E \u091F\u0940 \u090F\u092E {mtm} \u0924\u0915 \u0917\u093F\u0930\u093E, \u0906\u091C \u0915\u093E \u0938\u092C\u0938\u0947 \u0928\u093F\u091A\u0932\u093E \u0938\u094D\u0924\u0930\u0964'],
-      ['Dabav badha - MTM {mtm}, naya low.', '\u0926\u092C\u093E\u0935 \u092C\u0922\u093C\u093E\u0964 \u090F\u092E \u091F\u0940 \u090F\u092E {mtm}, \u0928\u092F\u093E \u0932\u094B\u0964'],
-    ],
-    recover: [
-      ['Recovery shuru! {low} ke low se MTM {mtm} tak wapas.', '\u0930\u093F\u0915\u0935\u0930\u0940 \u0936\u0941\u0930\u0942\u0964 {low} \u0915\u0947 \u0932\u094B \u0938\u0947 \u090F\u092E \u091F\u0940 \u090F\u092E {mtm} \u0924\u0915 \u0935\u093E\u092A\u0938\u0964'],
-      ['Strategy wapas ladi - bottom {low} se {mtm}.', '\u0938\u094D\u091F\u094D\u0930\u0948\u091F\u0947\u091C\u0940 \u0928\u0947 \u0935\u093E\u092A\u0938\u0940 \u0915\u0940\u0964 {low} \u0915\u0947 \u0928\u093F\u091A\u0932\u0947 \u0938\u094D\u0924\u0930 \u0938\u0947 {mtm}\u0964'],
-    ],
-    turnProfit: [
-      ['MTM green mein aa gaya: {mtm}.', '\u090F\u092E \u091F\u0940 \u090F\u092E \u092E\u0941\u0928\u093E\u092B\u093C\u0947 \u092E\u0947\u0902 \u0906 \u0917\u092F\u093E\u0964 {mtm}\u0964'],
-      ['Loss se profit ki taraf palat, MTM {mtm}.', '\u0928\u0941\u0915\u0938\u093E\u0928 \u0938\u0947 \u092E\u0941\u0928\u093E\u092B\u093C\u0947 \u0915\u0940 \u0913\u0930 \u092A\u0932\u091F\u093E, \u090F\u092E \u091F\u0940 \u090F\u092E {mtm}\u0964'],
-    ],
-    turnLoss: [
-      ['MTM red mein chala gaya: {mtm}.', '\u090F\u092E \u091F\u0940 \u090F\u092E \u0928\u0941\u0915\u0938\u093E\u0928 \u092E\u0947\u0902 \u091A\u0932\u093E \u0917\u092F\u093E\u0964 {mtm}\u0964'],
-      ['Profit pighal gaya, MTM {mtm}.', '\u092E\u0941\u0928\u093E\u092B\u093C\u093E \u092A\u093F\u0918\u0932 \u0917\u092F\u093E, \u090F\u092E \u091F\u0940 \u090F\u092E {mtm}\u0964'],
-    ],
-    newPeak: [
-      ['Aaj ka best high! MTM {mtm}.', '\u0906\u091C \u0915\u093E \u0938\u092C\u0938\u0947 \u090A\u0901\u091A\u093E \u0938\u094D\u0924\u0930\u0964 \u090F\u092E \u091F\u0940 \u090F\u092E {mtm}\u0964'],
-      ['Peak touch - MTM {mtm}.', '\u0936\u093F\u0916\u0930 \u091B\u0942 \u0932\u093F\u092F\u093E\u0964 \u090F\u092E \u091F\u0940 \u090F\u092E {mtm}\u0964'],
-    ],
-    giveback: [
-      ['{peak} ke peak se thoda profit wapas gaya, MTM {mtm}.', '{peak} \u0915\u0947 \u0936\u093F\u0916\u0930 \u0938\u0947 \u0925\u094B\u0921\u093C\u093E \u092E\u0941\u0928\u093E\u092B\u093C\u093E \u0932\u094C\u091F\u093E\u0964 \u090F\u092E \u091F\u0940 \u090F\u092E {mtm}\u0964'],
-      ['Peak {peak} se pullback, MTM {mtm}.', '{peak} \u0915\u0947 \u0936\u093F\u0916\u0930 \u0938\u0947 \u092A\u0941\u0932\u092C\u0948\u0915\u0964 \u090F\u092E \u091F\u0940 \u090F\u092E {mtm}\u0964'],
-    ],
-    drop: [
-      ['MTM {mtm} tak ghata.', '\u090F\u092E \u091F\u0940 \u090F\u092E {mtm} \u0924\u0915 \u0918\u091F\u093E\u0964'],
-      ['MTM thoda neeche - {mtm}.', '\u090F\u092E \u091F\u0940 \u090F\u092E \u0925\u094B\u0921\u093C\u093E \u0928\u0940\u091A\u0947, {mtm}\u0964'],
-    ],
-    rise: [
-      ['MTM {mtm} tak badha.', '\u090F\u092E \u091F\u0940 \u090F\u092E {mtm} \u0924\u0915 \u092C\u0922\u093C\u093E\u0964'],
-      ['MTM thoda upar - {mtm}.', '\u090F\u092E \u091F\u0940 \u090F\u092E \u0925\u094B\u0921\u093C\u093E \u090A\u092A\u0930, {mtm}\u0964'],
-    ],
+    entryFirst: ['Strategy shuru! {leg} {act}{at}.', '\u0938\u094D\u091F\u094D\u0930\u0948\u091F\u0947\u091C\u0940 \u0936\u0941\u0930\u0942\u0964 {leg} {act}{at}\u0964'],
+    sl: ['{leg} SL hit, {res} {amt}.', '{leg} \u0938\u094D\u091F\u0949\u092A \u0932\u0949\u0938 \u0939\u093F\u091F\u0964 {res} {amt}\u0964'],
+    tgt: ['{leg} target hit, {res} {amt}.', '{leg} \u091F\u093E\u0930\u0917\u0947\u091F \u0939\u093F\u091F\u0964 {res} {amt}\u0964'],
+    time: ['Time exit, {res} {amt}.', '\u091F\u093E\u0907\u092E \u090F\u0917\u094D\u091C\u093C\u093F\u091F\u0964 {res} {amt}\u0964'],
+    other: ['{leg} close, {res} {amt}.', '{leg} \u0915\u094D\u0932\u094B\u091C\u093C\u0964 {res} {amt}\u0964'],
   },
 };
 
-const ACT_N = { en: { b: 'bought', s: 'sold', m: 'placed' }, ta: { b: 'vaangiyachu', s: 'vittachu', m: 'place aachu' }, hi: { b: 'khareeda', s: 'becha', m: 'order lagaya' } };
+// short MTM remark added to an exit comment only when something important happened
+const SUF = {
+  en: {
+    newLow: [' New low.', ' New low.'],
+    newPeak: [' New high.', ' New high.'],
+    turnProfit: [' MTM green.', ' MTM green.'],
+    turnLoss: [' MTM red.', ' MTM red.'],
+    recover: [' Recovering.', ' Recovering.'],
+    giveback: [' Profit given back.', ' Profit given back.'],
+  },
+  hi: {
+    newLow: [' Naya low.', ' \u0928\u092F\u093E \u0932\u094B\u0964'],
+    newPeak: [' Naya high.', ' \u0928\u092F\u093E \u0939\u093E\u0908\u0964'],
+    turnProfit: [' MTM green.', ' \u090F\u092E \u091F\u0940 \u090F\u092E \u0939\u0930\u093E\u0964'],
+    turnLoss: [' MTM red.', ' \u090F\u092E \u091F\u0940 \u090F\u092E \u0932\u093E\u0932\u0964'],
+    recover: [' Recovery.', ' \u0930\u093F\u0915\u0935\u0930\u0940\u0964'],
+    giveback: [' Profit wapas gaya.', ' \u092E\u0941\u0928\u093E\u092B\u093C\u093E \u0935\u093E\u092A\u0938 \u0917\u092F\u093E\u0964'],
+  },
+};
+
 const ACT_S = {
   en: { b: 'bought', s: 'sold', m: 'placed' },
-  ta: { b: '\u0BB5\u0BBE\u0B99\u0BCD\u0B95\u0BAA\u0BCD\u0BAA\u0B9F\u0BCD\u0B9F\u0BA4\u0BC1', s: '\u0BB5\u0BBF\u0BB1\u0BCD\u0B95\u0BAA\u0BCD\u0BAA\u0B9F\u0BCD\u0B9F\u0BA4\u0BC1', m: '\u0B86\u0BB0\u0BCD\u0B9F\u0BB0\u0BCD \u0B9A\u0BC6\u0BAF\u0BCD\u0BAF\u0BAA\u0BCD\u0BAA\u0B9F\u0BCD\u0B9F\u0BA4\u0BC1' },
   hi: { b: '\u0916\u0930\u0940\u0926\u093E \u0917\u092F\u093E', s: '\u092C\u0947\u091A\u093E \u0917\u092F\u093E', m: '\u0911\u0930\u094D\u0921\u0930 \u0932\u0917\u093E' },
 };
-const RES_N = { en: { p: 'profit', l: 'loss' }, ta: { p: 'profit', l: 'nashtam' }, hi: { p: 'profit', l: 'loss' } };
+const ACT_N = { en: { b: 'bought', s: 'sold', m: 'placed' }, hi: { b: 'khareeda', s: 'becha', m: 'order lagaya' } };
+const RES_N = { en: { p: 'profit', l: 'loss' }, hi: { p: 'profit', l: 'loss' } };
 const RES_S = {
   en: { p: 'profit', l: 'loss' },
-  ta: { p: '\u0BB2\u0BBE\u0BAA\u0BAE\u0BCD', l: '\u0BA8\u0BB7\u0BCD\u0B9F\u0BAE\u0BCD' },
   hi: { p: '\u092E\u0941\u0928\u093E\u092B\u093C\u093E', l: '\u0928\u0941\u0915\u0938\u093E\u0928' },
 };
 const AT_S = {
   en: (p) => ` at ${p}`,
-  ta: (p) => `, \u0BB5\u0BBF\u0BB2\u0BC8 ${p}`,
   hi: (p) => `, \u092D\u093E\u0935 ${p}`,
 };
 
@@ -417,8 +278,10 @@ const mtmState = (a, b, lowS, peakS) => {
   return a < b ? 'drop' : 'rise';
 };
 
-const buildNarration = (trades, pts, lang) => {
-  const L = VLANG[lang] ? lang : 'en';
+// Builds only the IMPORTANT comments (max maxN). Every order still shows as a dot on the chart.
+const buildNarration = (trades, pts, lang, maxN = LIVE_COMMENTS) => {
+  const L = TPL[lang] ? lang : 'en';
+  if (!trades.length || !pts.length) return [];
   const groups = {};
   trades.forEach((t) => {
     [['ENTRY', t.et], ['EXIT', t.xt]].forEach(([kind, m]) => {
@@ -428,17 +291,18 @@ const buildNarration = (trades, pts, lang) => {
     });
   });
   const list = Object.values(groups).sort((p, q) => p.m - q.m || (p.kind < q.kind ? -1 : 1));
-  const cnt = {};
-  const pickT = (cat) => {
-    const arr = TPL[L][cat];
-    const i = (cnt[cat] || 0) % arr.length;
-    cnt[cat] = (cnt[cat] || 0) + 1;
-    return arr[i];
-  };
+  const span = Math.max(1, pts[pts.length - 1].m - pts[0].m);
   const px = (v) => (v !== null && v !== undefined ? v.toFixed(1) : '-');
+
+  const exitPnls = list.filter((g) => g.kind === 'EXIT').map((g) => g.list.reduce((s, t) => s + t.realized, 0));
+  const maxAbs = Math.max(1, ...exitPnls.map((v) => Math.abs(v)));
+  let lastExitIdx = -1;
+  list.forEach((g, i) => { if (g.kind === 'EXIT') lastExitIdx = i; });
+
+  const cands = [];
   let entryIdx = 0;
 
-  return list.map((g) => {
+  list.forEach((g, gi) => {
     const n = g.list.length;
     const t0 = g.list[0];
     const labels = g.list.map((t) => legLabel(t.sym));
@@ -455,60 +319,57 @@ const buildNarration = (trades, pts, lang) => {
       }
     });
     const state = mtmState(a, b, lowS, peakS);
-    const vN = { leg: n === 1 ? labels[0] : `${n} legs`, mtm: inr(a), low: inr(lowS), peak: inr(peakS) };
-    const vS = {
-      leg: n === 1 ? legSay(t0.sym, L) : `${n} ${LEGS_S[L]}`,
-      mtm: amtSay(a, L) + RUP[L],
-      low: amtSay(lowS, L) + RUP[L],
-      peak: amtSay(peakS, L) + RUP[L],
-    };
-    const ctxPart = () => {
-      const t = pickT(state);
-      return [fill(t[0], vN), fill(t[1], vS)];
-    };
+    const vN = { leg: n === 1 ? labels[0] : `${n} legs` };
+    const vS = { leg: n === 1 ? legSay(t0.sym, L) : `${n} ${LEGS_S[L]}` };
 
     if (g.kind === 'ENTRY') {
+      const first = entryIdx === 0;
+      entryIdx += 1;
+      if (!first) return; // no comment for later entries (dot only)
       const buy = t0.side === 'BUY';
       const ak = n === 1 ? (buy ? 'b' : 's') : 'm';
       vN.act = ACT_N[L][ak];
       vS.act = ACT_S[L][ak];
       vN.at = n === 1 ? ` @ ${px(t0.ep)}` : '';
       vS.at = n === 1 ? AT_S[L](px(t0.ep)) : '';
-      const t = pickT(entryIdx === 0 ? 'entryFirst' : 'entryNext');
-      let narr = fill(t[0], vN);
+      const t = TPL[L].entryFirst;
       let say = fill(t[1], vS);
-      if (entryIdx > 0 && state !== 'drop' && state !== 'rise') {
-        const [cn, cs] = ctxPart();
-        narr += ' ' + cn;
-        say += ' ' + cs;
-      }
-      entryIdx += 1;
       if (L === 'en') say = say.replace(/MTM/g, 'M T M');
-      const tag = n === 1 ? `${buy ? 'BUY' : 'SELL'} ${labels[0].replace(' leg', '')}` : `${n} LEGS IN`;
-      return { m: g.m, kind: 'ENTRY', pnl: 0, narr, say, tag, state };
+      cands.push({ m: g.m, kind: 'ENTRY', pnl: 0, narr: fill(t[0], vN), say, state, score: 100 });
+      return;
     }
 
     const pnl = g.list.reduce((s, t) => s + t.realized, 0);
     const keys = g.list.map((t) => reasonKey(t.reason));
-    const key = new Set(keys).size === 1 ? keys[0] : 'exit';
+    const key = new Set(keys).size === 1 ? keys[0] : 'other';
     const pr = pnl >= 0 ? 'p' : 'l';
     vN.res = RES_N[L][pr];
     vS.res = RES_S[L][pr];
     vN.amt = absInr(pnl);
     vS.amt = amtSay(Math.abs(pnl), L) + RUP[L];
-    const t = pickT(key === 'exit' ? 'other' : key);
-    const [cn, cs] = ctxPart();
-    const narr = fill(t[0], vN) + ' ' + cn;
-    let say = fill(t[1], vS) + ' ' + cs;
+    const t = TPL[L][key];
+    const suf = SUF[L][state];
+    let narr = fill(t[0], vN) + (suf ? suf[0] : '');
+    let say = fill(t[1], vS) + (suf ? suf[1] : '');
     if (L === 'en') say = say.replace(/MTM/g, 'M T M');
-    return { m: g.m, kind: 'EXIT', pnl, narr, say, tag: `${WHY_TAG[key]} ${inr(pnl)}`, state };
+    const score = 50 + 40 * (Math.abs(pnl) / maxAbs) + (key === 'sl' || key === 'tgt' ? 10 : 0) + (suf ? 15 : 0) + (gi === lastExitIdx ? 20 : 0);
+    cands.push({ m: g.m, kind: 'EXIT', pnl, narr, say, state, score });
   });
+
+  // pick the best ones, keep them spread out so the voice never piles up
+  const minGap = Math.max(5, span / (maxN * 3));
+  const chosen = [];
+  cands.slice().sort((p, q) => q.score - p.score).forEach((c) => {
+    if (chosen.length >= maxN) return;
+    if (chosen.some((x) => Math.abs(x.m - c.m) < minGap)) return;
+    chosen.push(c);
+  });
+  return chosen.sort((p, q) => p.m - q.m);
 };
 
 const finalSayText = (v, lang) => {
-  if (lang === 'ta') return `\u0BA8\u0BBE\u0BB3\u0BCD \u0BAE\u0BC1\u0B9F\u0BBF\u0BA8\u0BCD\u0BA4\u0BA4\u0BC1. \u0B87\u0BB1\u0BC1\u0BA4\u0BBF \u0B8E\u0BAE\u0BCD \u0B9F\u0BBF \u0B8E\u0BAE\u0BCD ${amtSay(v, lang)} \u0BB0\u0BC2\u0BAA\u0BBE\u0BAF\u0BCD.`;
-  if (lang === 'hi') return `\u0926\u093F\u0928 \u0916\u0924\u094D\u092E \u0939\u0941\u0906\u0964 \u092B\u093E\u0907\u0928\u0932 \u090F\u092E \u091F\u0940 \u090F\u092E ${amtSay(v, lang)} \u0930\u0941\u092A\u092F\u0947\u0964`;
-  return `Day closed. Final M T M ${amtSay(v, lang)} rupees, before charges.`;
+  if (lang === 'hi') return `\u0926\u093F\u0928 \u0916\u0924\u094D\u092E\u0964 \u092B\u093E\u0907\u0928\u0932 \u090F\u092E \u091F\u0940 \u090F\u092E ${amtSay(v, lang)} \u0930\u0941\u092A\u092F\u0947\u0964`;
+  return `Day closed. Final M T M ${amtSay(v, lang)} rupees.`;
 };
 
 // ---------- audio: soft music bed + gentle sound effects (captured into the video) ----------
@@ -527,7 +388,6 @@ const tone = (actx, dest, { f, f2, t0, dur, type = 'sine', g = 0.05 }) => {
   o.stop(t0 + dur + 0.05);
 };
 
-// all sine waves, low volume: a soft "tick" for entry, a gentle chime for profit, a low soft note for loss
 const playSfx = (actx, dest, kind, pnl) => {
   try {
     const t = actx.currentTime + 0.01;
@@ -542,7 +402,6 @@ const playSfx = (actx, dest, kind, pnl) => {
   } catch (e) { /* ignore */ }
 };
 
-// very quiet warm pad (sine waves, low-pass, slow fade-in). level is lowered when a voice-over is on.
 const startMusic = (actx, dest, level = 0.028) => {
   const master = actx.createGain();
   master.gain.value = 0.0001;
@@ -650,7 +509,7 @@ const drawFrame = (ctx, W, H, o, m, outroT, introT = -1) => {
   const RED = '#fb7185';
   const IND = '#818cf8';
   const sgn = (v) => (v > 0 ? GREEN : v < 0 ? RED : '#94a3b8');
-  const { pts, trades, evs, start, end } = o;
+  const { pts, trades, evs, marks, start, end } = o;
   const clock = o.clock || 0;
   const ageOf = (e) => (e.t0 !== undefined ? clock - e.t0 : (m - e.m) * o.secPerMin);
 
@@ -681,14 +540,14 @@ const drawFrame = (ctx, W, H, o, m, outroT, introT = -1) => {
   const closedCnt = trades.filter((t) => m >= t.xt).length;
   const openCnt = trades.filter((t) => m >= t.et && m < t.xt).length;
 
-  // background: deep gradient + soft colour glows
+  // background
   const bg = ctx.createLinearGradient(0, 0, W, H);
   bg.addColorStop(0, '#070d1b');
   bg.addColorStop(1, '#0f1b36');
   ctx.fillStyle = bg;
   ctx.fillRect(0, 0, W, H);
-  glowBlob(ctx, W * 0.12, H * 0.08, Math.max(W, H) * 0.45, '99,102,241', 0.16);
-  glowBlob(ctx, W * 0.92, H * 0.92, Math.max(W, H) * 0.45, '16,185,129', 0.11);
+  glowBlob(ctx, W * 0.12, H * 0.08, Math.max(W, H) * 0.45, '99,102,241', 0.14);
+  glowBlob(ctx, W * 0.92, H * 0.92, Math.max(W, H) * 0.45, '16,185,129', 0.1);
 
   // top progress bar
   const prog = Math.max(0, Math.min(1, (m - start) / ((end - start) || 1)));
@@ -707,13 +566,9 @@ const drawFrame = (ctx, W, H, o, m, outroT, introT = -1) => {
   const lg = ctx.createLinearGradient(P, y, P + 64, y + 64);
   lg.addColorStop(0, '#34d399');
   lg.addColorStop(1, '#6366f1');
-  ctx.save();
-  ctx.shadowColor = 'rgba(99,102,241,0.55)';
-  ctx.shadowBlur = 22;
   ctx.fillStyle = lg;
   rr(ctx, P, y, 64, 64, 16);
   ctx.fill();
-  ctx.restore();
   ctx.fillStyle = '#ffffff';
   ctx.font = vfont(40, 800);
   ctx.textAlign = 'center';
@@ -733,18 +588,14 @@ const drawFrame = (ctx, W, H, o, m, outroT, introT = -1) => {
   ctx.fillText(hhmm(m), W - P, y + 50);
   y += 64 + 26;
 
-  // big MTM + tiles
+  // big MTM (crisp: no glow / shadow on text) + tiles
   ctx.textAlign = 'left';
   ctx.fillStyle = '#94a3b8';
   ctx.font = vfont(20, 600);
   ctx.fillText('MTM (before charges)', P, y + 14);
-  ctx.save();
-  ctx.shadowColor = sgn(curV);
-  ctx.shadowBlur = 28;
   ctx.fillStyle = sgn(curV);
   ctx.font = vfont(92, 800);
   ctx.fillText(inr(curV), P, y + 70);
-  ctx.restore();
   const tiles = [
     ['BOOKED', inr(booked), sgn(booked)],
     ['OPEN P&L', inr(openPnl), sgn(openPnl)],
@@ -782,8 +633,8 @@ const drawFrame = (ctx, W, H, o, m, outroT, introT = -1) => {
     y += 84 * 2 + gap + 16;
   }
 
-  // chart panel
-  const bannerH = wide ? 170 : square ? 230 : 330;
+  // chart panel (banner is smaller now, so the chart gets more room)
+  const bannerH = wide ? 130 : square ? 170 : 240;
   const footH = 56;
   const bannerY = H - footH - 12 - bannerH;
   const chartTop = y;
@@ -857,8 +708,8 @@ const drawFrame = (ctx, W, H, o, m, outroT, introT = -1) => {
     ctx.fillStyle = areaG;
     ctx.fill();
     ctx.save();
-    ctx.shadowColor = curV >= 0 ? 'rgba(52,211,153,0.7)' : 'rgba(251,113,133,0.7)';
-    ctx.shadowBlur = 20;
+    ctx.shadowColor = curV >= 0 ? 'rgba(52,211,153,0.55)' : 'rgba(251,113,133,0.55)';
+    ctx.shadowBlur = 12;
     ctx.lineWidth = 4.5;
     ctx.lineJoin = 'round';
     ctx.lineCap = 'round';
@@ -869,9 +720,8 @@ const drawFrame = (ctx, W, H, o, m, outroT, introT = -1) => {
     ctx.restore();
   }
 
-  // event markers
-  const tagList = [];
-  evs.forEach((e) => {
+  // order markers: clean dots + pulse ring only (no CE / PE text tags)
+  marks.forEach((e) => {
     if (e.m > m || e.v === null) return;
     const ex = xs(e.m);
     const ey = ys(e.v);
@@ -893,44 +743,6 @@ const drawFrame = (ctx, W, H, o, m, outroT, introT = -1) => {
     ctx.arc(ex, ey, 9, 0, Math.PI * 2);
     ctx.fill();
     ctx.stroke();
-    if (age >= 0 && age < 5 && e.tag) tagList.push({ e, ex, ey, col, age });
-  });
-
-  // event tag pills: newest first, each one finds a free slot (above / below the point, stacked) so nothing overlaps
-  const th = wide ? 36 : 34;
-  ctx.font = vfont(wide ? 22 : 20, 700);
-  const placed = [];
-  tagList.sort((p, q) => p.age - q.age);
-  tagList.forEach(({ e, ex, ey, col, age }) => {
-    const w = ctx.measureText(e.tag).width + 28;
-    const px = Math.min(Math.max(ex - w / 2, cx0), cx1 - w);
-    let found = null;
-    for (let k = 0; k < 12 && found === null; k++) {
-      const lvl = Math.floor(k / 2);
-      const py = k % 2 === 0 ? ey - 52 - lvl * (th + 8) : ey + 18 + lvl * (th + 8);
-      if (py < chartTop + 34 || py + th > chartBot - 8) continue;
-      const hit = placed.some((r) => px < r.x + r.w + 8 && px + w + 8 > r.x && py < r.y + r.h + 8 && py + th + 8 > r.y);
-      if (!hit) found = py;
-    }
-    if (found === null) return;
-    placed.push({ x: px, y: found, w, h: th });
-    const alpha = Math.min(1, age * 5) * (age > 4 ? Math.max(0, 5 - age) : 1);
-    if (alpha <= 0) return;
-    ctx.globalAlpha = alpha;
-    ctx.strokeStyle = col;
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.moveTo(ex, ey);
-    ctx.lineTo(Math.min(Math.max(ex, px + 14), px + w - 14), found < ey ? found + th : found);
-    ctx.stroke();
-    ctx.fillStyle = col;
-    rr(ctx, px, found, w, th, 18);
-    ctx.fill();
-    ctx.fillStyle = '#0b1220';
-    ctx.textAlign = 'left';
-    ctx.font = vfont(wide ? 22 : 20, 700);
-    ctx.fillText(e.tag, px + 14, found + th / 2 + 1);
-    ctx.globalAlpha = 1;
   });
 
   if (drawPts.length) {
@@ -944,17 +756,14 @@ const drawFrame = (ctx, W, H, o, m, outroT, introT = -1) => {
     ctx.arc(hx, hy, 13 + pulse * 12, 0, Math.PI * 2);
     ctx.stroke();
     ctx.globalAlpha = 1;
-    ctx.shadowColor = curV >= 0 ? GREEN : RED;
-    ctx.shadowBlur = 24;
     ctx.fillStyle = '#ffffff';
     ctx.beginPath();
     ctx.arc(hx, hy, 9, 0, Math.PI * 2);
     ctx.fill();
-    ctx.shadowBlur = 0;
   }
 
-  // narration banner (text area is computed, so lines can never run over each other)
-  const shownEv = evs.filter((e) => e.m <= m && (e.t0 !== undefined || o.clock === undefined || true));
+  // comment banner (short text, smaller font)
+  const shownEv = evs.filter((e) => e.m <= m);
   const last = shownEv.length ? shownEv[shownEv.length - 1] : null;
   const prev = shownEv.length > 1 ? shownEv[shownEv.length - 2] : null;
   const bgrad = ctx.createLinearGradient(0, bannerY, 0, bannerY + bannerH);
@@ -973,38 +782,38 @@ const drawFrame = (ctx, W, H, o, m, outroT, introT = -1) => {
   ctx.textAlign = 'left';
   const tx = P + 34;
   const nx = tx + 130;
-  const fs = wide ? 32 : square ? 28 : 34;
+  const fs = wide ? 28 : square ? 26 : 30;
   const lh = Math.round(fs * 1.32);
   const maxLines = Math.max(1, Math.floor((bannerH - 90) / lh) + 1);
   if (last) {
     const k = Math.min(1, Math.max(0, ageOf(last)) / 0.35);
     ctx.globalAlpha = k;
     ctx.fillStyle = accent;
-    ctx.font = vmono(32, 700);
+    ctx.font = vmono(30, 700);
     ctx.fillText(hhmm(last.m), tx, bannerY + 36);
-    ctx.font = vfont(17, 800);
-    ctx.fillText(last.kind === 'ENTRY' ? 'ORDER IN' : 'ORDER OUT', tx, bannerY + 70);
+    ctx.font = vfont(16, 800);
+    ctx.fillText(last.kind === 'ENTRY' ? 'ORDER IN' : 'ORDER OUT', tx, bannerY + 68);
     ctx.fillStyle = '#f1f5f9';
     ctx.font = vfont(fs, 600);
     wrapText(ctx, last.narr, W - P - 28 - nx, maxLines).forEach((ln, i) => ctx.fillText(ln, nx + (1 - k) * 28, bannerY + 36 + i * lh));
     ctx.globalAlpha = 1;
     if (prev) {
       ctx.fillStyle = '#64748b';
-      ctx.font = vfont(20, 500);
-      ctx.fillText(fitText(ctx, `${hhmm(prev.m)}   ${prev.narr}`, W - 2 * P - 68), tx, bannerY + bannerH - 24);
+      ctx.font = vfont(18, 500);
+      ctx.fillText(fitText(ctx, `${hhmm(prev.m)}   ${prev.narr}`, W - 2 * P - 68), tx, bannerY + bannerH - 22);
     }
   } else {
     ctx.fillStyle = '#94a3b8';
-    ctx.font = vfont(30, 500);
+    ctx.font = vfont(26, 500);
     ctx.fillText('Waiting for first order...', tx, bannerY + bannerH / 2);
   }
 
-  // glow flash around the screen when an order is placed / closed
+  // soft glow flash on screen edges when a comment appears
   if (last && introT < 0 && outroT < 0) {
     const gAge = ageOf(last);
     if (gAge >= 0 && gAge < 0.9) {
       const gc = last.kind === 'ENTRY' ? '99,102,241' : last.pnl >= 0 ? '52,211,153' : '251,113,133';
-      const ga = 0.32 * (1 - gAge / 0.9);
+      const ga = 0.28 * (1 - gAge / 0.9);
       const gr = ctx.createRadialGradient(W / 2, H / 2, Math.min(W, H) * 0.35, W / 2, H / 2, Math.max(W, H) * 0.75);
       gr.addColorStop(0, `rgba(${gc},0)`);
       gr.addColorStop(1, `rgba(${gc},${ga})`);
@@ -1029,12 +838,9 @@ const drawFrame = (ctx, W, H, o, m, outroT, introT = -1) => {
     const lg2 = ctx.createLinearGradient(-60, -300, 60, -180);
     lg2.addColorStop(0, '#34d399');
     lg2.addColorStop(1, '#6366f1');
-    ctx.shadowColor = 'rgba(99,102,241,0.6)';
-    ctx.shadowBlur = 50;
     ctx.fillStyle = lg2;
     rr(ctx, -60, -300, 120, 120, 30);
     ctx.fill();
-    ctx.shadowBlur = 0;
     ctx.textAlign = 'center';
     ctx.fillStyle = '#ffffff';
     ctx.font = vfont(80, 800);
@@ -1060,7 +866,7 @@ const drawFrame = (ctx, W, H, o, m, outroT, introT = -1) => {
     ctx.globalAlpha = 1;
   }
 
-  // outro card
+  // outro card (crisp text, no shadow)
   if (outroT >= 0) {
     const a = Math.min(1, outroT * 4);
     ctx.globalAlpha = a * 0.94;
@@ -1072,13 +878,9 @@ const drawFrame = (ctx, W, H, o, m, outroT, introT = -1) => {
     ctx.fillStyle = '#94a3b8';
     ctx.font = vfont(36, 600);
     ctx.fillText(`Day closed  |  ${o.day} (${o.dow})`, W / 2, H / 2 - 150);
-    ctx.save();
-    ctx.shadowColor = sgn(curV);
-    ctx.shadowBlur = 40;
     ctx.fillStyle = sgn(curV);
     ctx.font = vfont(wide ? 150 : 128, 800);
     ctx.fillText(inr(curV), W / 2, H / 2 - 40);
-    ctx.restore();
     ctx.fillStyle = '#cbd5e1';
     ctx.font = vfont(wide ? 32 : 26, 500);
     ctx.fillText(`Peak ${inr(pk)}    Low ${inr(lo)}    Max DD ${inr(dd)}`, W / 2, H / 2 + 70);
@@ -1097,11 +899,11 @@ const drawFrame = (ctx, W, H, o, m, outroT, introT = -1) => {
     ctx.globalAlpha = 1;
   }
 
-  // watermark (always on top)
+  // watermark (very light so it never blurs the text)
   ctx.save();
   ctx.translate(W / 2, H / 2);
   ctx.rotate(-0.35);
-  ctx.fillStyle = 'rgba(255,255,255,0.04)';
+  ctx.fillStyle = 'rgba(255,255,255,0.025)';
   ctx.font = vfont(170, 800);
   ctx.textAlign = 'center';
   ctx.fillText(WM_NAME, 0, 0);
@@ -1127,7 +929,7 @@ const recordReplayVideo = async ({ pts, trades, narr, day, dow, start, end, aspe
   canvas.width = Math.round(dim.w * Q.s);
   canvas.height = Math.round(dim.h * Q.s);
   const ctx = canvas.getContext('2d');
-  ctx.setTransform(Q.s, 0, 0, Q.s, 0, 0); // draw in 1080p units, output is sharper at 1440p / 4K
+  ctx.setTransform(Q.s, 0, 0, Q.s, 0, 0);
   ctx.imageSmoothingEnabled = true;
   ctx.imageSmoothingQuality = 'high';
   const sp = pts.slice().sort((a, b) => a.m - b.m);
@@ -1135,12 +937,18 @@ const recordReplayVideo = async ({ pts, trades, narr, day, dow, start, end, aspe
   let hi = 0;
   sp.forEach((p) => { if (p.v < lo) lo = p.v; if (p.v > hi) hi = p.v; });
   const pad = Math.max(1, (hi - lo) * 0.1);
+  const marks = [];
+  trades.forEach((t) => {
+    marks.push({ m: t.et, kind: 'ENTRY', pnl: 0, v: valueAt(sp, t.et) });
+    marks.push({ m: t.xt, kind: 'EXIT', pnl: t.realized, v: valueAt(sp, t.xt) });
+  });
   const o = {
     pts: sp, trades, day, dow, start, end,
     yl: lo - pad, yh: hi + pad,
     secPerMin: seconds / ((end - start) || 1),
     clock: 0,
     evs: narr.map((e) => ({ ...e, v: valueAt(sp, e.m) })),
+    marks,
   };
 
   const wantMusic = sound === 'soft' || sound === 'voice';
@@ -1232,7 +1040,7 @@ const recordReplayVideo = async ({ pts, trades, narr, day, dow, start, end, aspe
     const fire = (e) => {
       e.t0 = o.clock;
       if (actx && dest && wantFx) playSfx(actx, dest, e.kind, e.pnl);
-      if (voice) speakText(e.say, lang);
+      if (voice) speakText(e.say, lang); // queued: the chart keeps running, lines play one after another
     };
     const frame = (now) => {
       if (!last) last = now;
@@ -1248,23 +1056,12 @@ const recordReplayVideo = async ({ pts, trades, narr, day, dow, start, end, aspe
         introEl += dt;
         introT = Math.min(1, introEl / introMs);
       } else if (pv < playMs) {
-        // with voice-over the chart waits at the next event until the current line has finished speaking
-        let np = Math.min(playMs, pv + dt);
-        const nextM = evI < o.evs.length ? o.evs[evI].m : Infinity;
-        let mn = start + (np / playMs) * span;
-        if (voice && isSpeaking() && mn >= nextM) {
-          mn = nextM - 0.01;
-          np = Math.max(pv, ((mn - start) / span) * playMs);
-        }
-        pv = np;
+        // chart ALWAYS keeps moving, it never waits for the voice
+        pv = Math.min(playMs, pv + dt);
         m = start + (pv / playMs) * span;
-        if (voice) {
-          if (evI < o.evs.length && o.evs[evI].m <= m + 1e-9 && !isSpeaking()) { fire(o.evs[evI]); evI++; }
-        } else {
-          while (evI < o.evs.length && o.evs[evI].m <= m + 1e-9) { fire(o.evs[evI]); evI++; }
-        }
+        while (evI < o.evs.length && o.evs[evI].m <= m + 1e-9) { fire(o.evs[evI]); evI++; }
       } else if (voice && isSpeaking() && outroEl === 0) {
-        m = end;
+        m = end; // only at the very end: let the last spoken line finish before the closing card
       } else {
         m = end;
         outroEl += dt;
@@ -1323,7 +1120,7 @@ const ReplayPlayer = ({ ledger, dayMtm }) => {
   const [day, setDay] = useState('');
   const [cur, setCur] = useState(-1);
   const [playing, setPlaying] = useState(false);
-  const [speed, setSpeed] = useState(5);
+  const [speed, setSpeed] = useState(10);
   const [showSpot, setShowSpot] = useState(false);
   const [showPrem, setShowPrem] = useState(false);
   const [showTL, setShowTL] = useState(true);
@@ -1331,7 +1128,7 @@ const ReplayPlayer = ({ ledger, dayMtm }) => {
   const [chartOnly, setChartOnly] = useState(false);
   const [isFs, setIsFs] = useState(false);
   const [flash, setFlash] = useState('');
-  const [lang, setLang] = useState('ta');
+  const [lang, setLang] = useState('en');
   const [voiceOn, setVoiceOn] = useState(false);
   const [voiceVer, setVoiceVer] = useState(0);
   const [aspect, setAspect] = useState('16:9');
@@ -1344,10 +1141,7 @@ const ReplayPlayer = ({ ledger, dayMtm }) => {
   const rootRef = useRef(null);
   const lastV = useRef(0);
   const spokenRef = useRef(0);
-  const voiceOnRef = useRef(false);
   const actions = useRef({});
-
-  voiceOnRef.current = voiceOn;
 
   const days = useMemo(
     () => Object.keys(dayMtm || {}).filter((d) => Array.isArray(dayMtm[d]?.series) && dayMtm[d].series.length > 1).sort(),
@@ -1386,11 +1180,10 @@ const ReplayPlayer = ({ ledger, dayMtm }) => {
     stopSpeech();
   }, [sel]);
 
-  // playback clock. With voice ON the replay waits while a comment is being spoken (so no line is ever cut).
+  // playback clock. It NEVER waits for the voice: the chart keeps running, voice lines are queued.
   useEffect(() => {
     if (!playing) return undefined;
     const id = setInterval(() => {
-      if (voiceOnRef.current && isSpeaking()) return;
       setCur((c) => Math.min(end, Math.max(start, c) + speed / 10));
     }, 100);
     return () => clearInterval(id);
@@ -1400,7 +1193,7 @@ const ReplayPlayer = ({ ledger, dayMtm }) => {
     if (playing && end > 0 && curM >= end) setPlaying(false);
   }, [playing, curM, end]);
 
-  const narrEvents = useMemo(() => buildNarration(trades, pts, lang), [trades, pts, lang]);
+  const narrEvents = useMemo(() => buildNarration(trades, pts, lang, LIVE_COMMENTS), [trades, pts, lang]);
   const shownNarr = narrEvents.filter((e) => e.m <= curM);
   const lastNarr = shownNarr.length ? shownNarr[shownNarr.length - 1] : null;
 
@@ -1499,8 +1292,10 @@ const ReplayPlayer = ({ ledger, dayMtm }) => {
     stopRef.current = false;
     setExp({ busy: true, pct: 0, url: '', name: '', err: '', file: null });
     try {
+      // about 1 comment per 6 sec of video (30 sec = 5 comments)
+      const videoNarr = buildNarration(trades, pts, lang, Math.max(3, Math.round(vidSec / 6)));
       const out = await recordReplayVideo({
-        pts, trades, narr: narrEvents, day: sel, dow: dowOf(sel), start, end, aspect, seconds: vidSec,
+        pts, trades, narr: videoNarr, day: sel, dow: dowOf(sel), start, end, aspect, seconds: vidSec,
         sound: vSound, quality: vQuality, lang, fps: vFps,
         onProgress: (pct) => setExp((x) => ({ ...x, pct })),
         shouldStop: () => stopRef.current,
@@ -1540,7 +1335,6 @@ const ReplayPlayer = ({ ledger, dayMtm }) => {
       el.requestFullscreen().catch(() => {});
     }
   };
-  // chart only: hides tiles, spot/premium, timeline, export and table; goes full screen
   const toggleChartOnly = () => {
     if (chartOnly) {
       setChartOnly(false);
@@ -1710,16 +1504,15 @@ const ReplayPlayer = ({ ledger, dayMtm }) => {
               </div>
             )}
 
-            {/* live narration */}
+            {/* live narration (short, important comments only) */}
             <div
               className="mt-2 flex flex-wrap items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5"
               style={{ borderLeft: '4px solid ' + (lastNarr ? (lastNarr.kind === 'ENTRY' ? '#6366f1' : lastNarr.pnl >= 0 ? '#10b981' : '#f43f5e') : '#cbd5e1') }}
             >
               <span className="font-mono text-[11px] font-semibold tabular-nums text-slate-500">{lastNarr ? hhmm(lastNarr.m) : hhmm(curM)}</span>
               <p className="min-w-0 flex-1 break-words text-[11.5px] font-medium text-slate-800">
-                {lastNarr ? lastNarr.narr : 'Press Play - live narration will appear here as orders place and close.'}
+                {lastNarr ? lastNarr.narr : 'Press Play - key comments will appear here.'}
               </p>
-              <button type="button" onClick={() => setLang('ta')} className={lang === 'ta' ? chipOn : btn}>TA</button>
               <button type="button" onClick={() => setLang('en')} className={lang === 'en' ? chipOn : btn}>EN</button>
               <button type="button" onClick={() => setLang('hi')} className={lang === 'hi' ? chipOn : btn}>HI</button>
               <button type="button" onClick={() => setVoiceOn((v) => !v)} className={voiceOn ? chipOn : btn}>
@@ -1728,7 +1521,7 @@ const ReplayPlayer = ({ ledger, dayMtm }) => {
             </div>
             {voiceOn && !hasVoice && (
               <p className="mt-1 text-[10px] text-amber-600">
-                No {VNAME[lang]} voice found in this browser. Try Microsoft Edge (it has natural Tamil and Hindi voices) or install the voice in Windows Settings &gt; Time &amp; language &gt; Speech.
+                No {VNAME[lang]} voice found in this browser. Try Microsoft Edge (it has natural voices) or install the voice in Windows Settings &gt; Time &amp; language &gt; Speech.
               </p>
             )}
 
@@ -1832,11 +1625,11 @@ const ReplayPlayer = ({ ledger, dayMtm }) => {
               onChange={(e) => setCur(Number(e.target.value))}
             />
 
-            {/* event timeline (hide / show) */}
+            {/* key comments timeline (hide / show) */}
             {!chartOnly && (
               <div className="mt-2 rounded-lg border border-slate-200 bg-slate-50/40 p-2">
                 <div className="mb-1 flex items-center justify-between gap-2">
-                  <p className={`text-[10.5px] font-semibold ${muted}`}>Event timeline (click an event to jump)</p>
+                  <p className={`text-[10.5px] font-semibold ${muted}`}>Key moments (click to jump)</p>
                   <button type="button" onClick={() => setShowTL((v) => !v)} className={btn}>
                     {showTL ? 'Hide timeline' : 'Show timeline'}
                   </button>
@@ -1887,10 +1680,10 @@ const ReplayPlayer = ({ ledger, dayMtm }) => {
                         <option value="2160p">4K 2160p (ultra sharp, heavy)</option>
                       </select>
                       <select value={vidSec} onChange={(e) => setVidSec(Number(e.target.value))} disabled={exp.busy} className={selCls}>
-                        <option value={15}>15 sec</option>
-                        <option value={30}>30 sec</option>
-                        <option value={60}>60 sec</option>
-                        <option value={90}>90 sec</option>
+                        <option value={15}>15 sec (3 comments)</option>
+                        <option value={30}>30 sec (5 comments)</option>
+                        <option value={60}>60 sec (10 comments)</option>
+                        <option value={90}>90 sec (15 comments)</option>
                       </select>
                       <select value={vFps} onChange={(e) => setVFps(Number(e.target.value))} disabled={exp.busy} className={selCls}>
                         <option value={30}>30 fps (standard)</option>
@@ -1920,7 +1713,7 @@ const ReplayPlayer = ({ ledger, dayMtm }) => {
                     </p>
                     {(vSound === 'voice' || vSound === 'vonly') && (
                       <p className="mt-0.5 text-[9.5px] text-slate-400">
-                        Voice-over: when you press Record, the browser asks to share this tab. Choose &quot;This Tab&quot; and tick &quot;Share tab audio&quot;. Keep your speakers on and do not mute the tab. The chart waits at each order until its comment has finished, so the video can run longer than the seconds you picked.
+                        Voice-over: when you press Record, the browser asks to share this tab. Choose &quot;This Tab&quot; and tick &quot;Share tab audio&quot;. Keep your speakers on and do not mute the tab. The chart keeps running, voice lines play one after another.
                       </p>
                     )}
                     {exp.err && <p className="mt-1 text-[11px] text-rose-600">{exp.err}</p>}
