@@ -9,6 +9,7 @@ import DailyHeatmap from './DailyHeatmap';
 import MonthlyAnalytics from './MonthlyAnalytics';
 import ExecutionLedger from './ExecutionLedger';
 import DayWiseBreakup from './DayWiseBreakup';
+import ReplayPlayer from './ReplayPlayer';
 import ErrorBoundary from './ErrorBoundary';
 
 const allDays = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday'];
@@ -1178,10 +1179,11 @@ const ResultsDashboard = ({ result, withTax, setWithTax }) => {
           </ErrorBoundary>
 
           <ErrorBoundary name="DayWiseBreakup">
-            <DayWiseBreakup
+            <><DayWiseBreakup
               ledger={getSafeLedger(activeResult)}
               mode={withTax ? 'NET' : 'GROSS'}
             />
+<ReplayPlayer ledger={getLedgerData()} dayMtm={activeResult?.Day_MTM || {}} /></>
           </ErrorBoundary>
 
           <ErrorBoundary name="ExecutionLedger">
