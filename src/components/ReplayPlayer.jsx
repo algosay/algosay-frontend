@@ -1,8 +1,7 @@
-import React, { useState, useMemo, useEffect } from 'react';
-import { ResponsiveContainer, LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ReferenceLine } from 'recharts';
+import React, { useState, useMemo, useEffect, useRef } from 'react';
+import { ResponsiveContainer, LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ReferenceLine, ReferenceDot } from 'recharts';
 
-// [replay_player v1] Replays one backtest day minute by minute.
-// Uses only what the dashboard already has: ledger rows + Day_MTM minute series. MTM is before charges.
+// [replay_player v2] Day replay: MTM chart always on, Spot / Premium charts open only on click.
 
 const SPEEDS = [1, 5, 20, 60];
 const DOW = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
@@ -66,6 +65,32 @@ const dowOf = (key) => {
   return isNaN(d) ? '' : DOW[d.getDay()];
 };
 
+const toSeries = (rec, key) => {
+  if (!rec || !Array.isArray(rec[key])) return [];
+  return rec[key]
+    .map(([t, v]) => ({ m: minOf(t), v: Number(v) }))
+    .filter((p) => p.m !== null && Number.isFinite(p.v));
+};
+
+const valueAt = (arr, m) => {
+  for (let i = arr.length - 1; i >= 0; i--) {
+    if (arr[i].m <= m) return arr[i].v;
+  }
+  return null;
+};
+
+const range = (arr) => {
+  if (!arr.length) return [0, 1];
+  let lo = Infinity;
+  let hi = -Infinity;
+  arr.forEach((p) => {
+    if (p.v < lo) lo = p.v;
+    if (p.v > hi) hi = p.v;
+  });
+  const pad = Math.max(0.5, (hi - lo) * 0.1);
+  return [lo - pad, hi + pad];
+};
+
 const parseTrades = (ledger) => {
   const byDay = {};
   (Array.isArray(ledger) ? ledger : []).forEach((t, i) => {
@@ -96,12 +121,41 @@ const parseTrades = (ledger) => {
   return byDay;
 };
 
+const useAnimNum = (target) => {
+  const [val, setVal] = useState(target);
+  const ref = useRef(target);
+  useEffect(() => {
+    const from = ref.current;
+    const t0 = performance.now();
+    let raf = 0;
+    const step = (t) => {
+      const k = Math.min(1, (t - t0) / 250);
+      const v = from + (target - from) * k;
+      ref.current = v;
+      setVal(v);
+      if (k < 1) raf = requestAnimationFrame(step);
+    };
+    raf = requestAnimationFrame(step);
+    return () => cancelAnimationFrame(raf);
+  }, [target]);
+  return val;
+};
+
 const ReplayPlayer = ({ ledger, dayMtm }) => {
   const [open, setOpen] = useState(false);
   const [day, setDay] = useState('');
   const [cur, setCur] = useState(-1);
   const [playing, setPlaying] = useState(false);
   const [speed, setSpeed] = useState(5);
+  const [showSpot, setShowSpot] = useState(false);
+  const [showPrem, setShowPrem] = useState(false);
+  const [isFs, setIsFs] = useState(false);
+  const [toasts, setToasts] = useState([]);
+  const [flash, setFlash] = useState('');
+  const rootRef = useRef(null);
+  const prevRef = useRef(null);
+  const lastV = useRef(0);
+  const actions = useRef({});
 
   const days = useMemo(
     () => Object.keys(dayMtm || {}).filter((d) => Array.isArray(dayMtm[d]?.series) && dayMtm[d].series.length > 1).sort(),
@@ -110,9 +164,12 @@ const ReplayPlayer = ({ ledger, dayMtm }) => {
   const sel = days.includes(day) ? day : (days[0] || '');
   const rec = sel ? dayMtm[sel] : null;
 
-  const pts = useMemo(() => {
-    if (!rec) return [];
-    return rec.series.map(([t, v]) => ({ m: minOf(t), v: Number(v) })).filter((p) => p.m !== null && Number.isFinite(p.v));
+  const pts = useMemo(() => toSeries(rec, 'series'), [rec]);
+  const spotPts = useMemo(() => toSeries(rec, 'spot'), [rec]);
+  const premData = useMemo(() => {
+    const e = {};
+    toSeries(rec, 'prem_entry').forEach((p) => { e[p.m] = p.v; });
+    return toSeries(rec, 'premium').map((p) => ({ m: p.m, p: p.v, e: e[p.m] ?? null }));
   }, [rec]);
 
   const byDay = useMemo(() => parseTrades(ledger), [ledger]);
@@ -122,9 +179,19 @@ const ReplayPlayer = ({ ledger, dayMtm }) => {
   const end = pts.length ? pts[pts.length - 1].m : 0;
   const curM = Math.min(end, Math.max(start, cur));
 
+  const events = useMemo(() => {
+    const a = [];
+    trades.forEach((t) => {
+      a.push({ m: t.et, kind: 'ENTRY', pnl: 0, text: `${t.side === 'BUY' ? 'BOUGHT' : 'SOLD'} ${t.sym} @ ${t.ep !== null ? t.ep.toFixed(1) : '-'}` });
+      a.push({ m: t.xt, kind: 'EXIT', pnl: t.realized, text: `CLOSED ${t.sym} @ ${t.xp !== null ? t.xp.toFixed(1) : '-'} (${inr(t.realized)})` });
+    });
+    return a.sort((p, q) => p.m - q.m);
+  }, [trades]);
+
   useEffect(() => {
     setPlaying(false);
     setCur(-1);
+    prevRef.current = null;
   }, [sel]);
 
   useEffect(() => {
@@ -139,20 +206,57 @@ const ReplayPlayer = ({ ledger, dayMtm }) => {
     if (playing && end > 0 && curM >= end) setPlaying(false);
   }, [playing, curM, end]);
 
+  // order toasts
+  useEffect(() => {
+    const p = prevRef.current;
+    prevRef.current = curM;
+    if (p === null || curM <= p || curM - p > 20) return;
+    const fresh = events.filter((e) => e.m > p && e.m <= curM).slice(-3);
+    if (!fresh.length) return;
+    const items = fresh.map((e, i) => ({ id: `${Date.now()}-${i}-${e.m}-${e.kind}`, text: e.text, kind: e.kind, pnl: e.pnl }));
+    setToasts((prev) => [...prev, ...items].slice(-4));
+    items.forEach((it) => setTimeout(() => setToasts((prev) => prev.filter((x) => x.id !== it.id)), 3500));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [curM]);
+
   const shown = useMemo(() => pts.filter((p) => p.m <= curM), [pts, curM]);
   const curV = shown.length ? shown[shown.length - 1].v : (pts[0] ? pts[0].v : 0);
 
+  useEffect(() => {
+    const d = curV - lastV.current;
+    lastV.current = curV;
+    if (!d) return undefined;
+    setFlash(d > 0 ? 'up' : 'down');
+    const id = setTimeout(() => setFlash(''), 250);
+    return () => clearTimeout(id);
+  }, [curV]);
+
+  const animV = useAnimNum(curV);
+
   const [yMin, yMax] = useMemo(() => {
-    if (!pts.length) return [-1, 1];
-    let lo = 0;
-    let hi = 0;
-    pts.forEach((p) => {
-      if (p.v < lo) lo = p.v;
-      if (p.v > hi) hi = p.v;
-    });
-    const pad = Math.max(1, (hi - lo) * 0.1);
-    return [lo - pad, hi + pad];
+    const [lo, hi] = range(pts);
+    return [Math.min(lo, -1), Math.max(hi, 1)];
   }, [pts]);
+  const [sMin, sMax] = useMemo(() => range(spotPts), [spotPts]);
+  const [pMin, pMax] = useMemo(() => range(premData.map((d) => ({ v: d.p })).concat(premData.filter((d) => d.e !== null).map((d) => ({ v: d.e })))), [premData]);
+
+  const stats = useMemo(() => {
+    let pk = 0;
+    let lo = 0;
+    let run = 0;
+    let dd = 0;
+    shown.forEach((p) => {
+      if (p.v > pk) pk = p.v;
+      if (p.v < lo) lo = p.v;
+      if (p.v > run) run = p.v;
+      if (p.v - run < dd) dd = p.v - run;
+    });
+    return { pk, lo, dd };
+  }, [shown]);
+
+  const shownSpot = useMemo(() => spotPts.filter((p) => p.m <= curM), [spotPts, curM]);
+  const shownPrem = useMemo(() => premData.filter((p) => p.m <= curM), [premData, curM]);
+  const spotNow = shownSpot.length ? shownSpot[shownSpot.length - 1].v : null;
 
   const placed = trades.filter((t) => t.et <= curM);
   const rows = placed.map((t) => ({ ...t, closed: curM >= t.xt })).reverse();
@@ -160,11 +264,12 @@ const ReplayPlayer = ({ ledger, dayMtm }) => {
   const openCnt = trades.filter((t) => curM >= t.et && curM < t.xt).length;
   const booked = trades.reduce((s, t) => (curM >= t.xt ? s + t.realized : s), 0);
   const openPnl = curV - booked;
-  const entryMarks = [...new Set(placed.map((t) => t.et))];
-  const exitMarks = [...new Set(trades.filter((t) => t.xt <= curM).map((t) => t.xt))];
+  const shownEvents = events.filter((e) => e.m <= curM);
+  const labelFrom = Math.max(0, shownEvents.length - 3);
 
   const done = pts.length > 0 && curM >= end;
   const up = curV >= 0;
+  const dark = isFs;
 
   const togglePlay = () => {
     if (playing) {
@@ -174,18 +279,101 @@ const ReplayPlayer = ({ ledger, dayMtm }) => {
     if (curM >= end) setCur(-1);
     setPlaying(true);
   };
+  const step = (d) => {
+    setPlaying(false);
+    setCur((c) => Math.min(end, Math.max(start, Math.max(start, c) + d)));
+  };
+  const toggleFs = () => {
+    const el = rootRef.current;
+    if (!el) return;
+    if (document.fullscreenElement) {
+      if (document.exitFullscreen) document.exitFullscreen();
+    } else if (el.requestFullscreen) {
+      el.requestFullscreen().catch(() => {});
+    }
+  };
+  actions.current = { togglePlay, step, toggleFs };
 
-  const btn = 'rounded-md border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-50';
-  const tone = (v) => (v > 0 ? 'text-emerald-600' : v < 0 ? 'text-rose-600' : 'text-slate-500');
+  useEffect(() => {
+    const h = () => setIsFs(!!document.fullscreenElement);
+    document.addEventListener('fullscreenchange', h);
+    return () => document.removeEventListener('fullscreenchange', h);
+  }, []);
+
+  useEffect(() => {
+    if (!open) return undefined;
+    const onKey = (e) => {
+      const tag = (e.target && e.target.tagName) || '';
+      if (tag === 'SELECT' || tag === 'TEXTAREA' || tag === 'INPUT') return;
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      if (e.code === 'Space') {
+        e.preventDefault();
+        actions.current.togglePlay();
+      } else if (e.key === 'ArrowRight') {
+        e.preventDefault();
+        actions.current.step(e.shiftKey ? 5 : 1);
+      } else if (e.key === 'ArrowLeft') {
+        e.preventDefault();
+        actions.current.step(e.shiftKey ? -5 : -1);
+      } else if (e.key === 'f' || e.key === 'F') {
+        actions.current.toggleFs();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [open]);
+
+  // theme
+  const card = dark ? 'border-slate-700 bg-slate-900 text-slate-100' : 'border-slate-200 bg-white';
+  const tile = dark ? 'border-slate-700 bg-slate-800/60' : 'border-slate-200 bg-slate-50/60';
+  const box = dark ? 'border-slate-700 bg-slate-800/40' : 'border-slate-200 bg-slate-50/40';
+  const head = dark ? 'text-slate-100' : 'text-[#0F1B2D]';
+  const muted = dark ? 'text-slate-400' : 'text-slate-500';
+  const btn = dark
+    ? 'rounded-md border border-slate-600 bg-slate-800 px-2.5 py-1 text-[11px] font-semibold text-slate-200 hover:bg-slate-700'
+    : 'rounded-md border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-50';
+  const chipOn = 'rounded-md border border-indigo-500 bg-indigo-500/10 px-2.5 py-1 text-[11px] font-semibold text-indigo-500';
+  const tone = (v) => (v > 0 ? (dark ? 'text-emerald-400' : 'text-emerald-600') : v < 0 ? (dark ? 'text-rose-400' : 'text-rose-600') : 'text-slate-500');
+  const grid = dark ? '#334155' : '#e2e8f0';
+  const tick = { fontSize: 10, fill: dark ? '#94a3b8' : '#64748b' };
+  const chartH = dark ? 320 : 240;
+  const subH = dark ? 200 : 160;
+  const flashBg = flash === 'up' ? 'rgba(16,185,129,0.18)' : flash === 'down' ? 'rgba(244,63,94,0.18)' : undefined;
+  const tipStyle = dark ? { background: '#0f172a', border: '1px solid #334155', color: '#e2e8f0' } : undefined;
+
+  const Tile = ({ label, value, cls, style }) => (
+    <div className={`rounded-lg border px-3 py-2 ${tile}`} style={style}>
+      <p className="text-[9.5px] font-semibold uppercase tracking-wider text-slate-400">{label}</p>
+      <p className={`text-[15px] font-semibold tabular-nums ${cls}`}>{value}</p>
+    </div>
+  );
 
   return (
-    <div className="relative my-4 overflow-hidden rounded-xl border border-slate-200 bg-white shadow-[0_1px_3px_rgba(15,27,45,0.06)]">
+    <div
+      ref={rootRef}
+      className={`relative overflow-auto border shadow-[0_1px_3px_rgba(15,27,45,0.06)] ${card} ${dark ? 'h-full w-full' : 'my-4 rounded-xl'}`}
+    >
+      <style>{'@keyframes rpPulse{0%,100%{opacity:1}50%{opacity:.35}} .rp-pulse{animation:rpPulse 1s infinite}'}</style>
       <div className="h-[3px] w-full bg-gradient-to-r from-emerald-400 via-sky-500 to-indigo-500" />
+
+      <div className="pointer-events-none absolute right-3 top-4 z-20 space-y-1">
+        {toasts.map((t) => (
+          <div
+            key={t.id}
+            className={`rounded-md px-3 py-1.5 text-[11px] font-semibold text-white shadow-lg ${
+              t.kind === 'ENTRY' ? 'bg-indigo-600' : t.pnl >= 0 ? 'bg-emerald-600' : 'bg-rose-600'
+            }`}
+          >
+            {t.text}
+          </div>
+        ))}
+      </div>
+
       <div className="p-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
-            <h3 className="text-[13px] font-semibold text-[#0F1B2D]">Day replay</h3>
-            <p className="mt-0.5 text-[10.5px] text-slate-500">
+            <h3 className={`text-[13px] font-semibold ${head}`}>Day replay</h3>
+            <p className={`mt-0.5 text-[10.5px] ${muted}`}>
               Watch one backtest day like a live broker terminal. Orders place and close at their real time. MTM is before charges.
             </p>
           </div>
@@ -195,7 +383,7 @@ const ReplayPlayer = ({ ledger, dayMtm }) => {
         </div>
 
         {open && !days.length && (
-          <p className="mt-3 text-[11px] text-slate-500">
+          <p className={`mt-3 text-[11px] ${muted}`}>
             No minute-wise MTM in this result. Re-run the backtest and make sure Day_MTM is returned.
           </p>
         )}
@@ -206,7 +394,7 @@ const ReplayPlayer = ({ ledger, dayMtm }) => {
               <select
                 value={sel}
                 onChange={(e) => setDay(e.target.value)}
-                className="rounded-md border border-slate-200 bg-white px-2 py-1 text-[11px] font-semibold text-slate-700"
+                className={`rounded-md border px-2 py-1 text-[11px] font-semibold ${dark ? 'border-slate-600 bg-slate-800 text-slate-200' : 'border-slate-200 bg-white text-slate-700'}`}
               >
                 {days.map((d) => (
                   <option key={d} value={d}>{d} ({dowOf(d)})</option>
@@ -227,60 +415,130 @@ const ReplayPlayer = ({ ledger, dayMtm }) => {
                     key={s}
                     type="button"
                     onClick={() => setSpeed(s)}
-                    className={`rounded-md border px-2 py-1 text-[11px] font-semibold ${
-                      speed === s ? 'border-indigo-500 bg-indigo-50 text-indigo-700' : 'border-slate-200 bg-white text-slate-600'
-                    }`}
+                    className={speed === s ? chipOn : btn}
                   >
                     {s}x
                   </button>
                 ))}
               </div>
+              <div className="flex items-center gap-1">
+                <button type="button" onClick={() => setShowSpot((v) => !v)} className={showSpot ? chipOn : btn}>
+                  Spot chart
+                </button>
+                <button type="button" onClick={() => setShowPrem((v) => !v)} className={showPrem ? chipOn : btn}>
+                  Premium chart
+                </button>
+                <button type="button" onClick={toggleFs} className={btn}>
+                  {isFs ? 'Exit full' : 'Fullscreen'}
+                </button>
+              </div>
               <div className="ml-auto flex items-center gap-2">
                 <span className="text-[9.5px] font-semibold uppercase tracking-wider text-slate-400">
                   {done ? 'Day closed' : playing ? 'Playing' : 'Paused'}
                 </span>
-                <span className="font-mono text-[13px] font-semibold tabular-nums text-slate-800">{hhmm(curM)}</span>
+                <span className={`font-mono text-[13px] font-semibold tabular-nums ${dark ? 'text-slate-100' : 'text-slate-800'}`}>{hhmm(curM)}</span>
               </div>
             </div>
+            <p className="mt-1 text-[10px] text-slate-400">Keys: Space play/pause | Left/Right step 1 min (Shift = 5) | F fullscreen</p>
 
             <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
-              <div className="rounded-lg border border-slate-200 bg-slate-50/60 px-3 py-2">
-                <p className="text-[9.5px] font-semibold uppercase tracking-wider text-slate-400">MTM now</p>
-                <p className={`text-[15px] font-semibold tabular-nums ${tone(curV)}`}>{inr(curV)}</p>
-              </div>
-              <div className="rounded-lg border border-slate-200 bg-slate-50/60 px-3 py-2">
-                <p className="text-[9.5px] font-semibold uppercase tracking-wider text-slate-400">Booked P&amp;L</p>
-                <p className={`text-[15px] font-semibold tabular-nums ${tone(booked)}`}>{inr(booked)}</p>
-              </div>
-              <div className="rounded-lg border border-slate-200 bg-slate-50/60 px-3 py-2">
-                <p className="text-[9.5px] font-semibold uppercase tracking-wider text-slate-400">Open P&amp;L</p>
-                <p className={`text-[15px] font-semibold tabular-nums ${tone(openPnl)}`}>{inr(openPnl)}</p>
-              </div>
-              <div className="rounded-lg border border-slate-200 bg-slate-50/60 px-3 py-2">
-                <p className="text-[9.5px] font-semibold uppercase tracking-wider text-slate-400">Legs open / closed</p>
-                <p className="text-[15px] font-semibold tabular-nums text-slate-700">{openCnt} / {closedCnt}</p>
-              </div>
+              <Tile label="MTM now" value={inr(animV)} cls={tone(curV)} style={flashBg ? { background: flashBg } : undefined} />
+              <Tile label="Booked P&L" value={inr(booked)} cls={tone(booked)} />
+              <Tile label="Open P&L" value={inr(openPnl)} cls={tone(openPnl)} />
+              <Tile label="Legs open / closed" value={`${openCnt} / ${closedCnt}`} cls={dark ? 'text-slate-200' : 'text-slate-700'} />
+              <Tile label="Peak so far" value={inr(stats.pk)} cls={tone(stats.pk)} />
+              <Tile label="Low so far" value={inr(stats.lo)} cls={tone(stats.lo)} />
+              <Tile label="Max drawdown" value={inr(stats.dd)} cls={tone(stats.dd)} />
+              <Tile label="Spot" value={spotNow !== null ? spotNow.toFixed(2) : '-'} cls={dark ? 'text-slate-200' : 'text-slate-700'} />
             </div>
 
-            <div className="mt-3 h-[260px] w-full rounded-lg border border-slate-200 bg-slate-50/40 p-2">
+            <div className={`mt-3 w-full rounded-lg border p-2 ${box}`} style={{ height: chartH }}>
               <ResponsiveContainer width="100%" height="100%">
                 <LineChart data={shown} margin={{ top: 8, right: 12, bottom: 0, left: 0 }}>
-                  <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
-                  <XAxis dataKey="m" type="number" domain={[start, end]} tickCount={7} tickFormatter={hhmm} tick={{ fontSize: 10 }} />
-                  <YAxis domain={[yMin, yMax]} allowDataOverflow tick={{ fontSize: 10 }} width={56} tickFormatter={compact} />
-                  <Tooltip formatter={(v) => [inr(v), 'MTM']} labelFormatter={(m) => hhmm(m)} />
+                  <CartesianGrid strokeDasharray="3 3" stroke={grid} />
+                  <XAxis dataKey="m" type="number" domain={[start, end]} tickCount={7} tickFormatter={hhmm} tick={tick} />
+                  <YAxis domain={[yMin, yMax]} allowDataOverflow tick={tick} width={56} tickFormatter={compact} />
+                  <Tooltip formatter={(v) => [inr(v), 'MTM']} labelFormatter={(m) => hhmm(m)} contentStyle={tipStyle} />
                   <ReferenceLine y={0} stroke="#94a3b8" />
-                  {entryMarks.map((m) => (
-                    <ReferenceLine key={'e' + m} x={m} stroke="#6366f1" strokeOpacity={0.35} ifOverflow="hidden" />
-                  ))}
-                  {exitMarks.map((m) => (
-                    <ReferenceLine key={'x' + m} x={m} stroke="#f43f5e" strokeOpacity={0.35} ifOverflow="hidden" />
-                  ))}
-                  <Line type="linear" dataKey="v" stroke={up ? '#059669' : '#e11d48'} strokeWidth={2} dot={false} isAnimationActive={false} />
+                  {shownEvents.map((e, i) => {
+                    const y = valueAt(pts, e.m);
+                    if (y === null) return null;
+                    return (
+                      <ReferenceDot
+                        key={`d${i}`}
+                        x={e.m}
+                        y={y}
+                        r={4}
+                        fill={e.kind === 'ENTRY' ? '#6366f1' : '#f43f5e'}
+                        stroke="#ffffff"
+                        ifOverflow="visible"
+                      />
+                    );
+                  })}
+                  <Line type="linear" dataKey="v" stroke={up ? '#10b981' : '#f43f5e'} strokeWidth={2} dot={false} isAnimationActive={false} />
                 </LineChart>
               </ResponsiveContainer>
             </div>
-            <p className="mt-1 text-[10px] text-slate-400">Blue lines = order placed, red lines = order closed.</p>
+            <p className="mt-1 text-[10px] text-slate-400">Blue dot = order placed, red dot = order closed. Spot and Premium charts open from the buttons above.</p>
+
+            {showSpot && (
+              <div className="mt-3">
+                <p className={`mb-1 text-[10.5px] font-semibold ${muted}`}>Spot (underlying)</p>
+                {spotPts.length === 0 ? (
+                  <p className="text-[11px] text-slate-400">No spot series stored for this day.</p>
+                ) : (
+                  <div className={`w-full rounded-lg border p-2 ${box}`} style={{ height: subH }}>
+                    <ResponsiveContainer width="100%" height="100%">
+                      <LineChart data={shownSpot} margin={{ top: 14, right: 12, bottom: 0, left: 0 }}>
+                        <CartesianGrid strokeDasharray="3 3" stroke={grid} />
+                        <XAxis dataKey="m" type="number" domain={[start, end]} tickCount={7} tickFormatter={hhmm} tick={tick} />
+                        <YAxis domain={[sMin, sMax]} allowDataOverflow tick={tick} width={56} tickFormatter={(v) => Math.round(v)} />
+                        <Tooltip formatter={(v) => [Number(v).toFixed(2), 'Spot']} labelFormatter={(m) => hhmm(m)} contentStyle={tipStyle} />
+                        {shownEvents.map((e, i) => {
+                          const y = valueAt(spotPts, e.m);
+                          if (y === null) return null;
+                          return (
+                            <ReferenceDot
+                              key={`s${i}`}
+                              x={e.m}
+                              y={y}
+                              r={4}
+                              fill={e.kind === 'ENTRY' ? '#6366f1' : '#f43f5e'}
+                              stroke="#ffffff"
+                              ifOverflow="visible"
+                              label={i >= labelFrom ? { value: e.text, position: 'top', fontSize: 9, fill: dark ? '#cbd5e1' : '#334155' } : undefined}
+                            />
+                          );
+                        })}
+                        <Line type="linear" dataKey="v" stroke="#0ea5e9" strokeWidth={1.75} dot={false} isAnimationActive={false} />
+                      </LineChart>
+                    </ResponsiveContainer>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {showPrem && (
+              <div className="mt-3">
+                <p className={`mb-1 text-[10.5px] font-semibold ${muted}`}>Combined premium (solid) vs entry premium (dotted)</p>
+                {premData.length === 0 ? (
+                  <p className="text-[11px] text-slate-400">No premium series stored for this day.</p>
+                ) : (
+                  <div className={`w-full rounded-lg border p-2 ${box}`} style={{ height: subH }}>
+                    <ResponsiveContainer width="100%" height="100%">
+                      <LineChart data={shownPrem} margin={{ top: 8, right: 12, bottom: 0, left: 0 }}>
+                        <CartesianGrid strokeDasharray="3 3" stroke={grid} />
+                        <XAxis dataKey="m" type="number" domain={[start, end]} tickCount={7} tickFormatter={hhmm} tick={tick} />
+                        <YAxis domain={[pMin, pMax]} allowDataOverflow tick={tick} width={56} tickFormatter={(v) => Math.round(v)} />
+                        <Tooltip formatter={(v, n) => [Number(v).toFixed(2), n === 'e' ? 'Entry premium' : 'Premium']} labelFormatter={(m) => hhmm(m)} contentStyle={tipStyle} />
+                        <Line type="linear" dataKey="e" stroke="#94a3b8" strokeWidth={1.5} strokeDasharray="4 4" dot={false} isAnimationActive={false} connectNulls />
+                        <Line type="linear" dataKey="p" stroke="#8b5cf6" strokeWidth={2} dot={false} isAnimationActive={false} connectNulls />
+                      </LineChart>
+                    </ResponsiveContainer>
+                  </div>
+                )}
+              </div>
+            )}
 
             <input
               type="range"
@@ -293,7 +551,7 @@ const ReplayPlayer = ({ ledger, dayMtm }) => {
             />
 
             {done && (
-              <div className="mt-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-[11.5px] text-slate-700">
+              <div className={`mt-2 rounded-lg border px-3 py-2 text-[11.5px] ${dark ? 'border-slate-700 bg-slate-800 text-slate-200' : 'border-slate-200 bg-slate-50 text-slate-700'}`}>
                 Day closed at {hhmm(end)}. Final MTM:{' '}
                 <span className={`font-semibold ${tone(curV)}`}>{inr(curV)}</span> (before charges)
                 {rec && rec.max_t && rec.max_t !== '-' ? ` | Peak ${inr(rec.max)} at ${rec.max_t}` : ''}
@@ -301,9 +559,9 @@ const ReplayPlayer = ({ ledger, dayMtm }) => {
               </div>
             )}
 
-            <div className="mt-3 max-h-[240px] overflow-auto rounded-lg border border-slate-200">
+            <div className={`mt-3 max-h-[240px] overflow-auto rounded-lg border ${dark ? 'border-slate-700' : 'border-slate-200'}`}>
               <table className="w-full border-collapse text-left text-[11px]">
-                <thead className="sticky top-0 bg-slate-50 text-[9.5px] uppercase tracking-wider text-slate-400">
+                <thead className={`sticky top-0 text-[9.5px] uppercase tracking-wider text-slate-400 ${dark ? 'bg-slate-800' : 'bg-slate-50'}`}>
                   <tr>
                     <th className="px-2 py-1.5">Time</th>
                     <th className="px-2 py-1.5">Symbol</th>
@@ -324,21 +582,21 @@ const ReplayPlayer = ({ ledger, dayMtm }) => {
                     </tr>
                   )}
                   {rows.map((r) => (
-                    <tr key={r.id} className="border-t border-slate-100">
+                    <tr key={r.id} className={`border-t ${dark ? 'border-slate-700' : 'border-slate-100'}`}>
                       <td className="px-2 py-1 tabular-nums">{hhmm(r.et)}</td>
                       <td className="px-2 py-1">{r.sym}</td>
-                      <td className={`px-2 py-1 font-semibold ${r.side === 'BUY' ? 'text-emerald-600' : 'text-rose-600'}`}>{r.side || '-'}</td>
+                      <td className={`px-2 py-1 font-semibold ${r.side === 'BUY' ? 'text-emerald-500' : 'text-rose-500'}`}>{r.side || '-'}</td>
                       <td className="px-2 py-1 text-right tabular-nums">{r.qty ?? '-'}</td>
                       <td className="px-2 py-1 text-right tabular-nums">{r.ep !== null ? r.ep.toFixed(1) : '-'}</td>
                       <td className="px-2 py-1 text-right tabular-nums">{r.closed && r.xp !== null ? r.xp.toFixed(1) : '-'}</td>
-                      <td className={`px-2 py-1 text-right font-semibold tabular-nums ${r.closed ? tone(r.realized) : 'text-slate-300'}`}>
+                      <td className={`px-2 py-1 text-right font-semibold tabular-nums ${r.closed ? tone(r.realized) : 'text-slate-400'}`}>
                         {r.closed ? inr(r.realized) : '-'}
                       </td>
                       <td className="px-2 py-1">
                         {r.closed ? (
-                          <span className="text-slate-600">CLOSED {hhmm(r.xt)}{r.reason ? ' | ' + r.reason : ''}</span>
+                          <span className={dark ? 'text-slate-300' : 'text-slate-600'}>CLOSED {hhmm(r.xt)}{r.reason ? ' | ' + r.reason : ''}</span>
                         ) : (
-                          <span className="font-semibold text-indigo-600">OPEN</span>
+                          <span className="rp-pulse font-semibold text-indigo-500">OPEN</span>
                         )}
                       </td>
                     </tr>
