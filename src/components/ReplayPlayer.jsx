@@ -1,8 +1,10 @@
 import React, { useState, useMemo, useEffect, useRef } from 'react';
 import { ResponsiveContainer, LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ReferenceLine, ReferenceDot } from 'recharts';
 
-// [replay_player v4] Day replay: light theme, auto narration + event timeline, HD video export with AlgoSay watermark.
-// MTM chart always on, Spot / Premium charts open only on click.
+// [replay_player v6] Day replay: light theme, narration in Tamil / English / Hindi, live voice-over,
+// pro HD video export (intro card, music, sound effects, event tags, glow flash, optional voice-over,
+// 30/60 fps, AlgoSay watermark). MTM chart always on, Spot / Premium charts open only on click.
+// Event timeline can be hidden / shown.
 
 const SPEEDS = [1, 5, 20, 60];
 const DOW = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
@@ -122,26 +124,90 @@ const parseTrades = (ledger) => {
   return byDay;
 };
 
-// ---------- v4: auto narration + HD video export ----------
+// ---------- v6: narration (TA / EN / HI), voice, pro video export ----------
 const WM_NAME = 'AlgoSay';
 const WM_SITE = 'algosay.com';
 const ASPECTS = { '16:9': { w: 1920, h: 1080 }, '9:16': { w: 1080, h: 1920 }, '1:1': { w: 1080, h: 1080 } };
+const VLANG = { ta: 'ta-IN', en: 'en-IN', hi: 'hi-IN' };
+const VNAME = { ta: 'Tamil', en: 'English', hi: 'Hindi' };
+
+// Voice (browser text-to-speech)
+const speakText = (text, lang, rate = 1.05) => {
+  try {
+    if (typeof window === 'undefined' || !window.speechSynthesis || !text) return false;
+    const synth = window.speechSynthesis;
+    synth.cancel();
+    const u = new SpeechSynthesisUtterance(text);
+    u.lang = VLANG[lang] || 'en-IN';
+    const vs = synth.getVoices();
+    const v = vs.find((x) => x.lang === u.lang) || vs.find((x) => x.lang.toLowerCase().startsWith(lang));
+    if (v) u.voice = v;
+    u.rate = rate;
+    synth.speak(u);
+    return true;
+  } catch (e) {
+    return false;
+  }
+};
+
+const stopSpeech = () => {
+  try {
+    if (typeof window !== 'undefined' && window.speechSynthesis) window.speechSynthesis.cancel();
+  } catch (e) { /* ignore */ }
+};
+
+const NEG = { en: 'minus ', ta: '\u0BAE\u0BC8\u0BA9\u0BB8\u0BCD ', hi: '\u092E\u093E\u0907\u0928\u0938 ' };
+const amtSay = (v, lang) => (v < 0 ? NEG[lang] : '') + Math.round(Math.abs(v));
 
 const legLabel = (sym) => {
   const m = String(sym || '').toUpperCase().match(/(CE|PE)\s*$/);
   return m ? m[1] + ' leg' : (sym || 'Leg');
 };
 
-const reasonLabel = (r, lang) => {
-  const s = String(r || '').toUpperCase();
-  if (/SL|STOP/.test(s)) return lang === 'ta' ? 'SL hit' : 'stop-loss hit';
-  if (/TARGET|TGT|PROFIT/.test(s)) return 'target hit';
-  if (/EOD|SQUARE|TIME|CLOSE|EXPIR/.test(s)) return 'time exit';
-  return r ? String(r) : (lang === 'ta' ? 'close aachu' : 'closed');
+const legSay = (sym, lang) => {
+  const m = String(sym || '').toUpperCase().match(/(CE|PE)\s*$/);
+  const w = m ? m[1] : '';
+  if (lang === 'ta') return (w === 'CE' ? '\u0B95\u0BBE\u0BB2\u0BCD' : w === 'PE' ? '\u0BAA\u0BC1\u0B9F\u0BCD' : '\u0B86\u0BB0\u0BCD\u0B9F\u0BB0\u0BCD') + ' \u0BB2\u0BC6\u0B95\u0BCD';
+  if (lang === 'hi') return (w === 'CE' ? '\u0915\u0949\u0932' : w === 'PE' ? '\u092A\u0941\u091F' : '\u0911\u0930\u094D\u0921\u0930') + ' \u0932\u0947\u0917';
+  return (w === 'CE' ? 'call' : w === 'PE' ? 'put' : 'order') + ' leg';
 };
 
+const reasonKey = (r) => {
+  const s = String(r || '').toUpperCase();
+  if (/SL|STOP/.test(s)) return 'sl';
+  if (/TARGET|TGT|PROFIT/.test(s)) return 'tgt';
+  if (/EOD|SQUARE|TIME|CLOSE|EXPIR/.test(s)) return 'time';
+  return 'other';
+};
+
+const WHY_DISP = {
+  en: { sl: 'stop-loss hit', tgt: 'target hit', time: 'time exit', exit: 'exit' },
+  ta: { sl: 'SL hit', tgt: 'target hit', time: 'time exit', exit: 'exit' },
+  hi: { sl: 'SL hit hua', tgt: 'target hit hua', time: 'time exit hua', exit: 'exit hua' },
+};
+const OTHER_DISP = { en: 'closed', ta: 'close aachu', hi: 'close hua' };
+const WHY_SAY = {
+  en: { sl: 'stop loss hit', tgt: 'target hit', time: 'time exit', exit: 'closed', other: 'closed' },
+  ta: {
+    // FIX: the old line had "\u0B B8" (a space inside the escape) -> "Hexadecimal digit expected"
+    sl: '\u0BB8\u0BCD\u0B9F\u0BBE\u0BAA\u0BCD \u0BB2\u0BBE\u0BB8\u0BCD \u0BB9\u0BBF\u0B9F\u0BCD',
+    tgt: '\u0B9F\u0BBE\u0BB0\u0BCD\u0B95\u0BC6\u0B9F\u0BCD \u0BB9\u0BBF\u0B9F\u0BCD',
+    time: '\u0B9F\u0BC8\u0BAE\u0BCD \u0B8E\u0B95\u0BCD\u0BB8\u0BBF\u0B9F\u0BCD',
+    exit: '\u0B95\u0BC1\u0BB3\u0BCB\u0BB8\u0BCD \u0B86\u0BA9\u0BA4\u0BC1',
+    other: '\u0B95\u0BC1\u0BB3\u0BCB\u0BB8\u0BCD \u0B86\u0BA9\u0BA4\u0BC1',
+  },
+  hi: {
+    sl: '\u0938\u094D\u091F\u0949\u092A \u0932\u0949\u0938 \u0939\u093F\u091F',
+    tgt: '\u091F\u093E\u0930\u0917\u0947\u091F \u0939\u093F\u091F',
+    time: '\u091F\u093E\u0907\u092E \u090F\u0917\u094D\u091C\u093C\u093F\u091F',
+    exit: '\u0915\u094D\u0932\u094B\u091C\u093C \u0939\u0941\u0906',
+    other: '\u0915\u094D\u0932\u094B\u091C\u093C \u0939\u0941\u0906',
+  },
+};
+const WHY_TAG = { sl: 'SL', tgt: 'TARGET', time: 'TIME EXIT', exit: 'EXIT', other: 'EXIT' };
+
 const buildNarration = (trades, pts, lang) => {
-  const ta = lang === 'ta';
+  const L = VLANG[lang] ? lang : 'en';
   const groups = {};
   trades.forEach((t) => {
     [['ENTRY', t.et], ['EXIT', t.xt]].forEach(([kind, m]) => {
@@ -157,10 +223,31 @@ const buildNarration = (trades, pts, lang) => {
     if (g.kind === 'ENTRY') {
       const t = g.list[0];
       const buy = t.side === 'BUY';
-      const narr = n === 1
-        ? (ta ? `${labels[0]} ${buy ? 'BUY' : 'SELL'} order place aachu @ ${px(t.ep)}` : `${buy ? 'Bought' : 'Sold'} ${labels[0]} (${t.sym}) @ ${px(t.ep)}`)
-        : (ta ? `${n} legs place aachu (${labels.join(', ')})` : `Placed ${n} legs (${labels.join(', ')})`);
-      return { m: g.m, kind: 'ENTRY', pnl: 0, narr };
+      let narr;
+      let say;
+      if (n === 1) {
+        if (L === 'ta') {
+          narr = `${labels[0]} ${buy ? 'BUY' : 'SELL'} order place aachu @ ${px(t.ep)}`;
+          say = `${legSay(t.sym, L)} ${buy ? '\u0BB5\u0BBE\u0B99\u0BCD\u0B95\u0BAA\u0BCD\u0BAA\u0B9F\u0BCD\u0B9F\u0BA4\u0BC1' : '\u0BB5\u0BBF\u0BB1\u0BCD\u0BAA\u0BA9\u0BC8 \u0B9A\u0BC6\u0BAF\u0BCD\u0BAF\u0BAA\u0BCD\u0BAA\u0B9F\u0BCD\u0B9F\u0BA4\u0BC1'}, \u0BB5\u0BBF\u0BB2\u0BC8 ${px(t.ep)}`;
+        } else if (L === 'hi') {
+          narr = `${labels[0]} ${buy ? 'BUY' : 'SELL'} order lag gaya @ ${px(t.ep)}`;
+          say = `${legSay(t.sym, L)} ${buy ? '\u0916\u0930\u0940\u0926\u093E \u0917\u092F\u093E' : '\u092C\u0947\u091A\u093E \u0917\u092F\u093E'}, \u092D\u093E\u0935 ${px(t.ep)}`;
+        } else {
+          narr = `${buy ? 'Bought' : 'Sold'} ${labels[0]} (${t.sym}) @ ${px(t.ep)}`;
+          say = `${buy ? 'Bought' : 'Sold'} ${legSay(t.sym, L)} at ${px(t.ep)}`;
+        }
+      } else if (L === 'ta') {
+        narr = `${n} legs place aachu (${labels.join(', ')})`;
+        say = `${n} \u0BB2\u0BC6\u0B95\u0BCD\u0B95\u0BB3\u0BCD \u0B86\u0BB0\u0BCD\u0B9F\u0BB0\u0BCD \u0B9A\u0BC6\u0BAF\u0BCD\u0BAF\u0BAA\u0BCD\u0BAA\u0B9F\u0BCD\u0B9F\u0BA9`;
+      } else if (L === 'hi') {
+        narr = `${n} legs lag gaye (${labels.join(', ')})`;
+        say = `${n} \u0932\u0947\u0917 \u0915\u093E \u0911\u0930\u094D\u0921\u0930 \u0932\u0917\u093E`;
+      } else {
+        narr = `Placed ${n} legs (${labels.join(', ')})`;
+        say = `Placed ${n} legs`;
+      }
+      const tag = n === 1 ? `${buy ? 'BUY' : 'SELL'} ${labels[0].replace(' leg', '')}` : `${n} LEGS IN`;
+      return { m: g.m, kind: 'ENTRY', pnl: 0, narr, say, tag };
     }
     const pnl = g.list.reduce((s, t) => s + t.realized, 0);
     const a0 = valueAt(pts, g.m);
@@ -168,26 +255,118 @@ const buildNarration = (trades, pts, lang) => {
     const b0 = valueAt(pts, g.m - 5);
     const b = b0 === null ? a : b0;
     const down = a < b;
-    const whys = g.list.map((t) => reasonLabel(t.reason, lang));
-    const why = new Set(whys).size === 1 ? whys[0] : 'exit';
+    const keys = g.list.map((t) => reasonKey(t.reason));
+    const key = new Set(keys).size === 1 ? keys[0] : 'exit';
+    const why = key === 'other'
+      ? (n === 1 && g.list[0].reason ? g.list[0].reason : OTHER_DISP[L])
+      : WHY_DISP[L][key];
+    const lp = n === 1 ? labels[0] : `${n} legs`;
     let narr;
-    if (n === 1) {
-      narr = ta
-        ? `${labels[0]} ${why}, MTM ${compact(a)}-ku ${down ? 'drop' : 'jump'} aachu (${inr(pnl)})`
-        : `${labels[0]} ${why} (${inr(pnl)}). MTM ${down ? 'dropped' : 'rose'} to ${inr(a)}`;
+    let say;
+    const profit = pnl >= 0;
+    if (L === 'ta') {
+      narr = `${lp} ${why}, MTM ${compact(a)}-ku ${down ? 'drop' : 'jump'} aachu (${inr(pnl)})`;
+      const lps = n === 1 ? legSay(g.list[0].sym, L) : `${n} \u0BB2\u0BC6\u0B95\u0BCD\u0B95\u0BB3\u0BCD`;
+      // FIX: loss word was written as "\u0BA8\u0B B7..." (space inside the escape). Now correct.
+      say = `${lps} ${WHY_SAY.ta[key]}. ${profit ? '\u0BB2\u0BBE\u0BAA\u0BAE\u0BCD' : '\u0BA8\u0BB7\u0BCD\u0B9F\u0BAE\u0BCD'} ${amtSay(Math.abs(pnl), L)} \u0BB0\u0BC2\u0BAA\u0BBE\u0BAF\u0BCD. \u0B8E\u0BAE\u0BCD \u0B9F\u0BBF \u0B8E\u0BAE\u0BCD ${down ? '\u0B95\u0BC1\u0BB1\u0BC8\u0BA8\u0BCD\u0BA4\u0BC1' : '\u0B89\u0BAF\u0BB0\u0BCD\u0BA8\u0BCD\u0BA4\u0BC1'} ${amtSay(a, L)} \u0BB0\u0BC2\u0BAA\u0BBE\u0BAF\u0BCD \u0B86\u0BA9\u0BA4\u0BC1`;
+    } else if (L === 'hi') {
+      narr = `${lp} ${why}, MTM ${compact(a)} tak ${down ? 'gir gaya' : 'badh gaya'} (${inr(pnl)})`;
+      const lps = n === 1 ? legSay(g.list[0].sym, L) : `${n} \u0932\u0947\u0917`;
+      say = `${lps} ${WHY_SAY.hi[key]}. ${profit ? '\u092E\u0941\u0928\u093E\u092B\u093C\u093E' : '\u0928\u0941\u0915\u0938\u093E\u0928'} ${amtSay(Math.abs(pnl), L)} \u0930\u0941\u092A\u092F\u0947. \u090F\u092E \u091F\u0940 \u090F\u092E ${down ? '\u0917\u093F\u0930\u0915\u0930' : '\u092C\u0922\u093C\u0915\u0930'} ${amtSay(a, L)} \u0930\u0941\u092A\u092F\u0947`;
     } else {
-      narr = ta
-        ? `${n} legs ${why}, MTM ${compact(a)}-ku ${down ? 'drop' : 'jump'} aachu (${inr(pnl)})`
-        : `${n} legs closed: ${why} (${inr(pnl)}). MTM ${down ? 'dropped' : 'rose'} to ${inr(a)}`;
+      narr = `${n === 1 ? lp : `${n} legs closed:`} ${why} (${inr(pnl)}). MTM ${down ? 'dropped' : 'rose'} to ${inr(a)}`;
+      const lps = n === 1 ? legSay(g.list[0].sym, L) : `${n} legs`;
+      say = `${lps} ${WHY_SAY.en[key]}. ${profit ? 'Profit' : 'Loss'} of ${amtSay(Math.abs(pnl), L)} rupees. M T M ${down ? 'dropped' : 'rose'} to ${amtSay(a, L)} rupees`;
     }
-    return { m: g.m, kind: 'EXIT', pnl, narr };
+    return { m: g.m, kind: 'EXIT', pnl, narr, say, tag: `${WHY_TAG[key]} ${inr(pnl)}` };
   });
   return out.sort((p, q) => p.m - q.m || (p.kind < q.kind ? -1 : 1));
 };
 
+const finalSayText = (v, lang) => {
+  if (lang === 'ta') return `\u0BA8\u0BBE\u0BB3\u0BCD \u0BAE\u0BC1\u0B9F\u0BBF\u0BA8\u0BCD\u0BA4\u0BA4\u0BC1. \u0B87\u0BB1\u0BC1\u0BA4\u0BBF \u0B8E\u0BAE\u0BCD \u0B9F\u0BBF \u0B8E\u0BAE\u0BCD ${amtSay(v, lang)} \u0BB0\u0BC2\u0BAA\u0BBE\u0BAF\u0BCD.`;
+  if (lang === 'hi') return `\u0926\u093F\u0928 \u0916\u0924\u094D\u092E \u0939\u0941\u0906. \u092B\u093E\u0907\u0928\u0932 \u090F\u092E \u091F\u0940 \u090F\u092E ${amtSay(v, lang)} \u0930\u0941\u092A\u092F\u0947.`;
+  return `Day closed. Final M T M ${amtSay(v, lang)} rupees, before charges.`;
+};
+
+// ---------- audio: music bed + sound effects (captured into the video) ----------
+const tone = (actx, dest, { f, f2, t0, dur, type = 'sine', g = 0.12 }) => {
+  const o = actx.createOscillator();
+  const gn = actx.createGain();
+  o.type = type;
+  o.frequency.setValueAtTime(f, t0);
+  if (f2) o.frequency.exponentialRampToValueAtTime(f2, t0 + dur);
+  gn.gain.setValueAtTime(0.0001, t0);
+  gn.gain.exponentialRampToValueAtTime(g, t0 + 0.02);
+  gn.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+  o.connect(gn);
+  gn.connect(dest);
+  o.start(t0);
+  o.stop(t0 + dur + 0.05);
+};
+
+const playSfx = (actx, dest, kind, pnl) => {
+  try {
+    const t = actx.currentTime + 0.01;
+    if (kind === 'ENTRY') {
+      tone(actx, dest, { f: 660, t0: t, dur: 0.16, type: 'triangle', g: 0.1 });
+      tone(actx, dest, { f: 990, t0: t + 0.09, dur: 0.2, type: 'triangle', g: 0.1 });
+    } else if (pnl >= 0) {
+      tone(actx, dest, { f: 880, t0: t, dur: 0.22, g: 0.12 });
+      tone(actx, dest, { f: 1175, t0: t + 0.1, dur: 0.22, g: 0.12 });
+      tone(actx, dest, { f: 1568, t0: t + 0.2, dur: 0.4, g: 0.12 });
+    } else {
+      tone(actx, dest, { f: 260, f2: 110, t0: t, dur: 0.55, type: 'sawtooth', g: 0.07 });
+    }
+  } catch (e) { /* ignore */ }
+};
+
+const startMusic = (actx, dest) => {
+  const master = actx.createGain();
+  master.gain.value = 0.0001;
+  master.connect(dest);
+  master.gain.setTargetAtTime(0.05, actx.currentTime, 0.8);
+  const lp = actx.createBiquadFilter();
+  lp.type = 'lowpass';
+  lp.frequency.value = 900;
+  lp.connect(master);
+  const oscs = [110, 164.81, 220, 277.18].map((f, i) => {
+    const o = actx.createOscillator();
+    o.type = i % 2 ? 'triangle' : 'sine';
+    o.frequency.value = f;
+    o.detune.value = (i - 1.5) * 4;
+    o.connect(lp);
+    o.start();
+    return o;
+  });
+  const lfo = actx.createOscillator();
+  const lg = actx.createGain();
+  lfo.frequency.value = 0.15;
+  lg.gain.value = 300;
+  lfo.connect(lg);
+  lg.connect(lp.frequency);
+  lfo.start();
+  return {
+    stop: () => {
+      try { master.gain.setTargetAtTime(0.0001, actx.currentTime, 0.25); } catch (e) { /* ignore */ }
+      setTimeout(() => {
+        oscs.forEach((o) => { try { o.stop(); } catch (e) { /* ignore */ } });
+        try { lfo.stop(); } catch (e) { /* ignore */ }
+      }, 900);
+    },
+  };
+};
+
 const pickMime = () => {
   if (typeof MediaRecorder === 'undefined') return null;
-  const c = ['video/mp4;codecs=avc1', 'video/mp4', 'video/webm;codecs=vp9', 'video/webm;codecs=vp8', 'video/webm'];
+  const c = [
+    'video/mp4;codecs=avc1.42E01E,mp4a.40.2',
+    'video/mp4;codecs=avc1,mp4a.40.2',
+    'video/mp4',
+    'video/webm;codecs=vp9,opus',
+    'video/webm;codecs=vp8,opus',
+    'video/webm',
+  ];
   for (const m of c) {
     try { if (MediaRecorder.isTypeSupported(m)) return m; } catch (e) { /* ignore */ }
   }
@@ -228,7 +407,7 @@ const fitText = (ctx, s, maxW) => {
 const vfont = (px, w = 600) => `${w} ${px}px 'Segoe UI', Inter, Arial, sans-serif`;
 const vmono = (px, w = 700) => `${w} ${px}px Consolas, 'Courier New', monospace`;
 
-const drawFrame = (ctx, W, H, o, m, outroT) => {
+const drawFrame = (ctx, W, H, o, m, outroT, introT = -1) => {
   const wide = W > H;
   const portrait = H > W;
   const square = W === H;
@@ -272,12 +451,16 @@ const drawFrame = (ctx, W, H, o, m, outroT) => {
   bg.addColorStop(1, '#131f3a');
   ctx.fillStyle = bg;
   ctx.fillRect(0, 0, W, H);
+  // top progress bar
+  const prog = Math.max(0, Math.min(1, (m - start) / ((end - start) || 1)));
+  ctx.fillStyle = 'rgba(255,255,255,0.08)';
+  ctx.fillRect(0, 0, W, 8);
   const ac = ctx.createLinearGradient(0, 0, W, 0);
   ac.addColorStop(0, '#34d399');
   ac.addColorStop(0.5, '#0ea5e9');
   ac.addColorStop(1, '#6366f1');
   ctx.fillStyle = ac;
-  ctx.fillRect(0, 0, W, 8);
+  ctx.fillRect(0, 0, W * prog, 8);
   ctx.textBaseline = 'middle';
 
   // header
@@ -360,7 +543,7 @@ const drawFrame = (ctx, W, H, o, m, outroT) => {
   ctx.fill();
   const cx0 = P + 92;
   const cx1 = W - P - 24;
-  const cy0 = chartTop + 24;
+  const cy0 = chartTop + 56;
   const cy1 = chartBot - 44;
   const xs = (t) => cx0 + ((t - start) / (end - start || 1)) * (cx1 - cx0);
   const ys = (v) => cy1 - ((v - o.yl) / (o.yh - o.yl || 1)) * (cy1 - cy0);
@@ -412,6 +595,7 @@ const drawFrame = (ctx, W, H, o, m, outroT) => {
     }
   }
 
+  const tags = [];
   evs.forEach((e) => {
     if (e.m > m || e.v === null) return;
     const ex = xs(e.m);
@@ -434,6 +618,27 @@ const drawFrame = (ctx, W, H, o, m, outroT) => {
     ctx.arc(ex, ey, 9, 0, Math.PI * 2);
     ctx.fill();
     ctx.stroke();
+    if (age < 4 && e.tag) tags.push({ e, ex, ey, col, age });
+  });
+
+  // event tag pills (pop in, fade out)
+  tags.forEach(({ e, ex, ey, col, age }) => {
+    const alpha = Math.min(1, age * 4) * (age > 3 ? Math.max(0, 4 - age) : 1);
+    if (alpha <= 0) return;
+    ctx.globalAlpha = alpha;
+    ctx.font = vfont(wide ? 22 : 20, 700);
+    const w = ctx.measureText(e.tag).width + 26;
+    const h = 36;
+    const px = Math.min(Math.max(ex - w / 2, cx0), cx1 - w);
+    let py = ey - 54;
+    if (py < chartTop + 6) py = ey + 16;
+    ctx.fillStyle = col;
+    rr(ctx, px, py, w, h, 18);
+    ctx.fill();
+    ctx.fillStyle = '#0b1220';
+    ctx.textAlign = 'left';
+    ctx.fillText(e.tag, px + 13, py + h / 2 + 1);
+    ctx.globalAlpha = 1;
   });
 
   if (drawPts.length) {
@@ -478,6 +683,56 @@ const drawFrame = (ctx, W, H, o, m, outroT) => {
     ctx.fillText('Waiting for first order...', tx, bannerY + bannerH / 2);
   }
 
+  // v6: glow flash around the screen when an order is placed / closed
+  if (last && introT < 0 && outroT < 0) {
+    const gAge = (m - last.m) * o.secPerMin;
+    if (gAge >= 0 && gAge < 0.9) {
+      const gc = last.kind === 'ENTRY' ? '99,102,241' : last.pnl >= 0 ? '52,211,153' : '251,113,133';
+      const ga = 0.35 * (1 - gAge / 0.9);
+      const gr = ctx.createRadialGradient(W / 2, H / 2, Math.min(W, H) * 0.35, W / 2, H / 2, Math.max(W, H) * 0.75);
+      gr.addColorStop(0, `rgba(${gc},0)`);
+      gr.addColorStop(1, `rgba(${gc},${ga})`);
+      ctx.fillStyle = gr;
+      ctx.fillRect(0, 0, W, H);
+    }
+  }
+
+  // intro card
+  if (introT >= 0) {
+    const fade = introT < 0.72 ? 1 : Math.max(0, 1 - (introT - 0.72) / 0.28);
+    const pop = Math.min(1, introT * 3);
+    const sc = 0.9 + 0.1 * (1 - Math.pow(1 - pop, 3));
+    ctx.globalAlpha = fade;
+    ctx.fillStyle = '#070c18';
+    ctx.fillRect(0, 0, W, H);
+    ctx.save();
+    ctx.translate(W / 2, H / 2);
+    ctx.scale(sc, sc);
+    const lg2 = ctx.createLinearGradient(-60, -300, 60, -180);
+    lg2.addColorStop(0, '#34d399');
+    lg2.addColorStop(1, '#6366f1');
+    ctx.fillStyle = lg2;
+    rr(ctx, -60, -300, 120, 120, 30);
+    ctx.fill();
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#ffffff';
+    ctx.font = vfont(80, 800);
+    ctx.fillText('A', 0, -238);
+    ctx.font = vfont(84, 800);
+    ctx.fillText(WM_NAME, 0, -110);
+    ctx.fillStyle = '#94a3b8';
+    ctx.font = vfont(34, 500);
+    ctx.fillText('Backtest Day Replay', 0, -40);
+    ctx.fillStyle = '#e2e8f0';
+    ctx.font = vfont(52, 700);
+    ctx.fillText(`${o.day} (${o.dow})`, 0, 50);
+    ctx.fillStyle = '#64748b';
+    ctx.font = vfont(26, 500);
+    ctx.fillText('Minute-by-minute MTM | before charges', 0, 110);
+    ctx.restore();
+    ctx.globalAlpha = 1;
+  }
+
   // outro card
   if (outroT >= 0) {
     const a = Math.min(1, outroT * 4);
@@ -498,12 +753,16 @@ const drawFrame = (ctx, W, H, o, m, outroT) => {
     ctx.fillStyle = '#64748b';
     ctx.font = vfont(26, 500);
     ctx.fillText('Final MTM before charges', W / 2, H / 2 + 125);
+    // v6: extra summary line
+    ctx.fillStyle = '#94a3b8';
+    ctx.font = vfont(24, 500);
+    ctx.fillText(`${trades.length} legs traded  |  Booked ${inr(booked)}`, W / 2, H / 2 + 168);
     ctx.fillStyle = '#ffffff';
     ctx.font = vfont(52, 800);
-    ctx.fillText(WM_NAME, W / 2, H / 2 + 230);
+    ctx.fillText(WM_NAME, W / 2, H / 2 + 240);
     ctx.fillStyle = '#94a3b8';
     ctx.font = vfont(28, 500);
-    ctx.fillText(WM_SITE, W / 2, H / 2 + 282);
+    ctx.fillText(WM_SITE, W / 2, H / 2 + 292);
     ctx.globalAlpha = 1;
   }
 
@@ -527,36 +786,82 @@ const drawFrame = (ctx, W, H, o, m, outroT) => {
   ctx.globalAlpha = 1;
 };
 
-const recordReplayVideo = ({ pts, trades, narr, day, dow, start, end, aspect, seconds, onProgress, shouldStop }) =>
-  new Promise((resolve, reject) => {
-    const mime = pickMime();
-    if (!mime) { reject(new Error('This browser cannot record video. Use latest Chrome or Edge.')); return; }
-    const dim = ASPECTS[aspect] || ASPECTS['16:9'];
-    const canvas = document.createElement('canvas');
-    canvas.width = dim.w;
-    canvas.height = dim.h;
-    const ctx = canvas.getContext('2d');
-    const sp = pts.slice().sort((a, b) => a.m - b.m);
-    let lo = 0;
-    let hi = 0;
-    sp.forEach((p) => { if (p.v < lo) lo = p.v; if (p.v > hi) hi = p.v; });
-    const pad = Math.max(1, (hi - lo) * 0.1);
-    const o = {
-      pts: sp, trades, day, dow, start, end,
-      yl: lo - pad, yh: hi + pad,
-      secPerMin: seconds / ((end - start) || 1),
-      evs: narr.map((e) => ({ ...e, v: valueAt(sp, e.m) })),
-    };
-    const stream = canvas.captureStream(30);
+const recordReplayVideo = async ({ pts, trades, narr, day, dow, start, end, aspect, seconds, voice, lang, fps = 30, onProgress, shouldStop }) => {
+  const mime = pickMime();
+  if (!mime) throw new Error('This browser cannot record video. Use the latest Chrome or Edge.');
+  const dim = ASPECTS[aspect] || ASPECTS['16:9'];
+  const canvas = document.createElement('canvas');
+  canvas.width = dim.w;
+  canvas.height = dim.h;
+  const ctx = canvas.getContext('2d');
+  const sp = pts.slice().sort((a, b) => a.m - b.m);
+  let lo = 0;
+  let hi = 0;
+  sp.forEach((p) => { if (p.v < lo) lo = p.v; if (p.v > hi) hi = p.v; });
+  const pad = Math.max(1, (hi - lo) * 0.1);
+  const o = {
+    pts: sp, trades, day, dow, start, end,
+    yl: lo - pad, yh: hi + pad,
+    secPerMin: seconds / ((end - start) || 1),
+    evs: narr.map((e) => ({ ...e, v: valueAt(sp, e.m) })),
+  };
+
+  // audio graph: music + sound effects (+ tab audio when voice-over is on)
+  const AC = typeof window !== 'undefined' ? (window.AudioContext || window.webkitAudioContext) : null;
+  let actx = null;
+  let dest = null;
+  let music = null;
+  let tabStream = null;
+  let cleaned = false;
+  const cleanup = () => {
+    if (cleaned) return;
+    cleaned = true;
+    if (voice) stopSpeech();
+    if (music) music.stop();
+    if (tabStream) tabStream.getTracks().forEach((t) => { try { t.stop(); } catch (e) { /* ignore */ } });
+    if (actx) setTimeout(() => { try { actx.close(); } catch (e) { /* ignore */ } }, 1200);
+  };
+  if (AC) {
+    actx = new AC();
+    try { await actx.resume(); } catch (e) { /* ignore */ }
+    dest = actx.createMediaStreamDestination();
+  }
+  if (voice) {
+    if (!actx || !navigator.mediaDevices || !navigator.mediaDevices.getDisplayMedia) {
+      cleanup();
+      throw new Error('Voice-over recording needs the latest Chrome or Edge on desktop.');
+    }
+    try {
+      tabStream = await navigator.mediaDevices.getDisplayMedia({
+        video: true,
+        audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
+        preferCurrentTab: true,
+      });
+    } catch (e) {
+      cleanup();
+      throw new Error('Tab sharing was cancelled. Try again, choose "This Tab" and tick "Share tab audio".');
+    }
+    if (!tabStream.getAudioTracks().length) {
+      cleanup();
+      throw new Error('Tab audio was not shared. Try again and tick "Share tab audio" in the share dialog.');
+    }
+    actx.createMediaStreamSource(new MediaStream(tabStream.getAudioTracks())).connect(dest);
+  }
+  if (actx && dest) music = startMusic(actx, dest);
+
+  return new Promise((resolve, reject) => {
+    const stream = canvas.captureStream(fps);
+    if (dest) dest.stream.getAudioTracks().forEach((t) => stream.addTrack(t));
     let cancelled = false;
     let rec;
     try {
-      rec = new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: 12000000 });
-    } catch (e) { reject(e); return; }
+      rec = new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: fps >= 60 ? 16000000 : 12000000, audioBitsPerSecond: 128000 });
+    } catch (e) { cleanup(); reject(e); return; }
     const chunks = [];
     rec.ondataavailable = (ev) => { if (ev.data && ev.data.size) chunks.push(ev.data); };
-    rec.onerror = (ev) => reject((ev && ev.error) || new Error('Recorder error'));
+    rec.onerror = (ev) => { cleanup(); reject((ev && ev.error) || new Error('Recorder error')); };
     rec.onstop = () => {
+      cleanup();
       if (cancelled) { reject(new Error('Cancelled')); return; }
       const type = mime.split(';')[0];
       const blob = new Blob(chunks, { type });
@@ -568,31 +873,48 @@ const recordReplayVideo = ({ pts, trades, narr, day, dow, start, end, aspect, se
       try { rec.stop(); } catch (e) { /* ignore */ }
       stream.getTracks().forEach((t) => t.stop());
     };
-    const introMs = 600;
-    const outroMs = 2500;
+    const introMs = 2200;
+    const outroMs = 3500;
     const playMs = seconds * 1000;
     const total = introMs + playMs + outroMs;
+    const finalV = sp.length ? sp[sp.length - 1].v : 0;
     let t0 = 0;
     let lastPct = -1;
+    let evI = 0;
+    let outroFired = false;
+    const fire = (e) => {
+      if (actx && dest) playSfx(actx, dest, e.kind, e.pnl);
+      if (voice) speakText(e.say, lang);
+    };
     const frame = (now) => {
       if (!t0) t0 = now;
       const el = now - t0;
       if (shouldStop && shouldStop()) { cancelled = true; stopAll(); return; }
       const p = Math.min(1, Math.max(0, (el - introMs) / playMs));
       const m = start + p * (end - start);
+      const introT = el < introMs ? el / introMs : -1;
       const outroT = el > introMs + playMs ? (el - introMs - playMs) / outroMs : -1;
+      if (el >= introMs) {
+        while (evI < o.evs.length && o.evs[evI].m <= m) { fire(o.evs[evI]); evI++; }
+      }
+      if (outroT >= 0 && !outroFired) {
+        outroFired = true;
+        if (actx && dest) playSfx(actx, dest, 'EXIT', finalV);
+        if (voice) speakText(finalSayText(finalV, lang), lang);
+      }
       try {
-        drawFrame(ctx, dim.w, dim.h, o, m, outroT);
-      } catch (err) { cancelled = true; stopAll(); reject(err); return; }
+        drawFrame(ctx, dim.w, dim.h, o, m, outroT, introT);
+      } catch (err) { cancelled = true; stopAll(); cleanup(); reject(err); return; }
       const pct = Math.min(99, Math.round((el / total) * 100));
       if (pct !== lastPct) { lastPct = pct; if (onProgress) onProgress(pct); }
       if (el >= total) { stopAll(); return; }
       requestAnimationFrame(frame);
     };
-    drawFrame(ctx, dim.w, dim.h, o, start, -1);
+    drawFrame(ctx, dim.w, dim.h, o, start, -1, 0);
     rec.start(250);
     requestAnimationFrame(frame);
   });
+};
 
 const useAnimNum = (target) => {
   const [val, setVal] = useState(target);
@@ -631,17 +953,21 @@ const ReplayPlayer = ({ ledger, dayMtm }) => {
   const [speed, setSpeed] = useState(5);
   const [showSpot, setShowSpot] = useState(false);
   const [showPrem, setShowPrem] = useState(false);
+  const [showTL, setShowTL] = useState(true);
   const [isFs, setIsFs] = useState(false);
-  const [toasts, setToasts] = useState([]);
   const [flash, setFlash] = useState('');
   const [lang, setLang] = useState('ta');
+  const [voiceOn, setVoiceOn] = useState(false);
+  const [voiceVer, setVoiceVer] = useState(0);
   const [aspect, setAspect] = useState('16:9');
   const [vidSec, setVidSec] = useState(30);
+  const [vFps, setVFps] = useState(30);
+  const [vVoice, setVVoice] = useState(false);
   const [exp, setExp] = useState({ busy: false, pct: 0, url: '', name: '', err: '', file: null });
   const stopRef = useRef(false);
   const rootRef = useRef(null);
-  const prevRef = useRef(null);
   const lastV = useRef(0);
+  const spokenRef = useRef('');
   const actions = useRef({});
 
   const days = useMemo(
@@ -678,7 +1004,8 @@ const ReplayPlayer = ({ ledger, dayMtm }) => {
   useEffect(() => {
     setPlaying(false);
     setCur(-1);
-    prevRef.current = null;
+    spokenRef.current = '';
+    stopSpeech();
   }, [sel]);
 
   useEffect(() => {
@@ -693,22 +1020,39 @@ const ReplayPlayer = ({ ledger, dayMtm }) => {
     if (playing && end > 0 && curM >= end) setPlaying(false);
   }, [playing, curM, end]);
 
-  // order toasts
-  useEffect(() => {
-    const p = prevRef.current;
-    prevRef.current = curM;
-    if (p === null || curM <= p || curM - p > 20) return;
-    const fresh = events.filter((e) => e.m > p && e.m <= curM).slice(-3);
-    if (!fresh.length) return;
-    const items = fresh.map((e, i) => ({ id: `${Date.now()}-${i}-${e.m}-${e.kind}`, text: e.text, kind: e.kind, pnl: e.pnl }));
-    setToasts((prev) => [...prev, ...items].slice(-3));
-    items.forEach((it) => setTimeout(() => setToasts((prev) => prev.filter((x) => x.id !== it.id)), 3500));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [curM]);
-
   const narrEvents = useMemo(() => buildNarration(trades, pts, lang), [trades, pts, lang]);
   const shownNarr = narrEvents.filter((e) => e.m <= curM);
   const lastNarr = shownNarr.length ? shownNarr[shownNarr.length - 1] : null;
+  const lastKey = lastNarr ? `${lastNarr.kind}-${lastNarr.m}` : '';
+
+  // live voice-over while the replay plays
+  useEffect(() => {
+    const h = () => setVoiceVer((v) => v + 1);
+    if (typeof window === 'undefined' || !window.speechSynthesis) return undefined;
+    window.speechSynthesis.addEventListener('voiceschanged', h);
+    return () => window.speechSynthesis.removeEventListener('voiceschanged', h);
+  }, []);
+  const hasVoice = useMemo(() => {
+    try {
+      if (typeof window === 'undefined' || !window.speechSynthesis) return false;
+      return window.speechSynthesis.getVoices().some((v) => v.lang.toLowerCase().startsWith(lang));
+    } catch (e) { return false; }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [lang, voiceVer]);
+
+  useEffect(() => {
+    if (!voiceOn || !playing || exp.busy || !lastNarr) return;
+    if (spokenRef.current === lastKey) return;
+    spokenRef.current = lastKey;
+    speakText(lastNarr.say, lang);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [lastKey, voiceOn, playing]);
+
+  useEffect(() => {
+    if (!playing || !voiceOn) stopSpeech();
+  }, [playing, voiceOn]);
+
+  useEffect(() => () => stopSpeech(), []);
 
   useEffect(() => () => {
     if (exp.url) { try { URL.revokeObjectURL(exp.url); } catch (e) { /* ignore */ } }
@@ -760,20 +1104,20 @@ const ReplayPlayer = ({ ledger, dayMtm }) => {
   const booked = trades.reduce((s, t) => (curM >= t.xt ? s + t.realized : s), 0);
   const openPnl = curV - booked;
   const shownEvents = events.filter((e) => e.m <= curM);
-  const labelFrom = Math.max(0, shownEvents.length - 2);
 
   const done = pts.length > 0 && curM >= end;
   const up = curV >= 0;
-  const dark = false; // always light theme (normal view and fullscreen)
 
   const exportVideo = async () => {
     if (exp.busy || !pts.length) return;
     setPlaying(false);
+    stopSpeech();
     stopRef.current = false;
     setExp({ busy: true, pct: 0, url: '', name: '', err: '', file: null });
     try {
       const out = await recordReplayVideo({
         pts, trades, narr: narrEvents, day: sel, dow: dowOf(sel), start, end, aspect, seconds: vidSec,
+        voice: vVoice, lang, fps: vFps,
         onProgress: (pct) => setExp((x) => ({ ...x, pct })),
         shouldStop: () => stopRef.current,
       });
@@ -796,7 +1140,7 @@ const ReplayPlayer = ({ ledger, dayMtm }) => {
       setPlaying(false);
       return;
     }
-    if (curM >= end) setCur(-1);
+    if (curM >= end) { setCur(-1); spokenRef.current = ''; }
     setPlaying(true);
   };
   const step = (d) => {
@@ -904,7 +1248,7 @@ const ReplayPlayer = ({ ledger, dayMtm }) => {
               <button type="button" onClick={togglePlay} className={playing ? chipOn : btn}>
                 {playing ? '\u275A\u275A Pause' : '\u25B6 Play'}
               </button>
-              <button type="button" onClick={() => { setPlaying(false); setCur(-1); }} className={btn}>
+              <button type="button" onClick={() => { setPlaying(false); setCur(-1); spokenRef.current = ''; }} className={btn}>
                 {'\u21BA Reset'}
               </button>
               <button type="button" onClick={() => { setPlaying(false); setCur(end); }} className={btn}>
@@ -954,8 +1298,9 @@ const ReplayPlayer = ({ ledger, dayMtm }) => {
               <Tile tileCls={tile} label="Spot" value={spotNow !== null ? spotNow.toFixed(2) : '-'} cls="text-slate-700" />
             </div>
 
+            {/* live narration */}
             <div
-              className="mt-2 flex items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5"
+              className="mt-2 flex flex-wrap items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5"
               style={{ borderLeft: '4px solid ' + (lastNarr ? (lastNarr.kind === 'ENTRY' ? '#6366f1' : lastNarr.pnl >= 0 ? '#10b981' : '#f43f5e') : '#cbd5e1') }}
             >
               <span className="font-mono text-[11px] font-semibold tabular-nums text-slate-500">{lastNarr ? hhmm(lastNarr.m) : hhmm(curM)}</span>
@@ -964,22 +1309,19 @@ const ReplayPlayer = ({ ledger, dayMtm }) => {
               </p>
               <button type="button" onClick={() => setLang('ta')} className={lang === 'ta' ? chipOn : btn}>TA</button>
               <button type="button" onClick={() => setLang('en')} className={lang === 'en' ? chipOn : btn}>EN</button>
+              <button type="button" onClick={() => setLang('hi')} className={lang === 'hi' ? chipOn : btn}>HI</button>
+              <button type="button" onClick={() => setVoiceOn((v) => !v)} className={voiceOn ? chipOn : btn}>
+                {voiceOn ? 'Voice ON' : 'Voice OFF'}
+              </button>
             </div>
+            {voiceOn && !hasVoice && (
+              <p className="mt-1 text-[10px] text-amber-600">
+                No {VNAME[lang]} voice found in this browser. Try Microsoft Edge (it has natural Tamil and Hindi voices) or install the voice in Windows Settings &gt; Time &amp; language &gt; Speech.
+              </p>
+            )}
 
-            {/* MTM chart with toasts inside (no overlap with header / buttons) */}
+            {/* MTM chart */}
             <div className={`relative mt-2 w-full rounded-lg border p-2 ${box}`} style={{ height: chartH }}>
-              <div className="pointer-events-none absolute right-3 top-2 z-20 space-y-1">
-                {toasts.map((t) => (
-                  <div
-                    key={t.id}
-                    className={`rounded-md px-2.5 py-1 text-[10.5px] font-semibold text-white shadow-lg ${
-                      t.kind === 'ENTRY' ? 'bg-indigo-600' : t.pnl >= 0 ? 'bg-emerald-600' : 'bg-rose-600'
-                    }`}
-                  >
-                    {t.text}
-                  </div>
-                ))}
-              </div>
               <ResponsiveContainer width="100%" height="100%">
                 <LineChart data={shown} margin={{ top: 8, right: 12, bottom: 0, left: 0 }}>
                   <CartesianGrid strokeDasharray="3 3" stroke={grid} />
@@ -1024,6 +1366,7 @@ const ReplayPlayer = ({ ledger, dayMtm }) => {
                         {shownEvents.map((e, i) => {
                           const y = valueAt(spotPts, e.m);
                           if (y === null) return null;
+                          // v6: dots only, no text comments on the Spot chart
                           return (
                             <ReferenceDot
                               key={`s${i}`}
@@ -1033,7 +1376,6 @@ const ReplayPlayer = ({ ledger, dayMtm }) => {
                               fill={e.kind === 'ENTRY' ? '#6366f1' : '#f43f5e'}
                               stroke="#ffffff"
                               ifOverflow="visible"
-                              label={i >= labelFrom ? { value: e.text, position: i % 2 === 0 ? 'top' : 'bottom', fontSize: 9, fill: '#334155' } : undefined}
                             />
                           );
                         })}
@@ -1077,28 +1419,37 @@ const ReplayPlayer = ({ ledger, dayMtm }) => {
               onChange={(e) => setCur(Number(e.target.value))}
             />
 
+            {/* event timeline (hide / show) */}
             <div className="mt-2 rounded-lg border border-slate-200 bg-slate-50/40 p-2">
-              <p className={`mb-1 text-[10.5px] font-semibold ${muted}`}>Event timeline (click an event to jump)</p>
-              {narrEvents.length === 0 ? (
-                <p className="text-[11px] text-slate-400">No orders for this day.</p>
-              ) : (
-                <div className="flex max-h-[150px] flex-col gap-0.5 overflow-auto">
-                  {narrEvents.map((e, i) => (
-                    <button
-                      key={`${e.kind}-${e.m}-${i}`}
-                      type="button"
-                      onClick={() => { setPlaying(false); setCur(e.m); }}
-                      className={`flex items-start gap-2 rounded px-1.5 py-0.5 text-left text-[11px] hover:bg-slate-100 ${e.m <= curM ? 'text-slate-800' : 'text-slate-400'}`}
-                    >
-                      <span className="font-mono tabular-nums text-slate-500">{hhmm(e.m)}</span>
-                      <span className="mt-1 inline-block h-2 w-2 shrink-0 rounded-full" style={{ background: e.kind === 'ENTRY' ? '#6366f1' : e.pnl >= 0 ? '#10b981' : '#f43f5e' }} />
-                      <span className="min-w-0 flex-1">{e.narr}</span>
-                    </button>
-                  ))}
-                </div>
+              <div className="mb-1 flex items-center justify-between gap-2">
+                <p className={`text-[10.5px] font-semibold ${muted}`}>Event timeline (click an event to jump)</p>
+                <button type="button" onClick={() => setShowTL((v) => !v)} className={btn}>
+                  {showTL ? 'Hide timeline' : 'Show timeline'}
+                </button>
+              </div>
+              {showTL && (
+                narrEvents.length === 0 ? (
+                  <p className="text-[11px] text-slate-400">No orders for this day.</p>
+                ) : (
+                  <div className="flex max-h-[150px] flex-col gap-0.5 overflow-auto">
+                    {narrEvents.map((e, i) => (
+                      <button
+                        key={`${e.kind}-${e.m}-${i}`}
+                        type="button"
+                        onClick={() => { setPlaying(false); setCur(e.m); }}
+                        className={`flex items-start gap-2 rounded px-1.5 py-0.5 text-left text-[11px] hover:bg-slate-100 ${e.m <= curM ? 'text-slate-800' : 'text-slate-400'}`}
+                      >
+                        <span className="font-mono tabular-nums text-slate-500">{hhmm(e.m)}</span>
+                        <span className="mt-1 inline-block h-2 w-2 shrink-0 rounded-full" style={{ background: e.kind === 'ENTRY' ? '#6366f1' : e.pnl >= 0 ? '#10b981' : '#f43f5e' }} />
+                        <span className="min-w-0 flex-1">{e.narr}</span>
+                      </button>
+                    ))}
+                  </div>
+                )
               )}
             </div>
 
+            {/* video export */}
             <div className="mt-2 rounded-lg border border-slate-200 bg-slate-50/40 p-2.5">
               <p className={`mb-1.5 text-[10.5px] font-semibold ${muted}`}>Export HD video (AlgoSay watermark) - YouTube / X / Instagram / WhatsApp</p>
               <div className="flex flex-wrap items-center gap-1.5">
@@ -1121,6 +1472,25 @@ const ReplayPlayer = ({ ledger, dayMtm }) => {
                   <option value={15}>15 sec</option>
                   <option value={30}>30 sec</option>
                   <option value={60}>60 sec</option>
+                  <option value={90}>90 sec</option>
+                </select>
+                <select
+                  value={vFps}
+                  onChange={(e) => setVFps(Number(e.target.value))}
+                  disabled={exp.busy}
+                  className="rounded-md border border-slate-200 bg-white px-2 py-1 text-[11px] font-semibold text-slate-700"
+                >
+                  <option value={30}>30 fps (standard)</option>
+                  <option value={60}>60 fps (extra smooth)</option>
+                </select>
+                <select
+                  value={vVoice ? 'voice' : 'music'}
+                  onChange={(e) => setVVoice(e.target.value === 'voice')}
+                  disabled={exp.busy}
+                  className="rounded-md border border-slate-200 bg-white px-2 py-1 text-[11px] font-semibold text-slate-700"
+                >
+                  <option value="music">Music + sound effects</option>
+                  <option value="voice">Music + effects + voice-over ({VNAME[lang]})</option>
                 </select>
                 <button type="button" onClick={exportVideo} disabled={exp.busy} className={exp.busy ? chipOn : btn}>
                   {exp.busy ? `Recording ${exp.pct}%` : 'Record video'}
@@ -1136,8 +1506,13 @@ const ReplayPlayer = ({ ledger, dayMtm }) => {
                 )}
               </div>
               <p className="mt-1 text-[9.5px] text-slate-400">
-                Recording nadakkum bodhu indha tab-ah front-la vechchirukkunga (switch panna video freeze aagum). Instagram-ku MP4 venum - browser WebM kuduthaa convert pannunga.
+                Keep this tab in front while recording. If you switch tabs, the video will freeze. Instagram needs MP4: if your browser gives you a WebM file, convert it to MP4.
               </p>
+              {vVoice && (
+                <p className="mt-0.5 text-[9.5px] text-slate-400">
+                  Voice-over: when you press Record, the browser asks to share this tab. Choose &quot;This Tab&quot; and tick &quot;Share tab audio&quot;. Keep your speakers on and do not mute the tab. Use 60 or 90 sec so the voice has time to finish each line.
+                </p>
+              )}
               {exp.err && <p className="mt-1 text-[11px] text-rose-600">{exp.err}</p>}
             </div>
 
