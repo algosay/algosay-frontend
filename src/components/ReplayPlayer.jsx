@@ -1,6 +1,8 @@
 import React, { useState, useMemo, useEffect, useRef } from 'react';
 import { ResponsiveContainer, LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ReferenceLine, ReferenceDot } from 'recharts';
 
+// [replay_player v13] (v13: HYBRID sync - chart slows while a comment is spoken so every comment completes in sync with the chart, at any speed and any number of trades; chart stops exactly at each comment minute; closing line plays after the last comment, nothing is cut; same in video export)
+// [replay_player v12] (v12: voice always in sync with chart - new line interrupts old one, stale lines skipped, chart end cancels backlog and speaks only a short closing line; defaultOpen prop for the Day Replay panel)
 // [replay_player v11] (v11: closing line = exact profit / loss at close time + 'See you tomorrow', in live replay and in video)
 // [replay_player v10] (v10: speed 7x added and default, male voice preferred, timeline shows only comments that already happened)
 // [replay_player v9] Day replay: light theme, narration in English / Hindi, live voice-over.
@@ -17,6 +19,7 @@ import { ResponsiveContainer, LineChart, Line, XAxis, YAxis, CartesianGrid, Tool
 const SPEEDS = [1, 5, 7, 10, 20, 60];
 const DOW = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const LIVE_COMMENTS = 10;
+const SLOW_FACTOR = 0.15; // chart speed while a comment is being spoken (slow motion)
 const MIN_COMMENTS = 10;
 const VID_SECS = [15, 30, 60, 90];
 const videoCount = (sec) => Math.max(MIN_COMMENTS, Math.round(sec / 4));
@@ -151,13 +154,13 @@ const VNAME = { en: 'English', hi: 'Hindi' };
 
 // Voice emotion: pitch + speed per comment tone
 const TONES = {
-  intro: { rate: 1.08, pitch: 1.1 },
-  neutral: { rate: 1.05, pitch: 1.0 },
-  win: { rate: 1.12, pitch: 1.2 },
-  bigwin: { rate: 1.2, pitch: 1.32 },
-  tense: { rate: 1.0, pitch: 0.9 },
-  loss: { rate: 0.95, pitch: 0.85 },
-  shock: { rate: 0.88, pitch: 0.72 },
+  intro: { rate: 1.18, pitch: 1.1 },
+  neutral: { rate: 1.15, pitch: 1.0 },
+  win: { rate: 1.22, pitch: 1.2 },
+  bigwin: { rate: 1.3, pitch: 1.32 },
+  tense: { rate: 1.1, pitch: 0.9 },
+  loss: { rate: 1.05, pitch: 0.85 },
+  shock: { rate: 1.0, pitch: 0.72 },
 };
 
 const normLang = (l) => String(l || '').replace('_', '-').toLowerCase();
@@ -236,7 +239,7 @@ const speakText = (text, lang, opts = {}) => {
     };
     u.onend = fin;
     u.onerror = fin;
-    setTimeout(fin, 15000); // safety
+    setTimeout(fin, Math.min(12000, 1200 + (text.length * 85) / Math.max(0.5, tp.rate))); // safety: if the browser never says 'ended'
     busy.n += 1;
     synth.speak(u);
     return true;
@@ -616,18 +619,18 @@ const timeSay = (m, lang) => {
   return lang === 'hi' ? `${clock} \u092C\u091C\u0947` : `${clock} ${h >= 12 ? 'P M' : 'A M'}`;
 };
 
-// Closing line: exact profit / loss at the closing time, then "See you tomorrow"
+// Closing line (short, so it ends right when the chart ends): exact profit / loss at the closing time, then "See you tomorrow"
 const finalSayText = (v, lang, endM) => {
   const t = timeSay(endM === undefined ? 930 : endM, lang);
   const amt = Math.round(Math.abs(v));
   if (lang === 'hi') {
     return v >= 0
-      ? `\u0926\u093F\u0928 \u0916\u0924\u094D\u092E! ${t} \u0924\u0915 \u0915\u093E \u092B\u093E\u0907\u0928\u0932 \u092E\u0941\u0928\u093E\u092B\u093C\u093E ${amt} \u0930\u0941\u092A\u092F\u0947! \u0915\u0932 \u092E\u093F\u0932\u0924\u0947 \u0939\u0948\u0902!`
-      : `\u0926\u093F\u0928 \u0916\u0924\u094D\u092E\u0964 ${t} \u0924\u0915 \u0915\u093E \u092B\u093E\u0907\u0928\u0932 \u0928\u0941\u0915\u0938\u093E\u0928 ${amt} \u0930\u0941\u092A\u092F\u0947\u0964 \u0915\u0932 \u0928\u092F\u093E \u0926\u093F\u0928 \u0939\u0948\u0964 \u0915\u0932 \u092E\u093F\u0932\u0924\u0947 \u0939\u0948\u0902!`;
+      ? `\u0926\u093F\u0928 \u0916\u0924\u094D\u092E, ${t}\u0964 \u092B\u093E\u0907\u0928\u0932 \u092E\u0941\u0928\u093E\u092B\u093C\u093E ${amt} \u0930\u0941\u092A\u092F\u0947! \u0915\u0932 \u092E\u093F\u0932\u0924\u0947 \u0939\u0948\u0902!`
+      : `\u0926\u093F\u0928 \u0916\u0924\u094D\u092E, ${t}\u0964 \u092B\u093E\u0907\u0928\u0932 \u0928\u0941\u0915\u0938\u093E\u0928 ${amt} \u0930\u0941\u092A\u092F\u0947\u0964 \u0915\u0932 \u092E\u093F\u0932\u0924\u0947 \u0939\u0948\u0902!`;
   }
   return v >= 0
-    ? `Day closed! At ${t}, the final profit is ${amt} rupees. What a day! See you tomorrow!`
-    : `Day closed. At ${t}, the final loss is ${amt} rupees. Tomorrow is a new day. See you tomorrow!`;
+    ? `Day closed at ${t}. Final profit, ${amt} rupees. See you tomorrow!`
+    : `Day closed at ${t}. Final loss, ${amt} rupees. See you tomorrow!`;
 };
 
 // ---------- audio: soft music bed + gentle sound effects (captured into the video) ----------
@@ -1302,7 +1305,7 @@ const recordReplayVideo = async ({ pts, trades, narr, day, dow, start, end, aspe
       e.t0 = o.clock;
       if (actx && dest && wantFx) playSfx(actx, dest, e.kind, e.pnl);
       // queued: the chart keeps running; if 2 lines are already waiting, this one is skipped so voice never lags behind the chart
-      if (voice) speakText(e.say, lang, { tone: e.tone, voiceName, maxQueue: 2 });
+      if (voice) speakText(e.say, lang, { tone: e.tone, voiceName }); // full line, chart slows down while it is spoken
     };
     const frame = (now) => {
       if (!last) last = now;
@@ -1318,12 +1321,15 @@ const recordReplayVideo = async ({ pts, trades, narr, day, dow, start, end, aspe
         introEl += dt;
         introT = Math.min(1, introEl / introMs);
       } else if (pv < playMs) {
-        // chart ALWAYS keeps moving, it never waits for the voice
-        pv = Math.min(playMs, pv + dt);
+        // hybrid: chart slows down while a comment is spoken, and stops exactly at the next comment minute
+        const slow = voice && isSpeaking() ? SLOW_FACTOR : 1;
+        let nextPv = Math.min(playMs, pv + dt * slow);
+        if (evI < o.evs.length) nextPv = Math.min(nextPv, ((o.evs[evI].m - start) / span) * playMs);
+        pv = Math.max(pv, nextPv);
         m = start + (pv / playMs) * span;
         while (evI < o.evs.length && o.evs[evI].m <= m + 1e-9) { fire(o.evs[evI]); evI++; }
-      } else if (voice && isSpeaking() && outroEl === 0) {
-        m = end; // only at the very end: let the last spoken line finish before the closing card
+      } else if (voice && isSpeaking() && !outroFired) {
+        m = end; // chart is over: let the last comment finish, then the closing card
       } else {
         m = end;
         outroEl += dt;
@@ -1405,6 +1411,8 @@ const ReplayPlayer = ({ ledger, dayMtm, defaultOpen = false }) => {
   const lastV = useRef(0);
   const spokenRef = useRef(0);
   const finalSpeakRef = useRef(false);
+  const narrRef = useRef([]);
+  const voiceOnRef = useRef(false);
   const actions = useRef({});
 
   const days = useMemo(
@@ -1445,11 +1453,21 @@ const ReplayPlayer = ({ ledger, dayMtm, defaultOpen = false }) => {
     stopSpeech();
   }, [sel]);
 
-  // playback clock. It NEVER waits for the voice: the chart keeps running, voice lines are queued.
+  // playback clock (hybrid): normal speed, slow motion while a comment is spoken.
   useEffect(() => {
     if (!playing) return undefined;
     const id = setInterval(() => {
-      setCur((c) => Math.min(end, Math.max(start, c) + speed / 10));
+      // hybrid: slow motion while a comment is being spoken (only when voice is ON)
+      const slow = voiceOnRef.current && isSpeaking() ? SLOW_FACTOR : 1;
+      const inc = (speed / 10) * slow;
+      setCur((c) => {
+        const base = Math.max(start, c);
+        let nxt = base + inc;
+        // stop exactly at the next comment minute, so the voice starts at the right moment at any speed
+        const ev = narrRef.current.find((e) => e.m > base + 1e-9);
+        if (ev && nxt > ev.m) nxt = ev.m;
+        return Math.min(end, nxt);
+      });
     }, 100);
     return () => clearInterval(id);
   }, [playing, speed, start, end]);
@@ -1461,13 +1479,18 @@ const ReplayPlayer = ({ ledger, dayMtm, defaultOpen = false }) => {
       if (voiceOn && pts.length) {
         const fv = pts[pts.length - 1].v;
         finalSpeakRef.current = true;
-        speakText(finalSayText(fv, lang, end), lang, { tone: fv >= 0 ? 'bigwin' : 'loss', voiceName });
+        // tiny delay so the last comment is queued first; the closing line plays right after it (nothing is cut)
+        setTimeout(() => {
+          speakText(finalSayText(fv, lang, end), lang, { tone: fv >= 0 ? 'bigwin' : 'loss', voiceName });
+        }, 60);
       }
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [playing, curM, end]);
 
   const narrEvents = useMemo(() => buildNarration(trades, pts, lang, LIVE_COMMENTS), [trades, pts, lang]);
+  narrRef.current = narrEvents;
+  voiceOnRef.current = voiceOn;
   const shownNarr = narrEvents.filter((e) => e.m <= curM);
   const lastNarr = shownNarr.length ? shownNarr[shownNarr.length - 1] : null;
 
@@ -1501,10 +1524,11 @@ const ReplayPlayer = ({ ledger, dayMtm, defaultOpen = false }) => {
       spokenRef.current = shownNarr.length;
       return;
     }
-    const staleMin = Math.max(10, speed * 4);
+    const staleMin = Math.max(6, speed * 3); // only skips lines after a slider jump
     while (spokenRef.current < shownNarr.length) {
       const e = shownNarr[spokenRef.current];
-      if (curM - e.m <= staleMin) speakText(e.say, lang, { tone: e.tone, voiceName, maxQueue: 2 });
+      // full line is spoken; the chart slows down while it plays, so it always matches what is live NOW
+      if (curM - e.m <= staleMin) speakText(e.say, lang, { tone: e.tone, voiceName });
       spokenRef.current += 1;
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -1821,6 +1845,12 @@ const ReplayPlayer = ({ ledger, dayMtm, defaultOpen = false }) => {
             {voiceOn && !hasVoice && (
               <p className="mt-1 text-[10px] text-amber-600">
                 No {VNAME[lang]} voice found in this browser. Try Microsoft Edge (it has natural voices) or install the voice in Windows Settings &gt; Time &amp; language &gt; Speech.
+              </p>
+            )}
+
+            {voiceOn && (
+              <p className="mt-1 text-[10px] text-slate-400">
+                Hybrid sync: the chart slows down while a comment is spoken, so every comment completes at its exact moment (any speed).
               </p>
             )}
 
