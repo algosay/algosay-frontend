@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState, useEffect } from 'react';
 
 // SVG icons
 const Icons = {
@@ -183,12 +183,17 @@ export const DEFAULT_STRATEGIES = [
   )
 ];
 
-const MyStrategiesModal = ({ isOpen, onClose, isLoading, strategies = [], onLoad, onEdit, onDelete }) => {
+const MyStrategiesModal = ({ isOpen, onClose, isLoading, strategies = [], onLoad, onEdit, onDelete, initialTab = 'my_strategies' }) => {
+  const [activeTab, setActiveTab] = useState(initialTab);
+  useEffect(() => { if (isOpen) setActiveTab(initialTab); }, [isOpen, initialTab]);
   
   if (!isOpen) return null;
 
   // Combine User Saved Strategies and Default Templates into one unified list
-  const allDisplayStrategies = [...(strategies || []), ...DEFAULT_STRATEGIES];
+  // [tabs v1] show only the selected tab's list (no more mixing)
+  const allDisplayStrategies = activeTab === 'default_strategies' ? DEFAULT_STRATEGIES : (strategies || []);
+  const getName = (s) => s.name || (s.data && (s.data.name || s.data.strategyName)) || 'Untitled strategy';
+  const getPrompt = (s) => s.prompt || (s.data && s.data.aiPrompt) || s.concept || s.text || 'No prompt saved for this strategy.';
 
   const handleLoadStrategy = (e, strat) => {
     e.stopPropagation();
@@ -255,8 +260,22 @@ const MyStrategiesModal = ({ isOpen, onClose, isLoading, strategies = [], onLoad
           </button>
         </div>
 
+        {/* Tabs */}
+        <div className="flex gap-2 mb-4">
+          {[['my_strategies', 'My strategies', (strategies || []).length], ['default_strategies', 'Default templates', DEFAULT_STRATEGIES.length]].map(([id, label, count]) => (
+            <button
+              key={id}
+              type="button"
+              onClick={() => setActiveTab(id)}
+              className={`px-4 py-2 text-sm font-semibold rounded-lg border transition-colors cursor-pointer ${activeTab === id ? 'bg-[#0F1B2D] text-white border-[#0F1B2D]' : 'bg-white text-slate-600 border-slate-300 hover:border-indigo-300 hover:text-indigo-700'}`}
+            >
+              {label} ({count})
+            </button>
+          ))}
+        </div>
+
         {/* Loading / empty / grid */}
-        {isLoading ? (
+        {isLoading && activeTab === 'my_strategies' ? (
           <div className="flex flex-col items-center justify-center flex-1 py-32">
             <div className="animate-spin h-10 w-10 border-4 border-[#0F1B2D] border-t-transparent rounded-full mb-4"></div>
             <p className="text-slate-500 font-medium text-sm">Loading your strategies...</p>
@@ -288,13 +307,13 @@ const MyStrategiesModal = ({ isOpen, onClose, isLoading, strategies = [], onLoad
                 {/* Card body */}
                 <div className="px-4 pt-3 pb-3 flex flex-col flex-1 gap-3 overflow-hidden">
                   <h3 className="font-semibold text-base text-[#0F1B2D] group-hover:text-indigo-700 transition-colors line-clamp-2 leading-snug shrink-0">
-                    {strat.name}
+                    {getName(strat)}
                   </h3>
                   
                   {/* Strategy text (scrollable) */}
                   <div className="flex-1 bg-slate-50 p-3 rounded-lg border border-slate-200 overflow-y-auto custom-scrollbar">
                     <pre className="text-[11px] text-slate-700 font-mono whitespace-pre-wrap leading-relaxed">
-                      {strat.prompt || strat.concept || strat.text}
+                      {getPrompt(strat)}
                     </pre>
                   </div>
 
