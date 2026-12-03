@@ -1377,8 +1377,8 @@ const Tile = ({ label, value, cls, style, tileCls }) => (
 
 const Sep = () => <span className="mx-0.5 hidden h-5 w-px bg-slate-200 sm:inline-block" />;
 
-const ReplayPlayer = ({ ledger, dayMtm }) => {
-  const [open, setOpen] = useState(false);
+const ReplayPlayer = ({ ledger, dayMtm, defaultOpen = false }) => {
+  const [open, setOpen] = useState(!!defaultOpen);
   const [day, setDay] = useState('');
   const [cur, setCur] = useState(-1);
   const [playing, setPlaying] = useState(false);

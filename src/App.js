@@ -6,6 +6,7 @@ import StrategyConfig from './components/StrategyConfig';
 import ResultsDashboard from './components/ResultsDashboard';
 import MyStrategiesModal from './MyStrategiesModal';
 import PortfolioView from './components/PortfolioView';
+import DayReplayView from './components/DayReplayView';
 import PricingModal from './components/PricingModal'; 
 import UserProfile from './components/UserProfile'; 
 import Login from './Login';
@@ -72,6 +73,7 @@ const ProtectedDashboard = ({ logic }) => {
     <>
       {/* 🚨 Modals 🚨 */}
       <PortfolioView onUsePrompt={loadPortfolioPrompt} user={logic.user} userCredits={logic.userCredits} result={logic.result} />
+      <DayReplayView result={logic.result} />
       <MyStrategiesModal 
         isOpen={logic.showStrategiesModal} 
         onClose={() => logic.setShowStrategiesModal(false)}
