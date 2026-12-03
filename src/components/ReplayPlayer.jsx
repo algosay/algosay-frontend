@@ -1,6 +1,8 @@
 import React, { useState, useMemo, useEffect, useRef } from 'react';
 import { ResponsiveContainer, LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ReferenceLine, ReferenceDot } from 'recharts';
 
+// [replay_player v11] (v11: closing line = exact profit / loss at close time + 'See you tomorrow', in live replay and in video)
+// [replay_player v10] (v10: speed 7x added and default, male voice preferred, timeline shows only comments that already happened)
 // [replay_player v9] Day replay: light theme, narration in English / Hindi, live voice-over.
 // v9 changes:
 //  - minimum 10 comments (live + video). If there are not enough orders, MTM moments
@@ -12,7 +14,7 @@ import { ResponsiveContainer, LineChart, Line, XAxis, YAxis, CartesianGrid, Tool
 //  - video export uses the same voice + emotion
 // v8 (kept): Tamil removed, chart never stops for the voice, no CE / PE tags in video, crisp MTM text, 10x speed
 
-const SPEEDS = [1, 5, 10, 20, 60];
+const SPEEDS = [1, 5, 7, 10, 20, 60];
 const DOW = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const LIVE_COMMENTS = 10;
 const MIN_COMMENTS = 10;
@@ -160,6 +162,9 @@ const TONES = {
 
 const normLang = (l) => String(l || '').replace('_', '-').toLowerCase();
 const VOICE_PREF = /neerja|prabhat|heera|ravi|swara|madhur|rishi|veena|kalpana|hemant|google/i;
+// male voices are preferred (Prabhat / Ravi / Hemant / Madhur / Rishi ...); female names are pushed to the end
+const MALE_RE = /prabhat|ravi|hemant|madhur|rishi|\bmale\b|david|mark|james|george|daniel|aaron|ryan|guy|alex|fred/i;
+const FEMALE_RE = /neerja|heera|swara|veena|kalpana|female|zira|samantha|karen|moira|tessa|susan|hazel|aria|jenny/i;
 
 // All voices for a language. Indian voices (en-IN / hi-IN) come first, then other regional ones.
 const voicesFor = (lang) => {
@@ -185,7 +190,9 @@ const pickVoice = (lang, name) => {
   }
   const want = (VLANG[lang] || 'en-IN').toLowerCase();
   const ind = list.filter((v) => normLang(v.lang) === want);
-  const pool = ind.length ? ind : list;
+  const base = ind.length ? ind : list;
+  const males = base.filter((v) => MALE_RE.test(v.name) && !FEMALE_RE.test(v.name));
+  const pool = males.length ? males : base;
   return (
     pool.find((v) => /natural|neural|online/i.test(v.name)) ||
     pool.find((v) => VOICE_PREF.test(v.name)) ||
@@ -599,15 +606,28 @@ const buildNarration = (trades, pts, lang, maxN = LIVE_COMMENTS) => {
   return chosen.sort((p, q) => p.m - q.m);
 };
 
-const finalSayText = (v, lang) => {
+// spoken clock time, e.g. 15:30 -> "3:30 P M" / "3:30 बजे"
+const timeSay = (m, lang) => {
+  const r = Math.round(m);
+  const h = Math.floor(r / 60);
+  const mi = r % 60;
+  const h12 = ((h + 11) % 12) + 1;
+  const clock = mi ? `${h12}:${String(mi).padStart(2, '0')}` : `${h12}`;
+  return lang === 'hi' ? `${clock} \u092C\u091C\u0947` : `${clock} ${h >= 12 ? 'P M' : 'A M'}`;
+};
+
+// Closing line: exact profit / loss at the closing time, then "See you tomorrow"
+const finalSayText = (v, lang, endM) => {
+  const t = timeSay(endM === undefined ? 930 : endM, lang);
+  const amt = Math.round(Math.abs(v));
   if (lang === 'hi') {
     return v >= 0
-      ? `\u0926\u093F\u0928 \u0916\u0924\u094D\u092E! \u0915\u094D\u092F\u093E \u0936\u093E\u0928\u0926\u093E\u0930 \u0926\u093F\u0928! \u092B\u093E\u0907\u0928\u0932 \u090F\u092E \u091F\u0940 \u090F\u092E ${amtSay(v, lang)} \u0930\u0941\u092A\u092F\u0947!`
-      : `\u0926\u093F\u0928 \u0916\u0924\u094D\u092E\u0964 \u092E\u0941\u0936\u094D\u0915\u093F\u0932 \u0926\u093F\u0928 \u0930\u0939\u093E\u0964 \u092B\u093E\u0907\u0928\u0932 \u090F\u092E \u091F\u0940 \u090F\u092E ${amtSay(v, lang)} \u0930\u0941\u092A\u092F\u0947\u0964`;
+      ? `\u0926\u093F\u0928 \u0916\u0924\u094D\u092E! ${t} \u0924\u0915 \u0915\u093E \u092B\u093E\u0907\u0928\u0932 \u092E\u0941\u0928\u093E\u092B\u093C\u093E ${amt} \u0930\u0941\u092A\u092F\u0947! \u0915\u0932 \u092E\u093F\u0932\u0924\u0947 \u0939\u0948\u0902!`
+      : `\u0926\u093F\u0928 \u0916\u0924\u094D\u092E\u0964 ${t} \u0924\u0915 \u0915\u093E \u092B\u093E\u0907\u0928\u0932 \u0928\u0941\u0915\u0938\u093E\u0928 ${amt} \u0930\u0941\u092A\u092F\u0947\u0964 \u0915\u0932 \u0928\u092F\u093E \u0926\u093F\u0928 \u0939\u0948\u0964 \u0915\u0932 \u092E\u093F\u0932\u0924\u0947 \u0939\u0948\u0902!`;
   }
   return v >= 0
-    ? `Day closed! What a day! Final M T M ${amtSay(v, lang)} rupees. Brilliant!`
-    : `Day closed. A tough one. Final M T M ${amtSay(v, lang)} rupees.`;
+    ? `Day closed! At ${t}, the final profit is ${amt} rupees. What a day! See you tomorrow!`
+    : `Day closed. At ${t}, the final loss is ${amt} rupees. Tomorrow is a new day. See you tomorrow!`;
 };
 
 // ---------- audio: soft music bed + gentle sound effects (captured into the video) ----------
@@ -1134,6 +1154,9 @@ const drawFrame = (ctx, W, H, o, m, outroT, introT = -1) => {
     ctx.fillStyle = '#94a3b8';
     ctx.font = vfont(28, 500);
     ctx.fillText(WM_SITE, W / 2, H / 2 + 292);
+    ctx.fillStyle = sgn(curV);
+    ctx.font = vfont(34, 700);
+    ctx.fillText('See you tomorrow!', W / 2, H / 2 + 350);
     ctx.globalAlpha = 1;
   }
 
@@ -1308,7 +1331,7 @@ const recordReplayVideo = async ({ pts, trades, narr, day, dow, start, end, aspe
         if (!outroFired) {
           outroFired = true;
           if (actx && dest && wantFx) playSfx(actx, dest, 'EXIT', finalV);
-          if (voice) speakText(finalSayText(finalV, lang), lang, { tone: finalV >= 0 ? 'bigwin' : 'loss', voiceName });
+          if (voice) speakText(finalSayText(finalV, lang, end), lang, { tone: finalV >= 0 ? 'bigwin' : 'loss', voiceName });
         }
       }
       try {
@@ -1359,7 +1382,7 @@ const ReplayPlayer = ({ ledger, dayMtm }) => {
   const [day, setDay] = useState('');
   const [cur, setCur] = useState(-1);
   const [playing, setPlaying] = useState(false);
-  const [speed, setSpeed] = useState(10);
+  const [speed, setSpeed] = useState(7);
   const [showSpot, setShowSpot] = useState(false);
   const [showPrem, setShowPrem] = useState(false);
   const [showTL, setShowTL] = useState(true);
@@ -1381,6 +1404,7 @@ const ReplayPlayer = ({ ledger, dayMtm }) => {
   const rootRef = useRef(null);
   const lastV = useRef(0);
   const spokenRef = useRef(0);
+  const finalSpeakRef = useRef(false);
   const actions = useRef({});
 
   const days = useMemo(
@@ -1417,6 +1441,7 @@ const ReplayPlayer = ({ ledger, dayMtm }) => {
   useEffect(() => {
     setPlaying(false);
     setCur(-1);
+    finalSpeakRef.current = false;
     stopSpeech();
   }, [sel]);
 
@@ -1430,7 +1455,16 @@ const ReplayPlayer = ({ ledger, dayMtm }) => {
   }, [playing, speed, start, end]);
 
   useEffect(() => {
-    if (playing && end > 0 && curM >= end) setPlaying(false);
+    if (playing && end > 0 && curM >= end) {
+      setPlaying(false);
+      // day closed while playing: say the exact profit / loss at close time, then "see you tomorrow"
+      if (voiceOn && pts.length) {
+        const fv = pts[pts.length - 1].v;
+        finalSpeakRef.current = true;
+        speakText(finalSayText(fv, lang, end), lang, { tone: fv >= 0 ? 'bigwin' : 'loss', voiceName });
+      }
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [playing, curM, end]);
 
   const narrEvents = useMemo(() => buildNarration(trades, pts, lang, LIVE_COMMENTS), [trades, pts, lang]);
@@ -1477,7 +1511,7 @@ const ReplayPlayer = ({ ledger, dayMtm }) => {
   }, [shownNarr.length, voiceOn, playing]);
 
   useEffect(() => {
-    if (!playing || !voiceOn) stopSpeech();
+    if (!voiceOn || (!playing && !finalSpeakRef.current)) stopSpeech();
   }, [playing, voiceOn]);
 
   useEffect(() => () => stopSpeech(), []);
@@ -1571,6 +1605,7 @@ const ReplayPlayer = ({ ledger, dayMtm }) => {
       return;
     }
     if (curM >= end) { setCur(-1); spokenRef.current = 0; }
+    finalSpeakRef.current = false;
     setPlaying(true);
   };
   const step = (d) => {
@@ -1690,7 +1725,7 @@ const ReplayPlayer = ({ ledger, dayMtm }) => {
               <button type="button" onClick={togglePlay} className={playing ? chipOn : btn}>
                 {playing ? '\u275A\u275A Pause' : '\u25B6 Play'}
               </button>
-              <button type="button" onClick={() => { setPlaying(false); setCur(-1); spokenRef.current = 0; }} className={btn}>
+              <button type="button" onClick={() => { setPlaying(false); setCur(-1); spokenRef.current = 0; finalSpeakRef.current = false; stopSpeech(); }} className={btn}>
                 {'\u21BA Reset'}
               </button>
               <button type="button" onClick={() => { setPlaying(false); setCur(end); }} className={btn}>
@@ -1775,7 +1810,7 @@ const ReplayPlayer = ({ ledger, dayMtm }) => {
                 className={`${selCls} max-w-[200px]`}
                 title="Choose the voice (Indian voices are listed first)"
               >
-                <option value="">{lang === 'en' ? 'Auto (Indian English)' : 'Auto (Hindi)'}</option>
+                <option value="">{lang === 'en' ? 'Auto (Indian English, male)' : 'Auto (Hindi, male)'}</option>
                 {voiceList.map((v) => (
                   <option key={v.name + v.lang} value={v.name}>
                     {v.name} ({v.lang})
@@ -1901,9 +1936,11 @@ const ReplayPlayer = ({ ledger, dayMtm }) => {
                 {showTL && (
                   narrEvents.length === 0 ? (
                     <p className="text-[11px] text-slate-400">No orders for this day.</p>
+                  ) : shownNarr.length === 0 ? (
+                    <p className="text-[11px] text-slate-400">Press Play - moments appear here as they happen.</p>
                   ) : (
                     <div className="flex max-h-[150px] flex-col gap-0.5 overflow-auto">
-                      {narrEvents.map((e, i) => (
+                      {shownNarr.map((e, i) => (
                         <button
                           key={`${e.kind}-${e.m}-${i}`}
                           type="button"
@@ -1991,6 +2028,7 @@ const ReplayPlayer = ({ ledger, dayMtm }) => {
                 <span className={`font-semibold ${tone(curV)}`}>{inr(curV)}</span> (before charges)
                 {rec && rec.max_t && rec.max_t !== '-' ? ` | Peak ${inr(rec.max)} at ${rec.max_t}` : ''}
                 {rec && rec.min_t && rec.min_t !== '-' ? ` | Low ${inr(rec.min)} at ${rec.min_t}` : ''}
+                {' | See you tomorrow!'}
               </div>
             )}
 
