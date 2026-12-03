@@ -1,7 +1,8 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import ReplayPlayer from './ReplayPlayer';
+import EquityReplay from './EquityReplay';
 
-// [day_replay_panel v3] full-screen professional sheet with summary header
+// [day_replay_panel v4] full-screen replay studio: Equity replay (full period) + Day replay
 // If this button overlaps another button, change the position classes here:
 const BTN_POS = 'fixed bottom-5 left-5 z-[900]';
 
@@ -25,22 +26,6 @@ const readMtm = (r) => {
   return m && typeof m === 'object' ? m : {};
 };
 
-// day-wise closing MTM (last value of each day's minute series)
-const summarise = (dayMtm) => {
-  const closes = Object.values(dayMtm)
-    .filter((d) => d && Array.isArray(d.series) && d.series.length > 1)
-    .map((d) => Number(d.series[d.series.length - 1][1]))
-    .filter(Number.isFinite);
-  return {
-    days: closes.length,
-    win: closes.filter((v) => v > 0).length,
-    loss: closes.filter((v) => v < 0).length,
-    total: closes.reduce((s, v) => s + v, 0),
-  };
-};
-
-const money = (n) => (n < 0 ? '-' : n > 0 ? '+' : '') + '₹' + Math.round(Math.abs(n)).toLocaleString('en-IN');
-
 // browser full screen (if the browser does not allow it, the panel still covers the whole page)
 const enterFullscreen = () => {
   const el = document.documentElement;
@@ -51,19 +36,13 @@ const exitFullscreen = () => {
   if (document.fullscreenElement && document.exitFullscreen) document.exitFullscreen().catch(() => {});
 };
 
-const Stat = ({ label, value, cls = 'text-white' }) => (
-  <div className="border-l border-white/10 px-4 first:border-l-0">
-    <div className="text-[9.5px] font-semibold uppercase tracking-wider text-slate-400">{label}</div>
-    <div className={`text-[15px] font-semibold tabular-nums ${cls}`}>{value}</div>
-  </div>
-);
-
 const DayReplayView = ({ result }) => {
   const [open, setOpen] = useState(false);
   const ledger = useMemo(() => findLedger(result), [result]);
   const dayMtm = useMemo(() => readMtm(result), [result]);
-  const sum = useMemo(() => summarise(dayMtm), [dayMtm]);
-  const hasData = Object.keys(dayMtm).length > 0;
+  const [tab, setTab] = useState('equity');
+  const hasDay = Object.keys(dayMtm).length > 0;
+  const hasData = ledger.length > 0 || hasDay;
 
   const openPanel = () => {
     setOpen(true);
@@ -97,8 +76,8 @@ const DayReplayView = ({ result }) => {
         onClick={openPanel}
         className={`${BTN_POS} flex items-center gap-2.5 rounded-full border border-white/10 bg-[#0F1B2D] py-2 pl-2 pr-4 text-[12.5px] font-semibold text-white shadow-xl transition hover:-translate-y-0.5 hover:bg-[#16264a]`}
       >
-        <span className="flex h-7 w-7 items-center justify-center rounded-full bg-gradient-to-br from-emerald-400 to-indigo-500 text-[10px]">{'▶'}</span>
-        <span>Day Replay</span>
+        <span className="flex h-7 w-7 items-center justify-center rounded-full bg-gradient-to-br from-emerald-400 to-indigo-500 text-[10px]">{'\u25B6'}</span>
+        <span>Replay Studio</span>
         {hasData && <span className="h-2 w-2 rounded-full bg-emerald-400" />}
       </button>
 
@@ -108,34 +87,38 @@ const DayReplayView = ({ result }) => {
             <div className="flex items-center gap-3">
               <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-gradient-to-br from-emerald-400 to-indigo-500 text-[18px] font-extrabold">A</div>
               <div>
-                <div className="text-[15px] font-semibold leading-tight">AlgoSay Day Replay</div>
-                <div className="text-[11px] text-slate-400">Last backtest result | MTM before charges</div>
+                <div className="text-[15px] font-semibold leading-tight">AlgoSay Replay Studio</div>
+                <div className="text-[11px] text-slate-400">Last backtest result (all days)</div>
               </div>
             </div>
-            {sum.days > 0 && (
-              <div className="hidden items-center md:flex">
-                <Stat label="Days" value={sum.days} />
-                <Stat label="Profit days" value={sum.win} cls="text-emerald-400" />
-                <Stat label="Loss days" value={sum.loss} cls="text-rose-400" />
-                <Stat label="Total MTM" value={money(sum.total)} cls={sum.total < 0 ? 'text-rose-400' : 'text-emerald-400'} />
-              </div>
-            )}
+            <div className="flex gap-1 rounded-lg bg-white/10 p-1">
+              {[['equity', 'Equity replay'], ['day', 'Day replay']].map(([k, label]) => (
+                <button
+                  key={k}
+                  type="button"
+                  onClick={() => setTab(k)}
+                  className={`rounded-md px-3.5 py-1.5 text-[12px] font-semibold ${tab === k ? 'bg-white text-[#0F1B2D]' : 'text-slate-300 hover:text-white'}`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
             <button
               type="button"
               onClick={closePanel}
               className="rounded-md border border-white/20 px-3.5 py-1.5 text-[12px] font-semibold transition-colors hover:bg-white/10"
             >
-              {'✕'} Close
+              {'\u2715'} Close
             </button>
           </header>
           <main className="min-h-0 flex-1 overflow-auto p-3 md:p-4">
-            {hasData ? (
-              <ReplayPlayer ledger={ledger} dayMtm={dayMtm} defaultOpen embedded />
-            ) : (
+            {!hasData && (
               <div className="mx-auto mt-16 max-w-md rounded-xl border border-slate-200 bg-white p-8 text-center text-[13px] text-slate-600 shadow-sm">
-                No backtest result yet. Run a backtest first, then open Day Replay..
+                No backtest result yet. Run a backtest first, then open Replay Studio.
               </div>
             )}
+            {hasData && tab === 'equity' && <EquityReplay result={result} />}
+            {hasData && tab === 'day' && <ReplayPlayer ledger={ledger} dayMtm={dayMtm} defaultOpen embedded />}
           </main>
         </div>
       )}
