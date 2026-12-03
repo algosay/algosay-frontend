@@ -2,7 +2,7 @@ import React, { useState, useEffect, useMemo } from 'react';
 import ReplayPlayer from './ReplayPlayer';
 import EquityReplay, { periodOf } from './EquityReplay';
 
-// [replay_studio v7] full-screen white studio. Opens on Day replay (auto-play), then continues to Equity replay by itself.
+// [replay_studio v8] [replay_studio v7] full-screen white studio. Opens on Day replay (auto-play), then continues to Equity replay by itself.
 // If this button overlaps another button, change the position classes here:
 const BTN_POS = 'fixed bottom-5 left-5 z-[900]';
 
@@ -94,7 +94,7 @@ const DayReplayView = ({ result }) => {
       </button>
 
       {open && (
-        <div className="fixed inset-0 z-[1000] flex flex-col bg-[#EEF1F6]">
+        <div className="fixed inset-0 z-[1000] flex flex-col bg-white">
           <header className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-white/10 bg-[#0F1B2D] px-5 py-3 text-white">
             <div className="flex items-center gap-3">
               <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-gradient-to-br from-emerald-400 to-indigo-500 text-[18px] font-extrabold">A</div>
@@ -118,7 +118,7 @@ const DayReplayView = ({ result }) => {
                   </button>
                 ))}
               </div>
-              {flow && hasDay && <span className="hidden text-[10.5px] text-slate-400 md:inline">Auto: Day replay, then Equity replay</span>}
+              {flow && hasDay && <span className="hidden text-[10.5px] text-slate-400 md:inline">Press Play: Day replay, then Equity replay</span>}
             </div>
             <button
               type="button"
@@ -128,7 +128,7 @@ const DayReplayView = ({ result }) => {
               {'\u2715'} Close
             </button>
           </header>
-          <main className="min-h-0 flex-1 overflow-auto p-3 md:p-4">
+          <main className="min-h-0 flex-1 overflow-auto bg-white p-3 md:p-4">
             {!hasData && (
               <div className="mx-auto mt-16 max-w-md rounded-xl border border-slate-200 bg-white p-8 text-center text-[13px] text-slate-600 shadow-sm">
                 No backtest result yet. Run a backtest first, then open Replay Studio.
@@ -142,7 +142,7 @@ const DayReplayView = ({ result }) => {
                 dayMtm={dayMtm}
                 defaultOpen
                 embedded
-                autoPlay={flow}
+                autoPlay={false}
                 onFinish={flow ? () => setTab('equity') : null}
               />
             )}

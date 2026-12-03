@@ -19,6 +19,7 @@ import { ResponsiveContainer, LineChart, Line, XAxis, YAxis, CartesianGrid, Tool
 //  - video export uses the same voice + emotion
 // v8 (kept): Tamil removed, chart never stops for the voice, no CE / PE tags in video, crisp MTM text, 10x speed
 
+// [replay_player v18 caption] (v18: subtitle caption on the chart + editable post caption)
 // [replay_player v17 autoflow] (v17: autoPlay + onFinish props for Replay Studio, shared exports for Equity replay)
 const SPEEDS = [1, 5, 7, 10, 20, 60];
 const DOW = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
@@ -1199,6 +1200,7 @@ const ReplayPlayer = ({ ledger, dayMtm, defaultOpen = false, embedded = false, a
   const [vQuality, setVQuality] = useState('1080p');
   const [vSound, setVSound] = useState('soft');
   const [copied, setCopied] = useState(false);
+  const [capEdit, setCapEdit] = useState({ day: '', text: '' });
   const [exp, setExp] = useState({ busy: false, pct: 0, url: '', name: '', err: '', file: null });
   const stopRef = useRef(false);
   const rootRef = useRef(null);
@@ -1438,7 +1440,7 @@ const ReplayPlayer = ({ ledger, dayMtm, defaultOpen = false, embedded = false, a
   const caption = `${sel} (${dowOf(sel)}) backtest day replay, minute by minute. Profit or loss? Watch till the end.\nBacktest result, not live trading. Not investment advice.\n${WM_SITE}\n#AlgoSay #backtest #optionstrading`;
   const copyCaption = async () => {
     try {
-      await navigator.clipboard.writeText(caption);
+      await navigator.clipboard.writeText(capEdit.day === sel ? capEdit.text : caption);
       setCopied(true);
       setTimeout(() => setCopied(false), 2000);
     } catch (e) { /* clipboard blocked */ }
@@ -1682,6 +1684,9 @@ const ReplayPlayer = ({ ledger, dayMtm, defaultOpen = false, embedded = false, a
 
             {/* MTM chart */}
             <div className={`relative mt-2 w-full rounded-lg border p-2 ${box}`} style={{ height: chartH }}>
+              {lastNarr && (
+                <div className="pointer-events-none absolute bottom-4 left-1/2 z-10 max-w-[92%] -translate-x-1/2 rounded-lg bg-slate-900/85 px-4 py-2 text-center text-[14px] font-semibold text-white shadow-lg">{lastNarr.narr}</div>
+              )}
               <ResponsiveContainer width="100%" height="100%">
                 <LineChart data={shown} margin={{ top: 8, right: 12, bottom: 0, left: 0 }}>
                   <CartesianGrid strokeDasharray="3 3" stroke={grid} />
@@ -1887,6 +1892,12 @@ const ReplayPlayer = ({ ledger, dayMtm, defaultOpen = false, embedded = false, a
                       </p>
                     )}
                     {exp.err && <p className="mt-1 text-[11px] text-rose-600">{exp.err}</p>}
+                    <textarea
+                      value={capEdit.day === sel ? capEdit.text : caption}
+                      onChange={(e) => setCapEdit({ day: sel, text: e.target.value })}
+                      rows={3}
+                      className="mt-1.5 w-full rounded-md border border-slate-200 bg-white p-2 text-[11px] text-slate-700"
+                    />
                   </>
                 )}
               </div>

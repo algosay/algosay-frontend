@@ -1,10 +1,11 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
+import { ResponsiveContainer, LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ReferenceLine } from 'recharts';
 import {
   speakText, stopSpeech, isSpeaking, voicesFor, startMusic, playSfx, pickMime,
   SLOW_FACTOR, TPL, RES_N, RES_S, RUP, amtSay, fill, absInr, VNAME, videoCount, QUALITY,
 } from './ReplayPlayer';
 
-// [replay_studio v7 equity] white screen like Day replay, period + expectancy matrix, live captions, voice, full video options.
+// [replay_studio v8 equity] white screen like Day replay, period + expectancy matrix, live captions, voice, full video options.
 // The screen preview and the exported video are drawn by the SAME canvas function (preview is shown light, the video stays dark).
 
 const SIZES = { '16:9': { w: 1920, h: 1080 }, '9:16': { w: 1080, h: 1920 }, '1:1': { w: 1080, h: 1080 } };
@@ -519,7 +520,7 @@ const capAt = (evs, pos) => {
 };
 
 // ---------- video ----------
-const record = async ({ data, narr, aspect, seconds, sound, quality, fps, lang, voiceName, withTax, onProgress, shouldStop }) => {
+const record = async ({ data, narr, aspect, seconds, sound, quality, fps, lang, voiceName, withTax, onProgress, onFrame, shouldStop }) => {
   const mime = pickMime();
   if (!mime) throw new Error('This browser cannot record video. Use the latest Chrome or Edge.');
   const dim = SIZES[aspect] || SIZES['16:9'];
@@ -634,6 +635,7 @@ const record = async ({ data, narr, aspect, seconds, sound, quality, fps, lang, 
           pv = Math.max(pv, nextPv);
           const p = (pv / playMs) * N;
           while (evI < narr.length && narr[evI].at <= p + 1e-9) { fire(narr[evI]); evI++; }
+          if (onFrame) onFrame(p);
           drawBoard(ctx, dim.w, dim.h, data, p, withTax, capAt(narr, p));
         } else if (voice && isSpeaking() && !outroFired) {
           drawBoard(ctx, dim.w, dim.h, data, N, withTax, capAt(narr, N));
@@ -658,7 +660,16 @@ const record = async ({ data, narr, aspect, seconds, sound, quality, fps, lang, 
   });
 };
 
-// ---------- component ----------
+// ---------- component (v8: real white screen like Day replay) ----------
+const Tile = ({ label, value, cls }) => (
+  <div className="min-w-0 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 shadow-sm">
+    <p className="truncate text-[9.5px] font-semibold uppercase tracking-wider text-slate-500">{label}</p>
+    <p className={`truncate text-[16px] font-semibold leading-tight tabular-nums ${cls}`}>{value}</p>
+  </div>
+);
+const tone = (v) => (v > 0 ? 'text-emerald-600' : v < 0 ? 'text-rose-600' : 'text-slate-500');
+const mm = (d) => `${MONTHS[Number(d.slice(5, 7)) - 1]} ${d.slice(2, 4)}`;
+
 const EquityReplay = ({ result, autoPlay = false }) => {
   const [withTax, setWithTax] = useState(true);
   const [aspect, setAspect] = useState('16:9');
@@ -676,7 +687,7 @@ const EquityReplay = ({ result, autoPlay = false }) => {
   const [playing, setPlaying] = useState(false);
   const [exp, setExp] = useState({ busy: false, pct: 0, url: '', name: '', err: '', file: null });
   const [copied, setCopied] = useState(false);
-  const canvasRef = useRef(null);
+  const [capText, setCapText] = useState(null);
   const stopRef = useRef(false);
   const narrRef = useRef([]);
   const voiceOnRef = useRef(false);
@@ -690,24 +701,42 @@ const EquityReplay = ({ result, autoPlay = false }) => {
   narrRef.current = narr;
   voiceOnRef.current = voiceOn;
   const shownNarr = useMemo(() => narr.filter((e) => e.at <= pos + 1e-9), [narr, pos]);
+  const lastNarr = shownNarr.length ? shownNarr[shownNarr.length - 1] : null;
 
-  useEffect(() => { setPos(0); setPlaying(false); stopSpeech(); spokenRef.current = 0; }, [result]);
+  const first = n ? data.rows[0].d : '';
+  const lastD = n ? data.rows[n - 1].d : '';
+  const upto = Math.min(n, Math.ceil(pos));
+  const zero = { d: first, eq: 0, pnl: 0, trades: 0, win: 0, loss: 0, winPct: 0, pf: null, avg: 0, maxDd: 0, best: 0, worst: 0, maxStreak: 0, recovery: null, exp: 0, expR: null };
+  const r = upto > 0 ? data.rows[upto - 1] : zero;
 
-  // studio flow: start by itself after the Day replay finished
+  const rowsI = useMemo(() => [{ i: 0, d: first, eq: 0, dd: 0 }].concat(data.rows.map((x, k) => ({ ...x, i: k + 1 }))), [data, first]);
+  const shown = useMemo(() => rowsI.filter((x) => x.i <= upto), [rowsI, upto]);
+  const [eqLo, eqHi] = useMemo(() => {
+    let lo = 0;
+    let hi = 0;
+    rowsI.forEach((x) => { lo = Math.min(lo, x.eq); hi = Math.max(hi, x.eq); });
+    const pad = Math.max(1, (hi - lo) * 0.08);
+    return [lo - pad, hi + pad];
+  }, [rowsI]);
+  const ddLo = useMemo(() => Math.min(-1, ...rowsI.map((x) => x.dd)) * 1.08, [rowsI]);
+  const { years, sums, maxM } = useMemo(() => {
+    const ys = [...new Set(data.rows.map((x) => x.d.slice(0, 4)))];
+    const s = {};
+    for (let k = 0; k < upto; k++) {
+      const key = data.rows[k].d.slice(0, 7);
+      s[key] = (s[key] || 0) + data.rows[k].pnl;
+    }
+    return { years: ys, sums: s, maxM: Math.max(1, ...Object.values(s).map(Math.abs)) };
+  }, [data, upto]);
+
+  useEffect(() => { setPos(0); setPlaying(false); stopSpeech(); spokenRef.current = 0; setCapText(null); }, [result]);
+
+  // studio flow: starts by itself only after the Day replay finished
   useEffect(() => {
     if (!autoPlay || autoUsed.current || !n) return undefined;
     const id = setTimeout(() => { autoUsed.current = true; setPos(0); spokenRef.current = 0; setPlaying(true); }, 600);
     return () => clearTimeout(id);
   }, [autoPlay, n]);
-
-  useEffect(() => {
-    const c = canvasRef.current;
-    if (!c || !n) return;
-    const { w, h } = SIZES[aspect];
-    if (c.width !== w) c.width = w;
-    if (c.height !== h) c.height = h;
-    drawBoard(c.getContext('2d'), w, h, data, Math.min(pos, n), withTax, capAt(narr, pos));
-  }, [data, pos, aspect, withTax, n, narr]);
 
   useEffect(() => {
     if (!playing) return undefined;
@@ -758,7 +787,6 @@ const EquityReplay = ({ result, autoPlay = false }) => {
   }, [shownNarr.length, voiceOn, playing]);
   useEffect(() => { if (!voiceOn) stopSpeech(); }, [voiceOn]);
 
-  // stop a running recording / voice if the panel is closed
   useEffect(() => {
     stopRef.current = false;
     return () => { stopRef.current = true; stopSpeech(); };
@@ -806,6 +834,7 @@ const EquityReplay = ({ result, autoPlay = false }) => {
       const out = await record({
         data, narr: vNarr, aspect, seconds, sound, quality, fps, lang, voiceName, withTax,
         onProgress: (pct) => setExp((x) => (x.pct === pct ? x : { ...x, pct })),
+        onFrame: (p) => setPos(p), // the screen follows the recording
         shouldStop: () => stopRef.current,
       });
       setExp({ busy: false, pct: 100, url: out.url, name: out.name, err: '', file: out.file });
@@ -815,12 +844,11 @@ const EquityReplay = ({ result, autoPlay = false }) => {
     }
   };
 
-  const first = data.rows[0].d;
-  const lastD = data.rows[n - 1].d;
   const caption = `${n} trading days backtest replay (${nice(first)} to ${nice(lastD)}, ${spanText(first, lastD)}). Profit or loss? Watch till the end.\nBacktest, not live trading. Not investment advice.\nalgosay.com\n#AlgoSay #backtest #optionstrading`;
+  const capValue = capText === null ? caption : capText;
   const copyCaption = async () => {
     try {
-      await navigator.clipboard.writeText(caption);
+      await navigator.clipboard.writeText(capValue);
       setCopied(true);
       setTimeout(() => setCopied(false), 2000);
     } catch (e) { /* clipboard blocked */ }
@@ -828,102 +856,164 @@ const EquityReplay = ({ result, autoPlay = false }) => {
   const canShare = typeof navigator !== 'undefined' && !!navigator.canShare && !!exp.file && navigator.canShare({ files: [exp.file] });
   const shareVideo = async () => {
     if (!exp.file || !navigator.share) return;
-    try { await navigator.share({ files: [exp.file], title: 'AlgoSay equity replay', text: caption }); } catch (e) { /* cancelled */ }
+    try { await navigator.share({ files: [exp.file], title: 'AlgoSay equity replay', text: capValue }); } catch (e) { /* cancelled */ }
   };
 
-  const btn = 'rounded-md border border-slate-200 bg-white px-3 py-1.5 text-[11.5px] font-semibold text-slate-700 transition-colors hover:bg-slate-50 disabled:opacity-50';
-  const on = 'rounded-md border border-indigo-600 bg-indigo-600 px-3 py-1.5 text-[11.5px] font-semibold text-white disabled:opacity-50';
-  const sel = 'rounded-md border border-slate-200 bg-white px-2 py-1.5 text-[11.5px] font-semibold text-slate-700';
-  const bar = 'flex flex-wrap items-center gap-1.5 rounded-xl border border-slate-200 bg-white p-2 shadow-sm';
-  const lbl = 'text-[10px] font-semibold uppercase tracking-wider text-slate-400';
-  const { w, h } = SIZES[aspect];
+  const btn = 'rounded-md border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 transition-colors hover:bg-slate-50 disabled:opacity-50';
+  const chipOn = 'rounded-md border border-indigo-500 bg-indigo-500/10 px-2.5 py-1 text-[11px] font-semibold text-indigo-600 disabled:opacity-50';
+  const sel = 'rounded-md border border-slate-200 bg-white px-2 py-1 text-[11px] font-semibold text-slate-700';
+  const box = 'rounded-lg border border-slate-200 bg-slate-50/40';
+  const sep = <span className="mx-0.5 hidden h-5 w-px bg-slate-200 sm:inline-block" />;
+  const tick = { fontSize: 10, fill: '#64748b' };
+  const tipStyle = { fontSize: 11, borderRadius: 8, border: '1px solid #e2e8f0', boxShadow: '0 4px 12px rgba(15,27,45,0.08)' };
+  const up = r.eq >= 0;
   const hasVoice = voiceList.length > 0;
+  const tickLbl = (i) => { const x = rowsI[Math.min(n, Math.max(0, Math.round(i)))]; return x ? mm(x.d) : ''; };
 
   return (
-    <div className="flex flex-col gap-2 text-slate-800">
-      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 rounded-xl border border-slate-200 bg-white px-3 py-2 shadow-sm">
-        <span className={lbl}>Period</span>
-        <span className="text-[13px] font-bold text-[#0F1B2D]">{nice(first)} to {nice(lastD)}</span>
-        <span className="text-[11.5px] text-slate-500">{spanText(first, lastD)} | {n} trading days</span>
-        <span className="ml-auto text-[10.5px] text-slate-400">Keys: Space play/pause | Left/Right 1 day (Shift = 5)</span>
-      </div>
+    <div className="flex min-h-full flex-col gap-2 bg-white text-slate-800">
+      <div className="h-[3px] w-full bg-gradient-to-r from-emerald-400 via-sky-500 to-indigo-500" />
 
-      <div className={bar}>
-        <button type="button" disabled={exp.busy} className={playing ? on : btn} onClick={togglePlay}>
+      {/* toolbar */}
+      <div className="flex flex-wrap items-center gap-1.5">
+        <button type="button" disabled={exp.busy} className={playing ? chipOn : btn} onClick={togglePlay}>
           {playing ? '\u275A\u275A Pause' : '\u25B6 Play'}
         </button>
         <button type="button" disabled={exp.busy} className={btn} onClick={() => { setPlaying(false); stopSpeech(); spokenRef.current = 0; setPos(0); }}>{'\u21BA Reset'}</button>
         <button type="button" disabled={exp.busy} className={btn} onClick={() => { setPlaying(false); stopSpeech(); setPos(n); }}>End {'\u00BB'}</button>
-        <span className="mx-1 hidden h-5 w-px bg-slate-200 sm:inline-block" />
+        {sep}
         {SPEEDS.map((s) => (
-          <button key={s} type="button" disabled={exp.busy} className={speed === s ? on : btn} onClick={() => setSpeed(s)}>{s}x</button>
+          <button key={s} type="button" disabled={exp.busy} className={speed === s ? chipOn : btn} onClick={() => setSpeed(s)}>{s}x</button>
         ))}
         <select className={sel} value={seconds} disabled={exp.busy} onChange={(e) => setSeconds(Number(e.target.value))}>
           {SECS.map((s) => <option key={s} value={s}>{s} sec replay</option>)}
         </select>
-        <select className={sel} value={aspect} disabled={exp.busy} onChange={(e) => setAspect(e.target.value)}>
-          <option value="16:9">16:9 (YouTube / X)</option>
-          <option value="9:16">9:16 (Reels / Shorts)</option>
-          <option value="1:1">1:1 (Square)</option>
-        </select>
-        <button type="button" disabled={exp.busy} className={withTax ? on : btn} onClick={() => setWithTax(true)}>Net</button>
-        <button type="button" disabled={exp.busy} className={!withTax ? on : btn} onClick={() => setWithTax(false)}>Gross</button>
+        {sep}
+        <button type="button" disabled={exp.busy} className={withTax ? chipOn : btn} onClick={() => setWithTax(true)}>Net</button>
+        <button type="button" disabled={exp.busy} className={!withTax ? chipOn : btn} onClick={() => setWithTax(false)}>Gross</button>
+        <div className="ml-auto flex items-center gap-2 rounded-md border border-slate-200 bg-slate-50 px-2.5 py-1">
+          <span className="text-[9px] font-semibold uppercase tracking-wider text-slate-400">
+            {exp.busy ? 'Recording' : pos >= n ? 'Replay closed' : playing ? 'Playing' : 'Paused'}
+          </span>
+          <span className="text-[12px] font-semibold tabular-nums text-slate-800">{nice(r.d)}</span>
+          <span className="text-[10.5px] text-slate-500">Day {upto} / {n}</span>
+        </div>
       </div>
 
-      <div className={bar}>
-        <span className={lbl}>Captions</span>
-        <button type="button" className={lang === 'en' ? on : btn} onClick={() => setLang('en')}>EN</button>
-        <button type="button" className={lang === 'hi' ? on : btn} onClick={() => setLang('hi')}>HI</button>
-        <button type="button" className={voiceOn ? on : btn} onClick={() => setVoiceOn((v) => !v)}>{voiceOn ? 'Voice ON' : 'Voice OFF'}</button>
-        <select className={`${sel} max-w-[220px]`} value={voiceName} onChange={(e) => setVoiceName(e.target.value)} title="Choose the voice (Indian voices first)">
+      {/* period */}
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5">
+        <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">Period</span>
+        <span className="text-[13px] font-bold text-[#0F1B2D]">{nice(first)} to {nice(lastD)}</span>
+        <span className="text-[11.5px] text-slate-500">{spanText(first, lastD)} | {n} trading days</span>
+        <span className="ml-auto text-[10px] text-slate-400">Keys: Space play/pause | Left/Right 1 day (Shift = 5)</span>
+      </div>
+
+      {/* tiles incl. expectancy */}
+      <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4 lg:grid-cols-7">
+        <Tile label={`Total P&L (${withTax ? 'net' : 'gross'})`} value={money(r.eq)} cls={tone(r.eq)} />
+        <Tile label="This day" value={money(r.pnl)} cls={tone(r.pnl)} />
+        <Tile label="Win days %" value={`${r.winPct.toFixed(1)}%`} cls="text-slate-700" />
+        <Tile label="Profit / loss days" value={`${r.win} / ${r.loss}`} cls="text-slate-700" />
+        <Tile label="Profit factor (days)" value={r.pf === null ? '-' : r.pf.toFixed(2)} cls="text-slate-700" />
+        <Tile label="Avg per day" value={money(r.avg)} cls={tone(r.avg)} />
+        <Tile label="Trades" value={r.trades.toLocaleString('en-IN')} cls="text-slate-700" />
+        <Tile label="Expectancy / trade" value={money(r.exp)} cls={tone(r.exp)} />
+        <Tile label="Expectancy (R)" value={r.expR === null ? '-' : `${r.expR.toFixed(2)}R`} cls={tone(r.exp)} />
+        <Tile label={data.intraday ? 'Max DD (intraday)' : 'Max DD (day close)'} value={money(r.maxDd)} cls={tone(r.maxDd)} />
+        <Tile label="Best day" value={money(r.best)} cls={tone(r.best)} />
+        <Tile label="Worst day" value={money(r.worst)} cls={tone(r.worst)} />
+        <Tile label="Losing streak" value={`${r.maxStreak} days`} cls="text-slate-700" />
+        <Tile label="Return / max DD" value={r.recovery === null ? '-' : r.recovery.toFixed(2)} cls="text-slate-700" />
+      </div>
+
+      {/* live narration + voice */}
+      <div
+        className="flex flex-wrap items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5"
+        style={{ borderLeft: '4px solid ' + (lastNarr ? (lastNarr.pnl >= 0 ? '#10b981' : '#f43f5e') : '#cbd5e1') }}
+      >
+        <span className="text-[11px] font-semibold tabular-nums text-slate-500">{lastNarr ? 'Day ' + Math.round(lastNarr.at) : 'Day ' + upto}</span>
+        <p className="min-w-0 flex-1 break-words text-[11.5px] font-medium text-slate-800">
+          {lastNarr ? lastNarr.narr : 'Press Play - live comments will appear here.'}
+        </p>
+        <button type="button" onClick={() => setLang('en')} className={lang === 'en' ? chipOn : btn}>EN</button>
+        <button type="button" onClick={() => setLang('hi')} className={lang === 'hi' ? chipOn : btn}>HI</button>
+        <button type="button" onClick={() => setVoiceOn((v) => !v)} className={voiceOn ? chipOn : btn}>{voiceOn ? 'Voice ON' : 'Voice OFF'}</button>
+        <select className={`${sel} max-w-[200px]`} value={voiceName} onChange={(e) => setVoiceName(e.target.value)} title="Choose the voice (Indian voices first)">
           <option value="">{lang === 'en' ? 'Auto (Indian English, male)' : 'Auto (Hindi, male)'}</option>
           {voiceList.map((v) => <option key={v.name + v.lang} value={v.name}>{v.name} ({v.lang})</option>)}
         </select>
-        {voiceOn && !hasVoice && <span className="text-[10.5px] text-amber-600">No {VNAME[lang]} voice found. Try Microsoft Edge.</span>}
-        {voiceOn && hasVoice && <span className="text-[10.5px] text-slate-400">The chart slows down while a caption is spoken.</span>}
       </div>
+      {voiceOn && !hasVoice && <p className="text-[10px] text-amber-600">No {VNAME[lang]} voice found in this browser. Try Microsoft Edge.</p>}
+      {voiceOn && hasVoice && <p className="text-[10px] text-slate-400">Hybrid sync: the chart slows down while a comment is spoken.</p>}
 
-      <div className={bar}>
-        <span className={lbl}>Video</span>
-        <select className={sel} value={quality} disabled={exp.busy} onChange={(e) => setQuality(e.target.value)}>
-          <option value="1080p">Full HD 1080p</option>
-          <option value="1440p">2K 1440p (sharper)</option>
-          <option value="2160p">4K 2160p (heavy)</option>
-        </select>
-        <select className={sel} value={fps} disabled={exp.busy} onChange={(e) => setFps(Number(e.target.value))}>
-          <option value={30}>30 fps (standard)</option>
-          <option value={60}>60 fps (extra smooth)</option>
-        </select>
-        <select className={sel} value={sound} disabled={exp.busy} onChange={(e) => setSound(e.target.value)}>
-          <option value="none">No sound (silent video)</option>
-          <option value="soft">Soft music + effects</option>
-          <option value="voice">Soft music + effects + voice-over ({VNAME[lang]})</option>
-          <option value="vonly">Voice-over only, no music ({VNAME[lang]})</option>
-        </select>
-        <div className="ml-auto flex flex-wrap items-center gap-1.5">
-          <button type="button" className={on} disabled={exp.busy} onClick={exportVideo}>{exp.busy ? `Recording ${exp.pct}%` : 'Record video'}</button>
-          {exp.busy && <button type="button" className={btn} onClick={() => { stopRef.current = true; }}>Cancel</button>}
-          {exp.url && !exp.busy && <a className={on} href={exp.url} download={exp.name}>Download {exp.name}</a>}
-          {canShare && !exp.busy && <button type="button" className={btn} onClick={shareVideo}>Share</button>}
-          <button type="button" className={btn} onClick={copyCaption}>{copied ? 'Caption copied' : 'Copy caption'}</button>
-        </div>
+      {/* equity chart with caption overlay */}
+      <div className={`relative w-full p-2 ${box}`} style={{ height: 'max(300px, calc(100vh - 560px))' }}>
+        {lastNarr && (
+          <div className="pointer-events-none absolute bottom-4 left-1/2 z-10 max-w-[92%] -translate-x-1/2 rounded-lg bg-slate-900/85 px-4 py-2 text-center text-[14px] font-semibold text-white shadow-lg">{lastNarr.narr}</div>
+        )}
+        <ResponsiveContainer width="100%" height="100%">
+          <LineChart data={shown} margin={{ top: 8, right: 12, bottom: 0, left: 0 }}>
+            <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
+            <XAxis dataKey="i" type="number" domain={[0, n]} allowDecimals={false} tickCount={7} tickFormatter={tickLbl} tick={tick} />
+            <YAxis domain={[eqLo, eqHi]} allowDataOverflow tick={tick} width={56} tickFormatter={short} />
+            <Tooltip formatter={(v) => [money(v), 'Equity']} labelFormatter={(i) => (rowsI[i] ? nice(rowsI[i].d) : '')} contentStyle={tipStyle} />
+            <ReferenceLine y={0} stroke="#94a3b8" />
+            <Line type="linear" dataKey="eq" stroke={up ? '#10b981' : '#f43f5e'} strokeWidth={2} dot={false} isAnimationActive={false} />
+          </LineChart>
+        </ResponsiveContainer>
       </div>
-      {exp.busy && <p className="text-[11px] text-amber-600">Keep this tab in front until recording finishes.</p>}
-      {(sound === 'voice' || sound === 'vonly') && !exp.busy && (
-        <p className="text-[10.5px] text-slate-400">Voice-over: when you press Record, the browser asks to share this tab. Choose &quot;This Tab&quot; and tick &quot;Share tab audio&quot;. Keep speakers on.</p>
-      )}
-      {exp.err && <p className="text-[11px] text-rose-600">{exp.err}</p>}
 
       <input type="range" className="w-full accent-indigo-500" min={0} max={n} step={1} value={Math.floor(pos)} disabled={exp.busy} onChange={(e) => { setPlaying(false); stopSpeech(); setPos(Number(e.target.value)); }} />
-      <div className="flex justify-center">
-        <canvas
-          ref={canvasRef}
-          className="rounded-xl shadow-lg"
-          style={{ maxWidth: '100%', maxHeight: 'calc(100vh - 330px)', aspectRatio: `${w} / ${h}`, filter: 'invert(1) hue-rotate(180deg)', border: '1px solid #e2e8f0' }}
-        />
+
+      {/* drawdown + monthly grid */}
+      <div className="grid gap-2 lg:grid-cols-2">
+        <div className={`p-2 ${box}`} style={{ height: 190 }}>
+          <p className="mb-0.5 text-[10.5px] font-semibold text-slate-500">Drawdown (day close)</p>
+          <ResponsiveContainer width="100%" height="88%">
+            <LineChart data={shown} margin={{ top: 4, right: 12, bottom: 0, left: 0 }}>
+              <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
+              <XAxis dataKey="i" type="number" domain={[0, n]} allowDecimals={false} tickCount={6} tickFormatter={tickLbl} tick={tick} />
+              <YAxis domain={[ddLo, 0]} allowDataOverflow tick={tick} width={56} tickFormatter={short} />
+              <Tooltip formatter={(v) => [money(v), 'Drawdown']} labelFormatter={(i) => (rowsI[i] ? nice(rowsI[i].d) : '')} contentStyle={tipStyle} />
+              <Line type="linear" dataKey="dd" stroke="#f43f5e" strokeWidth={1.75} dot={false} isAnimationActive={false} />
+            </LineChart>
+          </ResponsiveContainer>
+        </div>
+        <div className={`overflow-auto p-2 ${box}`} style={{ maxHeight: 190 }}>
+          <p className="mb-1 text-[10.5px] font-semibold text-slate-500">Monthly P&amp;L</p>
+          <table className="w-full border-collapse text-center text-[10.5px]">
+            <thead>
+              <tr>
+                <th />
+                {MONTHS.map((m) => <th key={m} className="px-1 py-0.5 font-semibold text-slate-400">{m}</th>)}
+              </tr>
+            </thead>
+            <tbody>
+              {years.map((yr) => (
+                <tr key={yr}>
+                  <td className="px-1 py-0.5 text-left font-semibold text-slate-600">{yr}</td>
+                  {MONTHS.map((_, i) => {
+                    const v = sums[`${yr}-${String(i + 1).padStart(2, '0')}`];
+                    const a = v === undefined ? 0 : 0.12 + 0.4 * (Math.abs(v) / maxM);
+                    return (
+                      <td
+                        key={i}
+                        className="px-1 py-0.5 font-semibold tabular-nums"
+                        style={{ background: v === undefined ? '#f8fafc' : v >= 0 ? `rgba(16,185,129,${a})` : `rgba(244,63,94,${a})`, color: v === undefined ? '#cbd5e1' : v >= 0 ? '#065f46' : '#9f1239' }}
+                      >
+                        {v === undefined ? '-' : short(v)}
+                      </td>
+                    );
+                  })}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
       </div>
 
-      <div className="rounded-xl border border-slate-200 bg-white p-2 shadow-sm">
+      {/* key moments */}
+      <div className={`p-2 ${box}`}>
         <div className="mb-1 flex items-center justify-between gap-2">
           <p className="text-[10.5px] font-semibold text-slate-500">Key moments (click to jump)</p>
           <button type="button" className={btn} onClick={() => setShowTL((v) => !v)}>{showTL ? 'Hide timeline' : 'Show timeline'}</button>
@@ -945,6 +1035,51 @@ const EquityReplay = ({ result, autoPlay = false }) => {
             ))}
           </div>
         ))}
+      </div>
+
+      {/* video export */}
+      <div className={`p-2.5 ${box}`}>
+        <p className="text-[10.5px] font-semibold text-slate-500">Export HD video (AlgoSay watermark) - YouTube / X / Instagram / WhatsApp</p>
+        <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+          <select className={sel} value={aspect} disabled={exp.busy} onChange={(e) => setAspect(e.target.value)}>
+            <option value="16:9">16:9 - landscape (YouTube / X)</option>
+            <option value="9:16">9:16 - portrait (Reels / Shorts)</option>
+            <option value="1:1">1:1 - square (Instagram / X)</option>
+          </select>
+          <select className={sel} value={quality} disabled={exp.busy} onChange={(e) => setQuality(e.target.value)}>
+            <option value="1080p">Full HD 1080p</option>
+            <option value="1440p">2K 1440p (sharper)</option>
+            <option value="2160p">4K 2160p (heavy)</option>
+          </select>
+          <select className={sel} value={fps} disabled={exp.busy} onChange={(e) => setFps(Number(e.target.value))}>
+            <option value={30}>30 fps (standard)</option>
+            <option value={60}>60 fps (extra smooth)</option>
+          </select>
+          <select className={sel} value={sound} disabled={exp.busy} onChange={(e) => setSound(e.target.value)}>
+            <option value="none">No sound (silent video)</option>
+            <option value="soft">Soft music + effects</option>
+            <option value="voice">Soft music + effects + voice-over ({VNAME[lang]})</option>
+            <option value="vonly">Voice-over only, no music ({VNAME[lang]})</option>
+          </select>
+          <button type="button" className={exp.busy ? chipOn : btn} disabled={exp.busy} onClick={exportVideo}>{exp.busy ? `Recording ${exp.pct}%` : 'Record video'}</button>
+          {exp.busy && <button type="button" className={btn} onClick={() => { stopRef.current = true; }}>Cancel</button>}
+          <button type="button" className={btn} onClick={copyCaption}>{copied ? 'Caption copied' : 'Copy caption'}</button>
+          {exp.url && !exp.busy && <a className={chipOn} href={exp.url} download={exp.name}>Download {exp.name}</a>}
+          {canShare && !exp.busy && <button type="button" className={btn} onClick={shareVideo}>Share</button>}
+        </div>
+        <textarea
+          value={capValue}
+          onChange={(e) => setCapText(e.target.value)}
+          rows={3}
+          className="mt-1.5 w-full rounded-md border border-slate-200 bg-white p-2 text-[11px] text-slate-700"
+        />
+        <p className="mt-1 text-[9.5px] text-slate-400">
+          Keep this tab in front while recording. The screen plays along with the recording. 1440p / 4K need a good PC.
+        </p>
+        {(sound === 'voice' || sound === 'vonly') && (
+          <p className="mt-0.5 text-[9.5px] text-slate-400">Voice-over: the browser asks to share this tab. Choose &quot;This Tab&quot; and tick &quot;Share tab audio&quot;.</p>
+        )}
+        {exp.err && <p className="mt-1 text-[11px] text-rose-600">{exp.err}</p>}
       </div>
     </div>
   );
