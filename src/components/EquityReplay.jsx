@@ -96,6 +96,10 @@ export const buildDays = (result, withTax) => {
   let tl = 0;
   let tgp = 0;
   let tgl = 0;
+  // [edge_margin_tiles v1] margin from the result + running sums for day-basis Sharpe
+  const marginV = num(result?.Estimated_Margin) || num(result?.Strategy_Stats?.Estimated_Margin_Used) || num(result?.Strategy_Stats?.estimated_margin) || num(result?.Strategy_Stats?.Estimated_Margin) || 0;
+  let sP = 0;
+  let sQ = 0;
   const rows = dates.map((d, i) => {
     const day = byDay[d];
     const pnl = day.pnl;
@@ -118,6 +122,24 @@ export const buildDays = (result, withTax) => {
     const avgW = tw ? tgp / tw : 0;
     const avgL = tl ? tgl / tl : 0;
     const exp = trades ? (tw / trades) * avgW - (tl / trades) * avgL : 0;
+    // [edge_margin_tiles v1] MDD edge score (0-100), same weights as Portfolio view, day basis
+    sP += pnl;
+    sQ += pnl * pnl;
+    const nD = i + 1;
+    const mean = sP / nD;
+    const sdv = nD > 1 ? Math.sqrt(Math.max(0, (sQ - nD * mean * mean) / (nD - 1))) : 0;
+    const sharpe = sdv > 0 ? (mean / sdv) * Math.sqrt(252) : null;
+    const recE = worstDd < 0 ? eq / Math.abs(worstDd) : null;
+    const pfE = gl > 0 ? gp / gl : null;
+    const expE = avgL > 0 ? exp / avgL : null;
+    const c01 = (x) => Math.max(0, Math.min(1, x));
+    const edgeV = Math.round(
+      30 * (recE === null ? (eq > 0 ? 1 : 0) : c01(recE / 5)) +
+      25 * (pfE === null ? (win > 0 ? 1 : 0) : c01((pfE - 1) / 2)) +
+      20 * c01(win / nD) +
+      15 * (expE === null ? (eq > 0 ? 1 : 0) : c01(expE)) +
+      10 * (sharpe === null ? 0 : c01(sharpe / 4))
+    );
     return {
       d, pnl, eq, dd, trades, win, loss, best, worst: worstDay, maxStreak,
       maxDd: worstDd,
@@ -127,6 +149,8 @@ export const buildDays = (result, withTax) => {
       recovery: worstDd < 0 ? eq / Math.abs(worstDd) : null,
       exp,
       expR: avgL > 0 ? exp / avgL : null,
+      edge: edgeV,
+      margin: marginV,
     };
   });
   return { rows, intraday };
@@ -181,6 +205,8 @@ const metricList = (r, intraday) => [
   ['WORST DAY', money(r.worst), colorOf(r.worst)],
   ['LOSING STREAK', `${r.maxStreak} days`, '#e2e8f0'],
   ['RETURN / MAX DD', r.recovery === null ? '-' : r.recovery.toFixed(2), '#e2e8f0'],
+  ['MDD EDGE SCORE', r.edge === null ? '-' : `${r.edge} / 100`, r.edge === null ? '#e2e8f0' : r.edge >= 60 ? GREEN : r.edge < 40 ? RED : '#e2e8f0'],
+  ['EST. MARGIN', r.margin > 0 ? RS + Math.round(r.margin).toLocaleString('en-IN') : '-', '#e2e8f0'],
 ];
 
 const drawMetrics = (ctx, list, x, y, w, cols, h) => {
@@ -326,7 +352,7 @@ const drawBoard = (ctx, W, H, data, pos, withTax, cap) => {
   const tall = H > W;
   const P = 48;
   const upto = Math.max(1, Math.min(n, Math.ceil(pos)));
-  const r = pos > 0 ? rows[upto - 1] : { ...rows[0], eq: 0, pnl: 0, trades: 0, win: 0, loss: 0, winPct: 0, pf: null, avg: 0, maxDd: 0, best: 0, worst: 0, maxStreak: 0, recovery: null, exp: 0, expR: null };
+  const r = pos > 0 ? rows[upto - 1] : { ...rows[0], edge: null, eq: 0, pnl: 0, trades: 0, win: 0, loss: 0, winPct: 0, pf: null, avg: 0, maxDd: 0, best: 0, worst: 0, maxStreak: 0, recovery: null, exp: 0, expR: null };
   background(ctx, W, H);
   ctx.fillStyle = GREEN;
   ctx.fillRect(0, 0, W * (pos / n), 8);
@@ -353,8 +379,9 @@ const drawBoard = (ctx, W, H, data, pos, withTax, cap) => {
   const capY = H - 60 - capH;
   const up = pos > 0 ? upto : 0;
   if (wide) {
-    drawMetrics(ctx, list, P, 256, W2, 6, 76);
-    const top = 256 + 2 * 86 + 6;
+    const mcols = 7;
+    drawMetrics(ctx, list, P, 256, W2, mcols, 76);
+    const top = 256 + Math.ceil(list.length / mcols) * 86 + 6;
     const lw = Math.round(W2 * 0.63);
     const avail = capY - 10 - top;
     const eqH = Math.round(avail * 0.7);
@@ -393,7 +420,7 @@ const drawIntro = (ctx, W, H, rows, withTax) => {
   text(ctx, 'BACKTEST EQUITY REPLAY', cx, cy - 90, 30, GREY, 700, 'center');
   text(ctx, `${rows.length} trading days`, cx, cy + 20, 72, '#ffffff', 800, 'center');
   text(ctx, `${nice(a)}  to  ${nice(b)}`, cx, cy + 96, 32, '#cbd5e1', 600, 'center', W - 80);
-  text(ctx, `Period: ${spanText(a, b)}`, cx, cy + 146, 26, GREY, 600, 'center', W - 80);
+  text(ctx, `Period: ${spanText(a, b)}` + (rows[0].margin > 0 ? `  |  Est. margin: ${RS}${Math.round(rows[0].margin).toLocaleString('en-IN')}` : ''), cx, cy + 146, 26, GREY, 600, 'center', W - 80);
   text(ctx, 'Profit or Loss?', cx, cy + 235, 60, '#ffffff', 800, 'center');
   text(ctx, 'Watch till the end', cx, cy + 300, 34, GREEN, 700, 'center');
   drawFooter(ctx, W, H, withTax);
@@ -706,7 +733,7 @@ const EquityReplay = ({ result, autoPlay = false }) => {
   const first = n ? data.rows[0].d : '';
   const lastD = n ? data.rows[n - 1].d : '';
   const upto = Math.min(n, Math.ceil(pos));
-  const zero = { d: first, eq: 0, pnl: 0, trades: 0, win: 0, loss: 0, winPct: 0, pf: null, avg: 0, maxDd: 0, best: 0, worst: 0, maxStreak: 0, recovery: null, exp: 0, expR: null };
+  const zero = { d: first, edge: null, margin: n ? data.rows[0].margin : 0, eq: 0, pnl: 0, trades: 0, win: 0, loss: 0, winPct: 0, pf: null, avg: 0, maxDd: 0, best: 0, worst: 0, maxStreak: 0, recovery: null, exp: 0, expR: null };
   const r = upto > 0 ? data.rows[upto - 1] : zero;
 
   const rowsI = useMemo(() => [{ i: 0, d: first, eq: 0, dd: 0 }].concat(data.rows.map((x, k) => ({ ...x, i: k + 1 }))), [data, first]);
@@ -909,7 +936,7 @@ const EquityReplay = ({ result, autoPlay = false }) => {
       </div>
 
       {/* tiles incl. expectancy */}
-      <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4 lg:grid-cols-7">
+      <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4 lg:grid-cols-8">
         <Tile label={`Total P&L (${withTax ? 'net' : 'gross'})`} value={money(r.eq)} cls={tone(r.eq)} />
         <Tile label="This day" value={money(r.pnl)} cls={tone(r.pnl)} />
         <Tile label="Win days %" value={`${r.winPct.toFixed(1)}%`} cls="text-slate-700" />
@@ -924,6 +951,8 @@ const EquityReplay = ({ result, autoPlay = false }) => {
         <Tile label="Worst day" value={money(r.worst)} cls={tone(r.worst)} />
         <Tile label="Losing streak" value={`${r.maxStreak} days`} cls="text-slate-700" />
         <Tile label="Return / max DD" value={r.recovery === null ? '-' : r.recovery.toFixed(2)} cls="text-slate-700" />
+        <Tile label="MDD edge score" value={r.edge === null ? '-' : `${r.edge} / 100`} cls={r.edge === null ? 'text-slate-700' : r.edge >= 60 ? 'text-emerald-600' : r.edge < 40 ? 'text-rose-600' : 'text-slate-700'} />
+        <Tile label="Est. margin" value={r.margin > 0 ? RS + Math.round(r.margin).toLocaleString('en-IN') : '-'} cls="text-slate-700" />
       </div>
 
       {/* live narration + voice */}
