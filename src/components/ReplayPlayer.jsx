@@ -1,6 +1,7 @@
 import React, { useState, useMemo, useEffect, useRef } from 'react';
 import { ResponsiveContainer, LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ReferenceLine, ReferenceDot } from 'recharts';
 
+// [replay_player v16] (v16: video hook on the intro card, call-to-action on the end card, clearer disclaimer, reel-ready defaults in the sheet, copy caption button)
 // [replay_player v15] (v15: embedded prop for the full-screen sheet - no duplicate title, taller chart, bigger numbers, export closed by default)
 // [replay_player v14] (v14: no order comments - only profit / loss special moments; closing profit / loss + 'See you tomorrow' is a real comment at the last minute (screen + voice); flat-line check under the chart)
 // [replay_player v13] (v13: HYBRID sync - chart slows while a comment is spoken so every comment completes in sync with the chart, at any speed and any number of trades; chart stops exactly at each comment minute; closing line plays after the last comment, nothing is cut; same in video export)
@@ -904,7 +905,13 @@ const drawFrame = (ctx, W, H, o, m, outroT, introT = -1) => {
     ctx.fillText(`${o.day} (${o.dow})`, 0, 66);
     ctx.fillStyle = '#64748b';
     ctx.font = vfont(26, 500);
-    ctx.fillText('Minute-by-minute MTM | before charges', 0, 124);
+    ctx.fillText('Backtest | minute-by-minute MTM | before charges', 0, 124);
+    ctx.fillStyle = '#ffffff';
+    ctx.font = vfont(68, 800);
+    ctx.fillText('Profit or Loss?', 0, 224);
+    ctx.fillStyle = '#34d399';
+    ctx.font = vfont(34, 700);
+    ctx.fillText('Watch till the end', 0, 292);
     ctx.restore();
     ctx.globalAlpha = 1;
   }
@@ -942,6 +949,9 @@ const drawFrame = (ctx, W, H, o, m, outroT, introT = -1) => {
     ctx.fillStyle = sgn(curV);
     ctx.font = vfont(34, 700);
     ctx.fillText('See you tomorrow!', W / 2, H / 2 + 350);
+    ctx.fillStyle = '#ffffff';
+    ctx.font = vfont(30, 700);
+    ctx.fillText(`Replay your own strategy: ${WM_SITE}`, W / 2, H / 2 + 405);
     ctx.globalAlpha = 1;
   }
 
@@ -957,7 +967,7 @@ const drawFrame = (ctx, W, H, o, m, outroT, introT = -1) => {
   ctx.textAlign = 'left';
   ctx.fillStyle = '#64748b';
   ctx.font = vfont(18, 500);
-  ctx.fillText(wide ? 'Backtest result. Past performance is not a guarantee. MTM before charges.' : 'Backtest | MTM before charges', P, H - 36);
+  ctx.fillText(wide ? 'Backtest result, not live trading. Not investment advice. MTM before charges.' : 'Backtest | Not advice', P, H - 36);
   ctx.textAlign = 'right';
   ctx.fillStyle = 'rgba(255,255,255,0.92)';
   ctx.font = vfont(26, 800);
@@ -1182,11 +1192,12 @@ const ReplayPlayer = ({ ledger, dayMtm, defaultOpen = false, embedded = false })
   const [voiceOn, setVoiceOn] = useState(false);
   const [voiceVer, setVoiceVer] = useState(0);
   const [voiceName, setVoiceName] = useState('');
-  const [aspect, setAspect] = useState('16:9');
+  const [aspect, setAspect] = useState(embedded ? '9:16' : '16:9');
   const [vidSec, setVidSec] = useState(30);
   const [vFps, setVFps] = useState(30);
   const [vQuality, setVQuality] = useState('1080p');
   const [vSound, setVSound] = useState('soft');
+  const [copied, setCopied] = useState(false);
   const [exp, setExp] = useState({ busy: false, pct: 0, url: '', name: '', err: '', file: null });
   const stopRef = useRef(false);
   const rootRef = useRef(null);
@@ -1392,8 +1403,18 @@ const ReplayPlayer = ({ ledger, dayMtm, defaultOpen = false, embedded = false })
   const shareVideo = async () => {
     if (!exp.file || !navigator.share) return;
     try {
-      await navigator.share({ files: [exp.file], title: 'AlgoSay day replay', text: `AlgoSay backtest replay ${sel}` });
+      await navigator.share({ files: [exp.file], title: 'AlgoSay day replay', text: caption });
     } catch (e) { /* cancelled */ }
+  };
+
+  // caption never promises returns
+  const caption = `${sel} (${dowOf(sel)}) backtest day replay, minute by minute. Profit or loss? Watch till the end.\nBacktest result, not live trading. Not investment advice.\n${WM_SITE}\n#AlgoSay #backtest #optionstrading`;
+  const copyCaption = async () => {
+    try {
+      await navigator.clipboard.writeText(caption);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    } catch (e) { /* clipboard blocked */ }
   };
 
   const togglePlay = () => {
@@ -1820,6 +1841,9 @@ const ReplayPlayer = ({ ledger, dayMtm, defaultOpen = false, embedded = false })
                       {exp.busy && (
                         <button type="button" onClick={() => { stopRef.current = true; }} className={btn}>Cancel</button>
                       )}
+                      <button type="button" onClick={copyCaption} className={btn}>
+                        {copied ? 'Caption copied' : 'Copy caption'}
+                      </button>
                       {exp.url && !exp.busy && (
                         <a href={exp.url} download={exp.name} className={chipOn}>Download {exp.name}</a>
                       )}
@@ -1832,7 +1856,7 @@ const ReplayPlayer = ({ ledger, dayMtm, defaultOpen = false, embedded = false })
                     </p>
                     {(vSound === 'voice' || vSound === 'vonly') && (
                       <p className="mt-0.5 text-[9.5px] text-slate-400">
-                        Voice-over: when you press Record, the browser asks to share this tab. Choose &quot;This Tab&quot; and tick &quot;Share tab audio&quot;. Keep your speakers on and do not mute the tab. The chart keeps running, voice lines play one after another. The voice selected in the dropdown above is used..
+                        Voice-over: when you press Record, the browser asks to share this tab. Choose &quot;This Tab&quot; and tick &quot;Share tab audio&quot;. Keep your speakers on and do not mute the tab. The chart keeps running, voice lines play one after another. The voice selected in the dropdown above is used.
                       </p>
                     )}
                     {exp.err && <p className="mt-1 text-[11px] text-rose-600">{exp.err}</p>}
