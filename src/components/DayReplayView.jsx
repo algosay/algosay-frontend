@@ -2,7 +2,7 @@ import React, { useState, useEffect, useMemo } from 'react';
 import ReplayPlayer from './ReplayPlayer';
 import EquityReplay, { periodOf } from './EquityReplay';
 
-// [replay_studio v8] [replay_studio v7] full-screen white studio. Opens on Day replay (auto-play), then continues to Equity replay by itself.
+// [replay_studio v8] [replay_studio v7] full-screen white studio. Opens on Day replay. Equity replay starts only when the user presses Play on its tab. [no_autoflow v1]
 // If this button overlaps another button, change the position classes here:
 const BTN_POS = 'fixed bottom-5 left-5 z-[900]';
 
@@ -42,14 +42,12 @@ const DayReplayView = ({ result }) => {
   const dayMtm = useMemo(() => readMtm(result), [result]);
   const period = useMemo(() => periodOf(result), [result]);
   const [tab, setTab] = useState('day');
-  const [flow, setFlow] = useState(true); // true = automatic Day replay -> Equity replay
   const hasDay = Object.keys(dayMtm).length > 0;
   const hasData = ledger.length > 0 || hasDay;
   const curTab = hasDay ? tab : 'equity';
 
   const openPanel = () => {
     setTab('day');
-    setFlow(true);
     setOpen(true);
     enterFullscreen(); // must be called directly from the click
   };
@@ -60,7 +58,6 @@ const DayReplayView = ({ result }) => {
   };
 
   const pickTab = (k) => {
-    setFlow(false); // manual choice: no more automatic switching
     setTab(k);
   };
 
@@ -118,7 +115,6 @@ const DayReplayView = ({ result }) => {
                   </button>
                 ))}
               </div>
-              {flow && hasDay && <span className="hidden text-[10.5px] text-slate-400 md:inline">Press Play: Day replay, then Equity replay</span>}
             </div>
             <button
               type="button"
@@ -134,7 +130,7 @@ const DayReplayView = ({ result }) => {
                 No backtest result yet. Run a backtest first, then open Replay Studio.
               </div>
             )}
-            {hasData && curTab === 'equity' && <EquityReplay key="eq" result={result} autoPlay={flow} />}
+            {hasData && curTab === 'equity' && <EquityReplay key="eq" result={result} />}
             {hasData && curTab === 'day' && (
               <ReplayPlayer
                 key="day"
@@ -142,8 +138,6 @@ const DayReplayView = ({ result }) => {
                 dayMtm={dayMtm}
                 defaultOpen
                 embedded
-                autoPlay={false}
-                onFinish={flow ? () => setTab('equity') : null}
               />
             )}
           </main>

@@ -2,7 +2,7 @@ import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { ResponsiveContainer, LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ReferenceLine } from 'recharts';
 import {
   speakText, stopSpeech, isSpeaking, voicesFor, startMusic, playSfx, pickMime,
-  SLOW_FACTOR, TPL, RES_N, RES_S, RUP, amtSay, fill, absInr, VNAME, videoCount, QUALITY,
+  SLOW_FACTOR, TPL, RES_N, RES_S, RUP, amtSay, fill, absInr, VNAME, videoCount, QUALITY, drawLogo,
 } from './ReplayPlayer';
 
 // [replay_studio v8 equity] white screen like Day replay, period + expectancy matrix, live captions, voice, full video options.
@@ -358,7 +358,7 @@ const drawBoard = (ctx, W, H, data, pos, withTax, cap) => {
   ctx.fillRect(0, 0, W * (pos / n), 8);
 
   box(ctx, P, 40, 60, 60, 14, '#4f46e5');
-  text(ctx, 'A', P + 30, 72, 36, '#ffffff', 800, 'center');
+  if (!drawLogo(ctx, P, 40, 60, 14)) text(ctx, 'A', P + 30, 72, 36, '#ffffff', 800, 'center');
   text(ctx, 'AlgoSay', P + 76, 58, 32, '#ffffff', 800);
   text(ctx, 'Backtest equity replay', P + 76, 90, 18, GREY, 500);
   const a0 = rows[0].d;
@@ -415,7 +415,7 @@ const drawIntro = (ctx, W, H, rows, withTax) => {
   const a = rows[0].d;
   const b = rows[rows.length - 1].d;
   box(ctx, cx - 55, cy - 330, 110, 110, 28, '#4f46e5');
-  text(ctx, 'A', cx, cy - 272, 70, '#ffffff', 800, 'center');
+  if (!drawLogo(ctx, cx - 55, cy - 330, 110, 28)) text(ctx, 'A', cx, cy - 272, 70, '#ffffff', 800, 'center');
   text(ctx, 'AlgoSay', cx, cy - 160, 76, '#ffffff', 800, 'center');
   text(ctx, 'BACKTEST EQUITY REPLAY', cx, cy - 90, 30, GREY, 700, 'center');
   text(ctx, `${rows.length} trading days`, cx, cy + 20, 72, '#ffffff', 800, 'center');

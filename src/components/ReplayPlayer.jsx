@@ -21,6 +21,32 @@ import { ResponsiveContainer, LineChart, Line, XAxis, YAxis, CartesianGrid, Tool
 
 // [replay_player v18 caption] (v18: subtitle caption on the chart + editable post caption)
 // [replay_player v17 autoflow] (v17: autoPlay + onFinish props for Replay Studio, shared exports for Equity replay)
+// [logo v1] AlgoSay logo for the video canvas (falls back to the old 'A' box if the image is not loaded)
+let LOGO_IMG = null;
+let LOGO_OK = false;
+if (typeof window !== 'undefined') {
+  LOGO_IMG = new window.Image();
+  LOGO_IMG.onload = () => { LOGO_OK = true; };
+  LOGO_IMG.src = '/image/logo.png';
+}
+export const drawLogo = (ctx, x, y, size, radius) => {
+  if (!LOGO_OK || !LOGO_IMG) return false;
+  try {
+    const nw = LOGO_IMG.naturalWidth || 1;
+    const nh = LOGO_IMG.naturalHeight || 1;
+    const s = Math.min(nw, nh);
+    ctx.save();
+    ctx.beginPath();
+    if (ctx.roundRect) ctx.roundRect(x, y, size, size, radius); else ctx.rect(x, y, size, size);
+    ctx.clip();
+    ctx.drawImage(LOGO_IMG, (nw - s) / 2, (nh - s) / 2, s, s, x, y, size, size);
+    ctx.restore();
+    return true;
+  } catch (e) {
+    try { ctx.restore(); } catch (e2) { /* ignore */ }
+    return false;
+  }
+};
 const SPEEDS = [1, 5, 7, 10, 20, 60];
 const DOW = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const LIVE_COMMENTS = 10;
@@ -618,7 +644,7 @@ const drawFrame = (ctx, W, H, o, m, outroT, introT = -1) => {
   ctx.fillStyle = '#ffffff';
   ctx.font = vfont(40, 800);
   ctx.textAlign = 'center';
-  ctx.fillText('A', P + 32, y + 34);
+  if (!drawLogo(ctx, P, y, 64, 16)) ctx.fillText('A', P + 32, y + 34);
   ctx.textAlign = 'left';
   ctx.font = vfont(36, 800);
   ctx.fillText(WM_NAME, P + 82, y + 22);
@@ -890,7 +916,7 @@ const drawFrame = (ctx, W, H, o, m, outroT, introT = -1) => {
     ctx.textAlign = 'center';
     ctx.fillStyle = '#ffffff';
     ctx.font = vfont(80, 800);
-    ctx.fillText('A', 0, -238);
+    if (!drawLogo(ctx, -60, -300, 120, 30)) ctx.fillText('A', 0, -238);
     ctx.font = vfont(84, 800);
     ctx.fillText(WM_NAME, 0, -110);
     ctx.fillStyle = '#94a3b8';
