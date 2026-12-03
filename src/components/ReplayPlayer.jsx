@@ -1832,7 +1832,7 @@ const ReplayPlayer = ({ ledger, dayMtm, defaultOpen = false, embedded = false })
                     </p>
                     {(vSound === 'voice' || vSound === 'vonly') && (
                       <p className="mt-0.5 text-[9.5px] text-slate-400">
-                        Voice-over: when you press Record, the browser asks to share this tab. Choose &quot;This Tab&quot; and tick &quot;Share tab audio&quot;. Keep your speakers on and do not mute the tab. The chart keeps running, voice lines play one after another. The voice selected in the dropdown above is used.
+                        Voice-over: when you press Record, the browser asks to share this tab. Choose &quot;This Tab&quot; and tick &quot;Share tab audio&quot;. Keep your speakers on and do not mute the tab. The chart keeps running, voice lines play one after another. The voice selected in the dropdown above is used..
                       </p>
                     )}
                     {exp.err && <p className="mt-1 text-[11px] text-rose-600">{exp.err}</p>}

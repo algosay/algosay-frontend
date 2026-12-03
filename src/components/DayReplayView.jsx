@@ -133,7 +133,7 @@ const DayReplayView = ({ result }) => {
               <ReplayPlayer ledger={ledger} dayMtm={dayMtm} defaultOpen embedded />
             ) : (
               <div className="mx-auto mt-16 max-w-md rounded-xl border border-slate-200 bg-white p-8 text-center text-[13px] text-slate-600 shadow-sm">
-                No backtest result yet. Run a backtest first, then open Day Replay.
+                No backtest result yet. Run a backtest first, then open Day Replay..
               </div>
             )}
           </main>
