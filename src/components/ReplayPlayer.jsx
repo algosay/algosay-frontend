@@ -19,6 +19,7 @@ import { ResponsiveContainer, LineChart, Line, XAxis, YAxis, CartesianGrid, Tool
 //  - video export uses the same voice + emotion
 // v8 (kept): Tamil removed, chart never stops for the voice, no CE / PE tags in video, crisp MTM text, 10x speed
 
+// [replay_player v17 autoflow] (v17: autoPlay + onFinish props for Replay Studio, shared exports for Equity replay)
 const SPEEDS = [1, 5, 7, 10, 20, 60];
 const DOW = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const LIVE_COMMENTS = 10;
@@ -1175,7 +1176,7 @@ const Tile = ({ label, value, cls, style, tileCls }) => (
 
 const Sep = () => <span className="mx-0.5 hidden h-5 w-px bg-slate-200 sm:inline-block" />;
 
-const ReplayPlayer = ({ ledger, dayMtm, defaultOpen = false, embedded = false }) => {
+const ReplayPlayer = ({ ledger, dayMtm, defaultOpen = false, embedded = false, autoPlay = false, onFinish = null }) => {
   const [open, setOpen] = useState(!!defaultOpen);
   const [day, setDay] = useState('');
   const [cur, setCur] = useState(-1);
@@ -1184,7 +1185,7 @@ const ReplayPlayer = ({ ledger, dayMtm, defaultOpen = false, embedded = false })
   const [showSpot, setShowSpot] = useState(false);
   const [showPrem, setShowPrem] = useState(false);
   const [showTL, setShowTL] = useState(true);
-  const [showExp, setShowExp] = useState(!embedded);
+  const [showExp, setShowExp] = useState(true);
   const [chartOnly, setChartOnly] = useState(false);
   const [isFs, setIsFs] = useState(false);
   const [flash, setFlash] = useState('');
@@ -1206,6 +1207,10 @@ const ReplayPlayer = ({ ledger, dayMtm, defaultOpen = false, embedded = false })
   const narrRef = useRef([]);
   const voiceOnRef = useRef(false);
   const actions = useRef({});
+  const onFinishRef = useRef(onFinish);
+  onFinishRef.current = onFinish;
+  const aliveRef = useRef(true);
+  const autoUsed = useRef(false);
 
   const days = useMemo(
     () => Object.keys(dayMtm || {}).filter((d) => Array.isArray(dayMtm[d]?.series) && dayMtm[d].series.length > 1).sort(),
@@ -1263,9 +1268,31 @@ const ReplayPlayer = ({ ledger, dayMtm, defaultOpen = false, embedded = false })
     return () => clearInterval(id);
   }, [playing, speed, start, end]);
 
+  useEffect(() => {
+    aliveRef.current = true;
+    return () => { aliveRef.current = false; };
+  }, []);
+
+  // studio flow: start playing by itself when opened from Replay Studio
+  useEffect(() => {
+    if (!autoPlay || autoUsed.current || pts.length < 2) return undefined;
+    const id = setTimeout(() => { autoUsed.current = true; setCur(-1); setPlaying(true); }, 600);
+    return () => clearTimeout(id);
+  }, [autoPlay, pts.length]);
+
   // day closed: stop the clock. The closing comment is the last narration event, so it is shown and spoken like the others.
   useEffect(() => {
-    if (playing && end > 0 && curM >= end) setPlaying(false);
+    if (playing && end > 0 && curM >= end) {
+      setPlaying(false);
+      if (onFinishRef.current) {
+        const go = () => {
+          if (!aliveRef.current || !onFinishRef.current) return;
+          if (isSpeaking()) { setTimeout(go, 400); return; }
+          onFinishRef.current();
+        };
+        setTimeout(go, 2500);
+      }
+    }
   }, [playing, curM, end]);
 
   const narrEvents = useMemo(() => buildNarration(pts, lang, LIVE_COMMENTS), [pts, lang]);
@@ -1930,3 +1957,8 @@ const ReplayPlayer = ({ ledger, dayMtm, defaultOpen = false, embedded = false })
 };
 
 export default ReplayPlayer;
+
+export {
+  speakText, stopSpeech, isSpeaking, voicesFor, startMusic, playSfx, pickMime,
+  SLOW_FACTOR, TPL, RES_N, RES_S, RUP, amtSay, fill, absInr, VNAME, videoCount, QUALITY,
+};

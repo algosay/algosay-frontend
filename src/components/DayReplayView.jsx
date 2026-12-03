@@ -1,8 +1,8 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import ReplayPlayer from './ReplayPlayer';
-import EquityReplay from './EquityReplay';
+import EquityReplay, { periodOf } from './EquityReplay';
 
-// [day_replay_panel v4] full-screen replay studio: Equity replay (full period) + Day replay
+// [replay_studio v7] full-screen white studio. Opens on Day replay (auto-play), then continues to Equity replay by itself.
 // If this button overlaps another button, change the position classes here:
 const BTN_POS = 'fixed bottom-5 left-5 z-[900]';
 
@@ -40,11 +40,16 @@ const DayReplayView = ({ result }) => {
   const [open, setOpen] = useState(false);
   const ledger = useMemo(() => findLedger(result), [result]);
   const dayMtm = useMemo(() => readMtm(result), [result]);
-  const [tab, setTab] = useState('equity');
+  const period = useMemo(() => periodOf(result), [result]);
+  const [tab, setTab] = useState('day');
+  const [flow, setFlow] = useState(true); // true = automatic Day replay -> Equity replay
   const hasDay = Object.keys(dayMtm).length > 0;
   const hasData = ledger.length > 0 || hasDay;
+  const curTab = hasDay ? tab : 'equity';
 
   const openPanel = () => {
+    setTab('day');
+    setFlow(true);
     setOpen(true);
     enterFullscreen(); // must be called directly from the click
   };
@@ -52,6 +57,11 @@ const DayReplayView = ({ result }) => {
   const closePanel = () => {
     setOpen(false);
     exitFullscreen();
+  };
+
+  const pickTab = (k) => {
+    setFlow(false); // manual choice: no more automatic switching
+    setTab(k);
   };
 
   useEffect(() => {
@@ -68,6 +78,8 @@ const DayReplayView = ({ result }) => {
       document.body.style.overflow = prev;
     };
   }, [open]);
+
+  const tabs = hasDay ? [['day', '1  Day replay'], ['equity', '2  Equity replay']] : [['equity', 'Equity replay']];
 
   return (
     <>
@@ -88,20 +100,25 @@ const DayReplayView = ({ result }) => {
               <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-gradient-to-br from-emerald-400 to-indigo-500 text-[18px] font-extrabold">A</div>
               <div>
                 <div className="text-[15px] font-semibold leading-tight">AlgoSay Replay Studio</div>
-                <div className="text-[11px] text-slate-400">Last backtest result (all days)</div>
+                <div className="text-[11px] text-slate-400">
+                  {period ? `Period: ${period.from} to ${period.to} | ${period.span} | ${period.days} trading days` : 'Last backtest result (all days)'}
+                </div>
               </div>
             </div>
-            <div className="flex gap-1 rounded-lg bg-white/10 p-1">
-              {[['equity', 'Equity replay'], ['day', 'Day replay']].map(([k, label]) => (
-                <button
-                  key={k}
-                  type="button"
-                  onClick={() => setTab(k)}
-                  className={`rounded-md px-3.5 py-1.5 text-[12px] font-semibold ${tab === k ? 'bg-white text-[#0F1B2D]' : 'text-slate-300 hover:text-white'}`}
-                >
-                  {label}
-                </button>
-              ))}
+            <div className="flex items-center gap-3">
+              <div className="flex gap-1 rounded-lg bg-white/10 p-1">
+                {tabs.map(([k, label]) => (
+                  <button
+                    key={k}
+                    type="button"
+                    onClick={() => pickTab(k)}
+                    className={`whitespace-pre rounded-md px-3.5 py-1.5 text-[12px] font-semibold ${curTab === k ? 'bg-white text-[#0F1B2D]' : 'text-slate-300 hover:text-white'}`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+              {flow && hasDay && <span className="hidden text-[10.5px] text-slate-400 md:inline">Auto: Day replay, then Equity replay</span>}
             </div>
             <button
               type="button"
@@ -117,8 +134,18 @@ const DayReplayView = ({ result }) => {
                 No backtest result yet. Run a backtest first, then open Replay Studio.
               </div>
             )}
-            {hasData && tab === 'equity' && <EquityReplay result={result} />}
-            {hasData && tab === 'day' && <ReplayPlayer ledger={ledger} dayMtm={dayMtm} defaultOpen embedded />}
+            {hasData && curTab === 'equity' && <EquityReplay key="eq" result={result} autoPlay={flow} />}
+            {hasData && curTab === 'day' && (
+              <ReplayPlayer
+                key="day"
+                ledger={ledger}
+                dayMtm={dayMtm}
+                defaultOpen
+                embedded
+                autoPlay={flow}
+                onFinish={flow ? () => setTab('equity') : null}
+              />
+            )}
           </main>
         </div>
       )}
