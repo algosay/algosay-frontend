@@ -1,6 +1,8 @@
 import React, { useState, useMemo, useEffect, useRef } from 'react';
 import { ResponsiveContainer, LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ReferenceLine, ReferenceDot } from 'recharts';
 
+// [replay_player v15] (v15: embedded prop for the full-screen sheet - no duplicate title, taller chart, bigger numbers, export closed by default)
+// [replay_player v14] (v14: no order comments - only profit / loss special moments; closing profit / loss + 'See you tomorrow' is a real comment at the last minute (screen + voice); flat-line check under the chart)
 // [replay_player v13] (v13: HYBRID sync - chart slows while a comment is spoken so every comment completes in sync with the chart, at any speed and any number of trades; chart stops exactly at each comment minute; closing line plays after the last comment, nothing is cut; same in video export)
 // [replay_player v12] (v12: voice always in sync with chart - new line interrupts old one, stale lines skipped, chart end cancels backlog and speaks only a short closing line; defaultOpen prop for the Day Replay panel)
 // [replay_player v11] (v11: closing line = exact profit / loss at close time + 'See you tomorrow', in live replay and in video)
@@ -20,9 +22,8 @@ const SPEEDS = [1, 5, 7, 10, 20, 60];
 const DOW = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const LIVE_COMMENTS = 10;
 const SLOW_FACTOR = 0.15; // chart speed while a comment is being spoken (slow motion)
-const MIN_COMMENTS = 10;
 const VID_SECS = [15, 30, 60, 90];
-const videoCount = (sec) => Math.max(MIN_COMMENTS, Math.round(sec / 4));
+const videoCount = (sec) => Math.max(6, Math.round(sec / 4));
 
 const pick = (t, keys) => {
   for (const k of keys) {
@@ -87,6 +88,7 @@ const dowOf = (key) => {
 const toSeries = (rec, key) => {
   if (!rec || !Array.isArray(rec[key])) return [];
   return rec[key]
+    .filter(([, v]) => v !== null && v !== '') // an empty value must not be drawn as 0
     .map(([t, v]) => ({ m: minOf(t), v: Number(v) }))
     .filter((p) => p.m !== null && Number.isFinite(p.v));
 };
@@ -206,6 +208,7 @@ const pickVoice = (lang, name) => {
 
 // Voice (browser text-to-speech) - queued, never cut. busy.n = number of lines still being spoken.
 const busy = { n: 0, gen: 0 };
+const alive = new Set(); // Chrome can silently drop a queued line if nothing holds a reference to it
 const isSpeaking = () => busy.n > 0;
 
 // opts: { queue, tone, voiceName, maxQueue }  (maxQueue: skip the line if that many are already waiting, so voice never lags)
@@ -235,12 +238,15 @@ const speakText = (text, lang, opts = {}) => {
     const fin = () => {
       if (done) return;
       done = true;
+      alive.delete(u);
       if (myGen === busy.gen) busy.n = Math.max(0, busy.n - 1);
     };
     u.onend = fin;
     u.onerror = fin;
     setTimeout(fin, Math.min(12000, 1200 + (text.length * 85) / Math.max(0.5, tp.rate))); // safety: if the browser never says 'ended'
     busy.n += 1;
+    alive.add(u);
+    synth.resume();
     synth.speak(u);
     return true;
   } catch (e) {
@@ -259,355 +265,29 @@ const stopSpeech = () => {
 const NEG = { en: 'minus ', hi: '\u092E\u093E\u0907\u0928\u0938 ' };
 const RUP = { en: ' rupees', hi: ' \u0930\u0941\u092A\u092F\u0947' };
 const amtSay = (v, lang) => (v < 0 ? NEG[lang] : '') + Math.round(Math.abs(v));
-const LEGS_S = { en: 'legs', hi: '\u0932\u0947\u0917' };
-
-const legLabel = (sym) => {
-  const m = String(sym || '').toUpperCase().match(/(CE|PE)\s*$/);
-  return m ? m[1] + ' leg' : (sym || 'Leg');
-};
-
-const legSay = (sym, lang) => {
-  const m = String(sym || '').toUpperCase().match(/(CE|PE)\s*$/);
-  const w = m ? m[1] : '';
-  if (lang === 'hi') return (w === 'CE' ? '\u0915\u0949\u0932' : w === 'PE' ? '\u092A\u0941\u091F' : '\u0911\u0930\u094D\u0921\u0930') + ' \u0932\u0947\u0917';
-  return (w === 'CE' ? 'call' : w === 'PE' ? 'put' : 'order') + ' leg';
-};
-
-const reasonKey = (r) => {
-  const s = String(r || '').toUpperCase();
-  if (/SL|STOP/.test(s)) return 'sl';
-  if (/TARGET|TGT|PROFIT/.test(s)) return 'tgt';
-  if (/EOD|SQUARE|TIME|CLOSE|EXPIR/.test(s)) return 'time';
-  return 'other';
-};
-
-// Cinematic templates. Every key has 2 variants, each variant = [text shown on screen, text spoken].
-// Placeholders: {leg} {act} {at} {res} {amt} {mtm}
-// Loss = shock / fear, profit = joy. Lines only describe what has ALREADY happened (live).
-const TPL = {
-  en: {
-    entryFirst: [
-      ['Strategy live! {leg} {act}{at}. Here we go!', 'Strategy is live! {leg} {act}{at}. Here we go!'],
-      ['And we are LIVE! {leg} {act}{at}.', 'And we are live! {leg} {act}{at}. Fasten your seat belts!'],
-    ],
-    entryNext: [
-      ['{leg} {act}{at}. More action!', '{leg} {act}{at}. More action on the board!'],
-      ['New order! {leg} {act}{at}.', 'New order in! {leg} {act}{at}.'],
-    ],
-    sl: [
-      ['Ouch! {leg} stopped out, {res} {amt}.', 'Ouch! {leg} stopped out. {res} {amt}. That hurts!'],
-      ['Oh no! {leg} hits the stop loss, {res} {amt}.', 'Oh no! {leg} hits the stop loss. {res} {amt}. Hold your breath!'],
-    ],
-    tgt: [
-      ['Boom! {leg} target hit, {res} {amt}!', 'Boom! {leg} target hit! {res} {amt}! Yes!'],
-      ['Beautiful! {leg} hits the target, {res} {amt}!', 'Beautiful! {leg} smashes the target! {res} {amt}!'],
-    ],
-    exitWin: [
-      ['Nice! {leg} closed in green, {res} {amt}!', 'Nice! {leg} closed in the green. {res} {amt}!'],
-      ['Sweet! {leg} booked, {res} {amt}!', 'Sweet! {leg} booked with {res} {amt}!'],
-    ],
-    exitLoss: [
-      ['Danger! {leg} closed in red, {res} {amt}.', 'Danger! {leg} closed in the red. {res} {amt}.'],
-      ['Ouch! {leg} closed, {res} {amt}.', 'Ouch! {leg} closed with {res} {amt}.'],
-    ],
-    timeWin: [
-      ['Time exit, what a finish! {res} {amt}!', 'Time exit, and what a finish! {res} {amt}!'],
-      ['Closing bell! {res} {amt}, in the green!', 'Closing bell! {res} {amt}, in the green!'],
-    ],
-    timeLoss: [
-      ['Time exit, but it hurts. {res} {amt}.', 'Time exit, but it hurts. {res} {amt}.'],
-      ['Closing bell, in the red. {res} {amt}.', 'Closing bell, and we are in the red. {res} {amt}.'],
-    ],
-    newPeak: [
-      ['Fresh high! MTM {mtm}!', 'Fresh high! MTM {mtm}! Fire!'],
-      ['Climbing fast! MTM {mtm}!', 'Climbing fast! MTM {mtm}! Unstoppable!'],
-    ],
-    newLow: [
-      ['Danger zone! New low, MTM {mtm}.', 'Danger zone! New low. MTM {mtm}. Hold your breath!'],
-      ['Falling hard! MTM {mtm}.', 'Falling hard! MTM {mtm}. This is getting scary!'],
-    ],
-    turnProfit: [
-      ['Back in green! MTM {mtm}!', 'Back in the green! MTM {mtm}! What a turn!'],
-      ['Crossed zero! MTM {mtm}!', 'Crossed zero! MTM {mtm}! Profit zone!'],
-    ],
-    turnLoss: [
-      ['Red alert! MTM below zero, {mtm}.', 'Red alert! MTM slips below zero. {mtm}.'],
-      ['Slipping into red! MTM {mtm}.', 'Slipping into the red! MTM {mtm}. Careful now!'],
-    ],
-    giveback: [
-      ['Profit melting! MTM {mtm}.', 'Profit is melting away! MTM {mtm}.'],
-      ['Gains slipping away! MTM {mtm}.', 'Gains are slipping away! MTM {mtm}.'],
-    ],
-    recover: [
-      ['What a comeback! MTM {mtm}!', 'What a comeback! MTM {mtm}! Never give up!'],
-      ['Fighting back! MTM {mtm}!', 'Fighting back! MTM {mtm}! Bulls are alive!'],
-    ],
-  },
-  hi: {
-    entryFirst: [
-      ['Strategy LIVE! {leg} {act}{at}. Chalo shuru!', '\u0938\u094D\u091F\u094D\u0930\u0948\u091F\u0947\u091C\u0940 \u0932\u093E\u0907\u0935! {leg} {act}{at}\u0964 \u091A\u0932\u094B \u0936\u0941\u0930\u0942 \u0915\u0930\u0924\u0947 \u0939\u0948\u0902!'],
-      ['Game on! {leg} {act}{at}.', '\u0917\u0947\u092E \u0911\u0928! {leg} {act}{at}\u0964'],
-    ],
-    entryNext: [
-      ['{leg} {act}{at}. Aur ek order!', '{leg} {act}{at}\u0964 \u0914\u0930 \u090F\u0915 \u0911\u0930\u094D\u0921\u0930!'],
-      ['Naya order! {leg} {act}{at}.', '\u0928\u092F\u093E \u0911\u0930\u094D\u0921\u0930! {leg} {act}{at}\u0964'],
-    ],
-    sl: [
-      ['Oh no! {leg} SL hit, {res} {amt}.', '\u0905\u0930\u0947 \u0928\u0939\u0940\u0902! {leg} \u0938\u094D\u091F\u0949\u092A \u0932\u0949\u0938 \u0939\u093F\u091F\u0964 {res} {amt}\u0964'],
-      ['Dil dhadka! {leg} SL lag gaya, {res} {amt}.', '\u0926\u093F\u0932 \u0927\u0921\u093C\u0915 \u0917\u092F\u093E! {leg} \u0938\u094D\u091F\u0949\u092A \u0932\u0949\u0938 \u0932\u0917 \u0917\u092F\u093E\u0964 {res} {amt}\u0964'],
-    ],
-    tgt: [
-      ['Boom! {leg} target hit, {res} {amt}!', '\u0927\u092E\u093E\u0915\u093E! {leg} \u091F\u093E\u0930\u0917\u0947\u091F \u0939\u093F\u091F! {res} {amt}!'],
-      ['Zabardast! Target pura, {res} {amt}!', '\u091C\u093C\u092C\u0930\u0926\u0938\u094D\u0924! \u091F\u093E\u0930\u0917\u0947\u091F \u092A\u0942\u0930\u093E! {res} {amt}!'],
-    ],
-    exitWin: [
-      ['Shabash! {leg} green me close, {res} {amt}!', '\u0936\u093E\u092C\u093E\u0936! {leg} \u0917\u094D\u0930\u0940\u0928 \u092E\u0947\u0902 \u0915\u094D\u0932\u094B\u091C\u093C! {res} {amt}!'],
-      ['Mast! {leg} profit me band, {res} {amt}!', '\u092E\u0938\u094D\u0924! {leg} \u092E\u0941\u0928\u093E\u092B\u093C\u0947 \u092E\u0947\u0902 \u092C\u0902\u0926! {res} {amt}!'],
-    ],
-    exitLoss: [
-      ['Khatra! {leg} red me close, {res} {amt}.', '\u0916\u0924\u0930\u093E! {leg} \u0930\u0947\u0921 \u092E\u0947\u0902 \u0915\u094D\u0932\u094B\u091C\u093C\u0964 {res} {amt}\u0964'],
-      ['Ouch! {leg} loss me band, {res} {amt}.', '\u0906\u0909\u091A! {leg} \u0928\u0941\u0915\u0938\u093E\u0928 \u092E\u0947\u0902 \u092C\u0902\u0926\u0964 {res} {amt}\u0964'],
-    ],
-    timeWin: [
-      ['Time exit, shandar finish! {res} {amt}!', '\u091F\u093E\u0907\u092E \u090F\u0917\u094D\u091C\u093C\u093F\u091F, \u0936\u093E\u0928\u0926\u093E\u0930 \u092B\u093F\u0928\u093F\u0936! {res} {amt}!'],
-      ['Closing bell! {res} {amt}, green me!', '\u0915\u094D\u0932\u094B\u091C\u093C\u093F\u0902\u0917 \u092C\u0947\u0932! {res} {amt}, \u0917\u094D\u0930\u0940\u0928 \u092E\u0947\u0902!'],
-    ],
-    timeLoss: [
-      ['Time exit, par dard hua. {res} {amt}.', '\u091F\u093E\u0907\u092E \u090F\u0917\u094D\u091C\u093C\u093F\u091F, \u092A\u0930 \u0926\u0930\u094D\u0926 \u0939\u0941\u0906\u0964 {res} {amt}\u0964'],
-      ['Closing bell, red me. {res} {amt}.', '\u0915\u094D\u0932\u094B\u091C\u093C\u093F\u0902\u0917 \u092C\u0947\u0932, \u0930\u0947\u0921 \u092E\u0947\u0902\u0964 {res} {amt}\u0964'],
-    ],
-    newPeak: [
-      ['Naya high! MTM {mtm}!', '\u0928\u092F\u093E \u0939\u093E\u0908! \u090F\u092E \u091F\u0940 \u090F\u092E {mtm}!'],
-      ['Tezi se upar! MTM {mtm}!', '\u0924\u0947\u091C\u093C\u0940 \u0938\u0947 \u090A\u092A\u0930! \u090F\u092E \u091F\u0940 \u090F\u092E {mtm}!'],
-    ],
-    newLow: [
-      ['Danger zone! Naya low, MTM {mtm}.', '\u0921\u0947\u0902\u091C\u0930 \u091C\u093C\u094B\u0928! \u0928\u092F\u093E \u0932\u094B, \u090F\u092E \u091F\u0940 \u090F\u092E {mtm}\u0964'],
-      ['Gir raha hai! MTM {mtm}.', '\u0917\u093F\u0930 \u0930\u0939\u093E \u0939\u0948! \u090F\u092E \u091F\u0940 \u090F\u092E {mtm}\u0964'],
-    ],
-    turnProfit: [
-      ['Green ho gaya! MTM {mtm}!', '\u0917\u094D\u0930\u0940\u0928 \u0939\u094B \u0917\u092F\u093E! \u090F\u092E \u091F\u0940 \u090F\u092E {mtm}!'],
-      ['Zero cross! MTM {mtm}!', '\u091C\u093C\u0940\u0930\u094B \u0915\u094D\u0930\u0949\u0938! \u090F\u092E \u091F\u0940 \u090F\u092E {mtm}!'],
-    ],
-    turnLoss: [
-      ['Red alert! MTM zero ke neeche, {mtm}.', '\u0930\u0947\u0921 \u0905\u0932\u0930\u094D\u091F! \u090F\u092E \u091F\u0940 \u090F\u092E \u091C\u093C\u0940\u0930\u094B \u0915\u0947 \u0928\u0940\u091A\u0947, {mtm}\u0964'],
-      ['Red me phisal gaya! MTM {mtm}.', '\u0930\u0947\u0921 \u092E\u0947\u0902 \u092B\u093F\u0938\u0932 \u0917\u092F\u093E! \u090F\u092E \u091F\u0940 \u090F\u092E {mtm}\u0964'],
-    ],
-    giveback: [
-      ['Profit pighal raha hai! MTM {mtm}.', '\u092E\u0941\u0928\u093E\u092B\u093C\u093E \u092A\u093F\u0918\u0932 \u0930\u0939\u093E \u0939\u0948! \u090F\u092E \u091F\u0940 \u090F\u092E {mtm}\u0964'],
-      ['Profit haath se ja raha hai! MTM {mtm}.', '\u092E\u0941\u0928\u093E\u092B\u093C\u093E \u0939\u093E\u0925 \u0938\u0947 \u091C\u093E \u0930\u0939\u093E \u0939\u0948! \u090F\u092E \u091F\u0940 \u090F\u092E {mtm}\u0964'],
-    ],
-    recover: [
-      ['Kya comeback! MTM {mtm}!', '\u0915\u094D\u092F\u093E \u0915\u092E\u092C\u0948\u0915! \u090F\u092E \u091F\u0940 \u090F\u092E {mtm}!'],
-      ['Wapas ladai! MTM {mtm}!', '\u0935\u093E\u092A\u0938 \u0932\u0921\u093C\u093E\u0908! \u090F\u092E \u091F\u0940 \u090F\u092E {mtm}!'],
-    ],
-  },
-};
-
-// short MTM remark added to an exit comment only when something important happened
-const SUF = {
-  en: {
-    newLow: [' Danger, new low!', ' Danger, new low!'],
-    newPeak: [' Fresh high!', ' Fresh high!'],
-    turnProfit: [' Back in green!', ' Back in the green!'],
-    turnLoss: [' Slipping into red!', ' Slipping into the red!'],
-    recover: [' Fighting back!', ' Fighting back!'],
-    giveback: [' Profit melting!', ' Profit is melting!'],
-  },
-  hi: {
-    newLow: [' Naya low.', ' \u0928\u092F\u093E \u0932\u094B\u0964'],
-    newPeak: [' Naya high.', ' \u0928\u092F\u093E \u0939\u093E\u0908\u0964'],
-    turnProfit: [' MTM green.', ' \u090F\u092E \u091F\u0940 \u090F\u092E \u0939\u0930\u093E\u0964'],
-    turnLoss: [' MTM red.', ' \u090F\u092E \u091F\u0940 \u090F\u092E \u0932\u093E\u0932\u0964'],
-    recover: [' Recovery.', ' \u0930\u093F\u0915\u0935\u0930\u0940\u0964'],
-    giveback: [' Profit wapas gaya.', ' \u092E\u0941\u0928\u093E\u092B\u093C\u093E \u0935\u093E\u092A\u0938 \u0917\u092F\u093E\u0964'],
-  },
-};
-
-const ACT_S = {
-  en: { b: 'bought', s: 'sold', m: 'placed' },
-  hi: { b: '\u0916\u0930\u0940\u0926\u093E \u0917\u092F\u093E', s: '\u092C\u0947\u091A\u093E \u0917\u092F\u093E', m: '\u0911\u0930\u094D\u0921\u0930 \u0932\u0917\u093E' },
-};
-const ACT_N = { en: { b: 'bought', s: 'sold', m: 'placed' }, hi: { b: 'khareeda', s: 'becha', m: 'order lagaya' } };
-const RES_N = { en: { p: 'profit', l: 'loss' }, hi: { p: 'profit', l: 'loss' } };
-const RES_S = {
-  en: { p: 'profit', l: 'loss' },
-  hi: { p: '\u092E\u0941\u0928\u093E\u092B\u093C\u093E', l: '\u0928\u0941\u0915\u0938\u093E\u0928' },
-};
-const AT_S = {
-  en: (p) => ` at ${p}`,
-  hi: (p) => `, \u092D\u093E\u0935 ${p}`,
-};
-
 const fill = (tpl, vals) => tpl.replace(/\{(\w+)\}/g, (_, k) => (vals[k] !== undefined ? vals[k] : ''));
 
-const mtmState = (a, b, lowS, peakS) => {
-  if (b < 0 && a >= 0) return 'turnProfit';
-  if (b >= 0 && a < 0) return 'turnLoss';
-  if (a > 0 && a >= peakS && a > b) return 'newPeak';
-  if (peakS > 0 && a < b && peakS - a >= 0.4 * peakS) return 'giveback';
-  if (a < 0 && a <= lowS && a < b) return 'newLow';
-  if (lowS < 0 && a > b && a - lowS >= Math.max(0.35 * Math.abs(lowS), 300)) return 'recover';
-  return a < b ? 'drop' : 'rise';
+// Only MTM moments (no order comments). Each key has 2 variants: [text on screen, text spoken].
+const TPL = {
+  en: {
+    newPeak: [['New high! {res} {amt}!', 'New high! {res} {amt}!'], ['Climbing! New high, {res} {amt}!', 'Climbing fast! New high, {res} {amt}!']],
+    newLow: [['New low! {res} {amt}.', 'Danger! New low. {res} {amt}.'], ['Falling! New low, {res} {amt}.', 'Falling hard! New low, {res} {amt}.']],
+    turnProfit: [['Into profit! {res} {amt}!', 'Into profit! {res} {amt}!'], ['Back in green! {res} {amt}!', 'Back in the green! {res} {amt}!']],
+    turnLoss: [['Into loss. {res} {amt}.', 'Red alert! Into loss. {res} {amt}.'], ['Slipped into red. {res} {amt}.', 'Slipped into the red. {res} {amt}.']],
+    giveback: [['Profit melting! {res} {amt} now.', 'Profit is melting! {res} {amt} now.'], ['Gains slipping! {res} {amt} now.', 'Gains are slipping! {res} {amt} now.']],
+    recover: [['Comeback! {res} {amt} now.', 'What a comeback! {res} {amt} now.'], ['Recovering! {res} {amt} now.', 'Recovering well! {res} {amt} now.']],
+  },
+  hi: {
+    newPeak: [['Naya high! {res} {amt}!', 'नया हाई! {res} {amt}!'], ['Tezi se upar! {res} {amt}!', 'तेज़ी से ऊपर! {res} {amt}!']],
+    newLow: [['Naya low! {res} {amt}.', 'नया लो! {res} {amt}।'], ['Gir raha hai! {res} {amt}.', 'गिर रहा है! {res} {amt}।']],
+    turnProfit: [['Profit me aa gaye! {res} {amt}!', 'ग्रीन हो गया! {res} {amt}!'], ['Zero cross! {res} {amt}!', 'ज़ीरो क्रॉस! {res} {amt}!']],
+    turnLoss: [['Loss me chale gaye. {res} {amt}.', 'रेड अलर्ट! {res} {amt}।'], ['Red me phisal gaya! {res} {amt}.', 'रेड में फिसल गया! {res} {amt}।']],
+    giveback: [['Profit pighal raha hai! {res} {amt}.', 'मुनाफ़ा पिघल रहा है! {res} {amt}।'], ['Profit haath se ja raha hai! {res} {amt}.', 'मुनाफ़ा हाथ से जा रहा है! {res} {amt}।']],
+    recover: [['Kya comeback! {res} {amt}!', 'क्या कमबैक! {res} {amt}!'], ['Recovery! {res} {amt}.', 'रिकवरी! {res} {amt}।']],
+  },
 };
-
-// Builds the comments (at least MIN_COMMENTS when the day has enough happening, max maxN).
-// Every comment is about something that has ALREADY happened at that minute (live), with the current MTM.
-// Every order still shows as a dot on the chart.
-const buildNarration = (trades, pts, lang, maxN = LIVE_COMMENTS) => {
-  const L = TPL[lang] ? lang : 'en';
-  if (!trades.length || !pts.length) return [];
-  const want = Math.max(MIN_COMMENTS, maxN);
-  const groups = {};
-  trades.forEach((t) => {
-    [['ENTRY', t.et], ['EXIT', t.xt]].forEach(([kind, m]) => {
-      const k = kind + '|' + m;
-      if (!groups[k]) groups[k] = { kind, m, list: [] };
-      groups[k].list.push(t);
-    });
-  });
-  const list = Object.values(groups).sort((p, q) => p.m - q.m || (p.kind < q.kind ? -1 : 1));
-  const span = Math.max(1, pts[pts.length - 1].m - pts[0].m);
-  const px = (v) => (v !== null && v !== undefined ? v.toFixed(1) : '-');
-  const sayFix = (s) => (L === 'en' ? s.replace(/MTM/g, 'M T M') : s);
-  let vi = 0;
-  const pickV = (arr) => arr[(vi++) % arr.length];
-
-  const exitPnls = list.filter((g) => g.kind === 'EXIT').map((g) => g.list.reduce((s, t) => s + t.realized, 0));
-  const maxAbs = Math.max(1, ...exitPnls.map((v) => Math.abs(v)));
-  let lastExitIdx = -1;
-  list.forEach((g, i) => { if (g.kind === 'EXIT') lastExitIdx = i; });
-
-  const cands = [];
-  let entryIdx = 0;
-
-  list.forEach((g, gi) => {
-    const n = g.list.length;
-    const t0 = g.list[0];
-    const labels = g.list.map((t) => legLabel(t.sym));
-    const a0 = valueAt(pts, g.m);
-    const a = a0 === null ? 0 : a0;
-    const b0 = valueAt(pts, g.m - 5);
-    const b = b0 === null ? a : b0;
-    let lowS = 0;
-    let peakS = 0;
-    pts.forEach((p) => {
-      if (p.m <= g.m) {
-        if (p.v < lowS) lowS = p.v;
-        if (p.v > peakS) peakS = p.v;
-      }
-    });
-    const state = mtmState(a, b, lowS, peakS);
-    const vN = { leg: n === 1 ? labels[0] : `${n} legs` };
-    const vS = { leg: n === 1 ? legSay(t0.sym, L) : `${n} ${LEGS_S[L]}` };
-
-    if (g.kind === 'ENTRY') {
-      const first = entryIdx === 0;
-      entryIdx += 1;
-      const buy = t0.side === 'BUY';
-      const ak = n === 1 ? (buy ? 'b' : 's') : 'm';
-      vN.act = ACT_N[L][ak];
-      vS.act = ACT_S[L][ak];
-      vN.at = n === 1 ? ` @ ${px(t0.ep)}` : '';
-      vS.at = n === 1 ? AT_S[L](px(t0.ep)) : '';
-      const t = pickV(first ? TPL[L].entryFirst : TPL[L].entryNext);
-      cands.push({
-        m: g.m, kind: 'ENTRY', pnl: 0, tone: 'intro',
-        narr: fill(t[0], vN), say: sayFix(fill(t[1], vS)), state,
-        score: first ? 100 : 28,
-      });
-      return;
-    }
-
-    const pnl = g.list.reduce((s, t) => s + t.realized, 0);
-    const keys = g.list.map((t) => reasonKey(t.reason));
-    const rk = new Set(keys).size === 1 ? keys[0] : 'other';
-    let key;
-    if (rk === 'sl' && pnl < 0) key = 'sl';
-    else if (rk === 'tgt' && pnl >= 0) key = 'tgt';
-    else if (rk === 'time') key = pnl >= 0 ? 'timeWin' : 'timeLoss';
-    else key = pnl >= 0 ? 'exitWin' : 'exitLoss';
-    const pr = pnl >= 0 ? 'p' : 'l';
-    vN.res = RES_N[L][pr];
-    vS.res = RES_S[L][pr];
-    vN.amt = absInr(pnl);
-    vS.amt = amtSay(Math.abs(pnl), L) + RUP[L];
-    const t = pickV(TPL[L][key]);
-    const suf = SUF[L][state];
-    const narr = fill(t[0], vN) + (suf ? suf[0] : '');
-    const say = sayFix(fill(t[1], vS) + (suf ? suf[1] : ''));
-    const big = Math.abs(pnl) >= 0.6 * maxAbs;
-    const tone = pnl >= 0 ? (big || key === 'tgt' ? 'bigwin' : 'win') : (big || key === 'sl' ? 'shock' : 'loss');
-    const score = 50 + 40 * (Math.abs(pnl) / maxAbs) + (key === 'sl' || key === 'tgt' ? 10 : 0) + (suf ? 15 : 0) + (gi === lastExitIdx ? 20 : 0);
-    cands.push({ m: g.m, kind: 'EXIT', pnl, tone, narr, say, state, score });
-  });
-
-  // MTM moments scanned from the minute series (only things that already happened at that minute)
-  const amp = Math.max(1, ...pts.map((p) => Math.abs(p.v)));
-  let pk = 0;
-  let lw = 0;
-  let annPk = 0;
-  let annLw = 0;
-  let gbDone = false;
-  let rcDone = false;
-  let lastZeroM = -1e9;
-  let prevV = pts[0].v;
-  const MOM_TONE = { newPeak: 'win', turnProfit: 'bigwin', recover: 'win', newLow: 'shock', turnLoss: 'shock', giveback: 'tense' };
-  const MOM_SIGN = { newPeak: 1, turnProfit: 1, recover: 1, newLow: -1, turnLoss: -1, giveback: -1 };
-  pts.forEach((p, i) => {
-    const cv = p.v;
-    let st = '';
-    if (i > 0 && p.m - lastZeroM >= 10) {
-      if (prevV < 0 && cv >= 0) st = 'turnProfit';
-      else if (prevV >= 0 && cv < 0) st = 'turnLoss';
-      if (st) lastZeroM = p.m;
-    }
-    if (!st && cv > pk && cv > 0 && cv - annPk >= 0.2 * amp) {
-      st = 'newPeak';
-      annPk = cv;
-    }
-    if (!st && cv < lw && cv < 0 && annLw - cv >= 0.2 * amp) {
-      st = 'newLow';
-      annLw = cv;
-    }
-    if (!st && !gbDone && pk > 0 && pk >= 0.2 * amp && cv <= pk * 0.55) {
-      st = 'giveback';
-      gbDone = true;
-    }
-    if (!st && !rcDone && lw < 0 && Math.abs(lw) >= 0.2 * amp && cv - lw >= 0.5 * Math.abs(lw)) {
-      st = 'recover';
-      rcDone = true;
-    }
-    if (cv > pk) { pk = cv; gbDone = false; }
-    if (cv < lw) { lw = cv; rcDone = false; }
-    prevV = cv;
-    if (!st) return;
-    const vN = { mtm: inr(cv) };
-    const vS = { mtm: amtSay(cv, L) + RUP[L] };
-    const t = pickV(TPL[L][st]);
-    const score = 35 + 30 * (Math.abs(cv) / amp) + (st === 'turnProfit' || st === 'turnLoss' ? 10 : 0);
-    cands.push({
-      m: p.m, kind: 'MOMENT', pnl: MOM_SIGN[st], tone: MOM_TONE[st],
-      narr: fill(t[0], vN), say: sayFix(fill(t[1], vS)), state: st, score,
-    });
-  });
-
-  // pick the best ones, keep them spread out so the voice never piles up.
-  // If we still have fewer than wanted, the gap is relaxed step by step.
-  const sorted = cands.slice().sort((p, q) => q.score - p.score);
-  let gap = Math.max(3, span / (want * 1.5));
-  let chosen = [];
-  for (let tries = 0; tries < 12; tries++) {
-    chosen = [];
-    sorted.forEach((c) => {
-      if (chosen.length >= want) return;
-      if (chosen.some((x) => Math.abs(x.m - c.m) < gap)) return;
-      chosen.push(c);
-    });
-    if (chosen.length >= want || gap <= 1) break;
-    gap = Math.max(1, gap * 0.6);
-  }
-  return chosen.sort((p, q) => p.m - q.m);
-};
+const RES_N = { en: { p: 'Profit', l: 'Loss' }, hi: { p: 'Profit', l: 'Loss' } };
+const RES_S = { en: { p: 'profit', l: 'loss' }, hi: { p: 'मुनाफ़ा', l: 'नुकसान' } };
 
 // spoken clock time, e.g. 15:30 -> "3:30 P M" / "3:30 बजे"
 const timeSay = (m, lang) => {
@@ -631,6 +311,108 @@ const finalSayText = (v, lang, endM) => {
   return v >= 0
     ? `Day closed at ${t}. Final profit, ${amt} rupees. See you tomorrow!`
     : `Day closed at ${t}. Final loss, ${amt} rupees. See you tomorrow!`;
+};
+
+// Builds the comments from the minute-wise MTM only: new high, new low, into profit / loss,
+// profit giveback, comeback. The last comment is always the closing profit / loss at the last minute.
+// Every comment is about something that has ALREADY happened at that minute (live).
+const buildNarration = (pts, lang, maxN = LIVE_COMMENTS) => {
+  const L = TPL[lang] ? lang : 'en';
+  if (!pts.length) return [];
+  const first = pts[0].m;
+  const endM = pts[pts.length - 1].m;
+  const finalV = pts[pts.length - 1].v;
+  const amp = Math.max(1, ...pts.map((p) => Math.abs(p.v)));
+  const hiV = Math.max(...pts.map((p) => p.v));
+  const loV = Math.min(...pts.map((p) => p.v));
+  const TONE = { newPeak: 'win', turnProfit: 'bigwin', recover: 'win', newLow: 'shock', turnLoss: 'shock', giveback: 'tense' };
+  const BASE = { turnProfit: 60, turnLoss: 60, giveback: 55, recover: 55, newPeak: 40, newLow: 40 };
+  const cands = [];
+  let pk = 0;
+  let lw = 0;
+  let annPk = 0;
+  let annLw = 0;
+  let side = 0; // +1 in profit, -1 in loss (tiny moves around zero are ignored)
+  let gbDone = false;
+  let rcDone = false;
+  pts.forEach((p) => {
+    const cv = p.v;
+    let st = '';
+    const nowSide = cv >= 0.03 * amp ? 1 : cv <= -0.03 * amp ? -1 : side;
+    if (nowSide !== side) {
+      st = nowSide > 0 ? 'turnProfit' : 'turnLoss';
+      side = nowSide;
+    }
+    const dayHigh = cv === hiV && cv > 0 && cv > pk;
+    const dayLow = cv === loV && cv < 0 && cv < lw;
+    if (dayHigh) st = 'newPeak';
+    else if (dayLow) st = 'newLow';
+    else if (!st && cv > pk && cv - annPk >= 0.2 * amp) st = 'newPeak';
+    else if (!st && cv < lw && annLw - cv >= 0.2 * amp) st = 'newLow';
+    else if (!st && !gbDone && pk >= 0.2 * amp && cv > 0 && cv <= pk * 0.55) {
+      st = 'giveback';
+      gbDone = true;
+    } else if (!st && !rcDone && lw <= -0.2 * amp && cv - lw >= 0.5 * Math.abs(lw)) {
+      st = 'recover';
+      rcDone = true;
+    }
+    if (st === 'newPeak') annPk = cv;
+    if (st === 'newLow') annLw = cv;
+    if (cv > pk) { pk = cv; gbDone = false; }
+    if (cv < lw) { lw = cv; rcDone = false; }
+    if (!st || p.m >= endM - 2) return;
+    const score = (dayHigh || dayLow ? 100 : BASE[st]) + 30 * (Math.abs(cv) / amp);
+    cands.push({ m: p.m, st, v: cv, score });
+  });
+
+  // keep the most important ones, spread out so the voice never piles up
+  const gap = Math.max(5, (endM - first) / (maxN * 2));
+  const chosen = [];
+  cands.sort((p, q) => q.score - p.score).forEach((c) => {
+    if (chosen.length >= maxN - 1) return;
+    if (chosen.some((x) => Math.abs(x.m - c.m) < gap)) return;
+    chosen.push(c);
+  });
+  chosen.sort((p, q) => p.m - q.m);
+
+  let vi = 0;
+  const out = chosen.map((c) => {
+    const t = TPL[L][c.st][(vi++) % 2];
+    const pr = c.v >= 0 ? 'p' : 'l';
+    return {
+      m: c.m, kind: 'MOMENT', state: c.st, tone: TONE[c.st],
+      pnl: c.v >= 0 && c.st !== 'giveback' ? 1 : -1,
+      narr: fill(t[0], { res: RES_N[L][pr], amt: absInr(c.v) }),
+      say: fill(t[1], { res: RES_S[L][pr], amt: amtSay(Math.abs(c.v), L) + RUP[L] }),
+    };
+  });
+
+  const win = finalV >= 0;
+  out.push({
+    m: endM, kind: 'CLOSE', state: 'close', tone: win ? 'bigwin' : 'loss', pnl: win ? 1 : -1,
+    narr: L === 'hi'
+      ? `Din khatam ${hhmm(endM)}. Final ${win ? 'profit' : 'loss'} ${absInr(finalV)}. Kal milte hain!`
+      : `Day closed at ${hhmm(endM)}. Final ${win ? 'profit' : 'loss'} ${absInr(finalV)}. See you tomorrow!`,
+    say: finalSayText(finalV, L, endM),
+  });
+  return out;
+};
+
+// Flat stretches (MTM unchanged for 3+ minutes) and minutes missing from the data
+const flatCheck = (arr, trades) => {
+  const flats = [];
+  let missing = 0;
+  let i = 0;
+  for (let k = 1; k < arr.length; k++) missing += Math.max(0, arr[k].m - arr[k - 1].m - 1);
+  while (i < arr.length) {
+    let j = i;
+    while (j + 1 < arr.length && Math.abs(arr[j + 1].v - arr[i].v) < 0.005) j++;
+    const a = arr[i].m;
+    const b = arr[j].m;
+    if (b - a >= 3) flats.push({ a, b, open: trades.some((t) => t.et < b && t.xt > a) });
+    i = j + 1;
+  }
+  return { flats, missing };
 };
 
 // ---------- audio: soft music bed + gentle sound effects (captured into the video) ----------
@@ -1053,7 +835,7 @@ const drawFrame = (ctx, W, H, o, m, outroT, introT = -1) => {
     ctx.font = vmono(30, 700);
     ctx.fillText(hhmm(last.m), tx, bannerY + 36);
     ctx.font = vfont(16, 800);
-    ctx.fillText(last.kind === 'ENTRY' ? 'ORDER IN' : last.kind === 'EXIT' ? 'ORDER OUT' : 'MTM ALERT', tx, bannerY + 68);
+    ctx.fillText('MTM ALERT', tx, bannerY + 68);
     ctx.fillStyle = '#f1f5f9';
     ctx.font = vfont(fs, 600);
     wrapText(ctx, last.narr, W - P - 28 - nx, maxLines).forEach((ln, i) => ctx.fillText(ln, nx + (1 - k) * 28, bannerY + 36 + i * lh));
@@ -1066,7 +848,7 @@ const drawFrame = (ctx, W, H, o, m, outroT, introT = -1) => {
   } else {
     ctx.fillStyle = '#94a3b8';
     ctx.font = vfont(26, 500);
-    ctx.fillText('Waiting for first order...', tx, bannerY + bannerH / 2);
+    ctx.fillText('Waiting for the first big move...', tx, bannerY + bannerH / 2);
   }
 
   // soft glow flash on screen edges when a comment appears
@@ -1376,14 +1158,14 @@ const useAnimNum = (target) => {
 
 const Tile = ({ label, value, cls, style, tileCls }) => (
   <div className={`min-w-0 rounded-lg border px-2.5 py-1.5 ${tileCls}`} style={style}>
-    <p className="truncate text-[9px] font-semibold uppercase tracking-wider text-slate-400">{label}</p>
-    <p className={`truncate text-[14px] font-semibold leading-tight tabular-nums ${cls}`}>{value}</p>
+    <p className="truncate text-[9.5px] font-semibold uppercase tracking-wider text-slate-500">{label}</p>
+    <p className={`truncate text-[16px] font-semibold leading-tight tabular-nums ${cls}`}>{value}</p>
   </div>
 );
 
 const Sep = () => <span className="mx-0.5 hidden h-5 w-px bg-slate-200 sm:inline-block" />;
 
-const ReplayPlayer = ({ ledger, dayMtm, defaultOpen = false }) => {
+const ReplayPlayer = ({ ledger, dayMtm, defaultOpen = false, embedded = false }) => {
   const [open, setOpen] = useState(!!defaultOpen);
   const [day, setDay] = useState('');
   const [cur, setCur] = useState(-1);
@@ -1392,7 +1174,7 @@ const ReplayPlayer = ({ ledger, dayMtm, defaultOpen = false }) => {
   const [showSpot, setShowSpot] = useState(false);
   const [showPrem, setShowPrem] = useState(false);
   const [showTL, setShowTL] = useState(true);
-  const [showExp, setShowExp] = useState(true);
+  const [showExp, setShowExp] = useState(!embedded);
   const [chartOnly, setChartOnly] = useState(false);
   const [isFs, setIsFs] = useState(false);
   const [flash, setFlash] = useState('');
@@ -1410,7 +1192,6 @@ const ReplayPlayer = ({ ledger, dayMtm, defaultOpen = false }) => {
   const rootRef = useRef(null);
   const lastV = useRef(0);
   const spokenRef = useRef(0);
-  const finalSpeakRef = useRef(false);
   const narrRef = useRef([]);
   const voiceOnRef = useRef(false);
   const actions = useRef({});
@@ -1449,7 +1230,6 @@ const ReplayPlayer = ({ ledger, dayMtm, defaultOpen = false }) => {
   useEffect(() => {
     setPlaying(false);
     setCur(-1);
-    finalSpeakRef.current = false;
     stopSpeech();
   }, [sel]);
 
@@ -1472,23 +1252,12 @@ const ReplayPlayer = ({ ledger, dayMtm, defaultOpen = false }) => {
     return () => clearInterval(id);
   }, [playing, speed, start, end]);
 
+  // day closed: stop the clock. The closing comment is the last narration event, so it is shown and spoken like the others.
   useEffect(() => {
-    if (playing && end > 0 && curM >= end) {
-      setPlaying(false);
-      // day closed while playing: say the exact profit / loss at close time, then "see you tomorrow"
-      if (voiceOn && pts.length) {
-        const fv = pts[pts.length - 1].v;
-        finalSpeakRef.current = true;
-        // tiny delay so the last comment is queued first; the closing line plays right after it (nothing is cut)
-        setTimeout(() => {
-          speakText(finalSayText(fv, lang, end), lang, { tone: fv >= 0 ? 'bigwin' : 'loss', voiceName });
-        }, 60);
-      }
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    if (playing && end > 0 && curM >= end) setPlaying(false);
   }, [playing, curM, end]);
 
-  const narrEvents = useMemo(() => buildNarration(trades, pts, lang, LIVE_COMMENTS), [trades, pts, lang]);
+  const narrEvents = useMemo(() => buildNarration(pts, lang, LIVE_COMMENTS), [pts, lang]);
   narrRef.current = narrEvents;
   voiceOnRef.current = voiceOn;
   const shownNarr = narrEvents.filter((e) => e.m <= curM);
@@ -1534,9 +1303,10 @@ const ReplayPlayer = ({ ledger, dayMtm, defaultOpen = false }) => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [shownNarr.length, voiceOn, playing]);
 
+  // speech is cut only when the user turns voice off / pauses (never automatically at day end)
   useEffect(() => {
-    if (!voiceOn || (!playing && !finalSpeakRef.current)) stopSpeech();
-  }, [playing, voiceOn]);
+    if (!voiceOn) stopSpeech();
+  }, [voiceOn]);
 
   useEffect(() => () => stopSpeech(), []);
 
@@ -1592,6 +1362,8 @@ const ReplayPlayer = ({ ledger, dayMtm, defaultOpen = false }) => {
   const shownEvents = events.filter((e) => e.m <= curM);
 
   const done = pts.length > 0 && curM >= end;
+  const flat = useMemo(() => flatCheck(shown, trades), [shown, trades]);
+  const openFlats = flat.flats.filter((f) => f.open);
   const up = curV >= 0;
 
   const exportVideo = async () => {
@@ -1601,8 +1373,9 @@ const ReplayPlayer = ({ ledger, dayMtm, defaultOpen = false }) => {
     stopRef.current = false;
     setExp({ busy: true, pct: 0, url: '', name: '', err: '', file: null });
     try {
-      // minimum 10 comments; longer videos get more (about 1 comment per 4 sec)
-      const videoNarr = buildNarration(trades, pts, lang, videoCount(vidSec));
+      // longer videos allow more comments (up to about 1 per 4 sec)
+      // the video has its own closing card + closing voice line, so CLOSE is left out here
+      const videoNarr = buildNarration(pts, lang, videoCount(vidSec)).filter((e) => e.kind !== 'CLOSE');
       const out = await recordReplayVideo({
         pts, trades, narr: videoNarr, day: sel, dow: dowOf(sel), start, end, aspect, seconds: vidSec,
         sound: vSound, quality: vQuality, lang, voiceName, fps: vFps,
@@ -1626,14 +1399,16 @@ const ReplayPlayer = ({ ledger, dayMtm, defaultOpen = false }) => {
   const togglePlay = () => {
     if (playing) {
       setPlaying(false);
+      stopSpeech();
       return;
     }
+    stopSpeech();
     if (curM >= end) { setCur(-1); spokenRef.current = 0; }
-    finalSpeakRef.current = false;
     setPlaying(true);
   };
   const step = (d) => {
     setPlaying(false);
+    stopSpeech();
     setCur((c) => Math.min(end, Math.max(start, Math.max(start, c) + d)));
   };
   const toggleFs = () => {
@@ -1691,7 +1466,7 @@ const ReplayPlayer = ({ ledger, dayMtm, defaultOpen = false }) => {
 
   // theme (light)
   const card = 'border-slate-200 bg-white text-slate-800';
-  const tile = 'border-slate-200 bg-slate-50/70';
+  const tile = embedded ? 'border-slate-200 bg-white shadow-sm' : 'border-slate-200 bg-slate-50/70';
   const box = 'border-slate-200 bg-slate-50/40';
   const head = 'text-[#0F1B2D]';
   const muted = 'text-slate-500';
@@ -1700,7 +1475,8 @@ const ReplayPlayer = ({ ledger, dayMtm, defaultOpen = false }) => {
   const tone = (v) => (v > 0 ? 'text-emerald-600' : v < 0 ? 'text-rose-600' : 'text-slate-500');
   const grid = '#e2e8f0';
   const tick = { fontSize: 10, fill: '#64748b' };
-  const chartH = chartOnly ? (isFs ? 'calc(100vh - 250px)' : 480) : (isFs ? 340 : 230);
+  const sheetH = embedded && !chartOnly ? 'max(320px, calc(100vh - 380px))' : null;
+  const chartH = sheetH || (chartOnly ? (isFs ? 'calc(100vh - 250px)' : 480) : (isFs ? 340 : 230));
   const subH = isFs ? 190 : 150;
   const flashBg = flash === 'up' ? 'rgba(16,185,129,0.16)' : flash === 'down' ? 'rgba(244,63,94,0.16)' : undefined;
   const tipStyle = { fontSize: 11, borderRadius: 8, border: '1px solid #e2e8f0', boxShadow: '0 4px 12px rgba(15,27,45,0.08)' };
@@ -1710,25 +1486,27 @@ const ReplayPlayer = ({ ledger, dayMtm, defaultOpen = false }) => {
     <div
       ref={rootRef}
       style={{ background: '#ffffff' }}
-      className={`relative overflow-auto border shadow-[0_1px_3px_rgba(15,27,45,0.06)] ${card} ${isFs ? 'h-full w-full' : 'my-4 rounded-xl'}`}
+      className={`relative overflow-auto border shadow-[0_1px_3px_rgba(15,27,45,0.06)] ${card} ${embedded ? 'rounded-xl' : isFs ? 'h-full w-full' : 'my-4 rounded-xl'}`}
     >
       <style>{'@keyframes rpPulse{0%,100%{opacity:1}50%{opacity:.35}} .rp-pulse{animation:rpPulse 1s infinite}'}</style>
       <div className="h-[3px] w-full bg-gradient-to-r from-emerald-400 via-sky-500 to-indigo-500" />
 
       <div className={isFs ? 'p-4' : 'p-3.5'}>
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="min-w-0">
-            <h3 className={`text-[13px] font-semibold ${head}`}>Day replay</h3>
-            {!chartOnly && (
-              <p className={`mt-0.5 text-[10.5px] ${muted}`}>
-                Watch one backtest day like a live broker terminal. Orders place and close at their real time. MTM is before charges.
-              </p>
-            )}
+        {!embedded && (
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="min-w-0">
+              <h3 className={`text-[13px] font-semibold ${head}`}>Day replay</h3>
+              {!chartOnly && (
+                <p className={`mt-0.5 text-[10.5px] ${muted}`}>
+                  Watch one backtest day like a live broker terminal. Orders place and close at their real time. MTM is before charges.
+                </p>
+              )}
+            </div>
+            <button type="button" onClick={() => setOpen((o) => !o)} className={btn}>
+              {open ? 'Hide replay' : 'Open replay'}
+            </button>
           </div>
-          <button type="button" onClick={() => setOpen((o) => !o)} className={btn}>
-            {open ? 'Hide replay' : 'Open replay'}
-          </button>
-        </div>
+        )}
 
         {open && !days.length && (
           <p className={`mt-3 text-[11px] ${muted}`}>
@@ -1737,7 +1515,7 @@ const ReplayPlayer = ({ ledger, dayMtm, defaultOpen = false }) => {
         )}
 
         {open && days.length > 0 && (
-          <div className="mt-3">
+          <div className={embedded ? '' : 'mt-3'}>
             {/* toolbar */}
             <div className="flex flex-wrap items-center gap-1.5">
               <select value={sel} onChange={(e) => setDay(e.target.value)} className={selCls}>
@@ -1749,10 +1527,10 @@ const ReplayPlayer = ({ ledger, dayMtm, defaultOpen = false }) => {
               <button type="button" onClick={togglePlay} className={playing ? chipOn : btn}>
                 {playing ? '\u275A\u275A Pause' : '\u25B6 Play'}
               </button>
-              <button type="button" onClick={() => { setPlaying(false); setCur(-1); spokenRef.current = 0; finalSpeakRef.current = false; stopSpeech(); }} className={btn}>
+              <button type="button" onClick={() => { setPlaying(false); setCur(-1); spokenRef.current = 0; stopSpeech(); }} className={btn}>
                 {'\u21BA Reset'}
               </button>
-              <button type="button" onClick={() => { setPlaying(false); setCur(end); }} className={btn}>
+              <button type="button" onClick={() => { setPlaying(false); stopSpeech(); setCur(end); }} className={btn}>
                 End {'\u00BB'}
               </button>
               <Sep />
@@ -1886,6 +1664,17 @@ const ReplayPlayer = ({ ledger, dayMtm, defaultOpen = false }) => {
               <p className="mt-1 text-[9.5px] text-slate-400">Blue dot = order placed, red dot = order closed. Spot and Premium charts open from the buttons above.</p>
             )}
 
+            {!chartOnly && (flat.flats.length > 0 || flat.missing > 0) && (
+              <p className="mt-0.5 text-[9.5px] text-slate-500">
+                Flat line check: {flat.flats.length - openFlats.length} flat part(s) with no open position (normal),{' '}
+                <span className={openFlats.length ? 'font-semibold text-amber-600' : ''}>
+                  {openFlats.length} with a position open
+                  {openFlats.length ? ` (${openFlats.slice(-4).map((f) => `${hhmm(f.a)}-${hhmm(f.b)}`).join(', ')})` : ''}
+                </span>
+                , {flat.missing} minute(s) missing in data.
+              </p>
+            )}
+
             {!chartOnly && showSpot && (
               <div className="mt-2">
                 <p className={`mb-1 text-[10.5px] font-semibold ${muted}`}>Spot (underlying)</p>
@@ -1965,7 +1754,7 @@ const ReplayPlayer = ({ ledger, dayMtm, defaultOpen = false }) => {
                 </div>
                 {showTL && (
                   narrEvents.length === 0 ? (
-                    <p className="text-[11px] text-slate-400">No orders for this day.</p>
+                    <p className="text-[11px] text-slate-400">No data for this day.</p>
                   ) : shownNarr.length === 0 ? (
                     <p className="text-[11px] text-slate-400">Press Play - moments appear here as they happen.</p>
                   ) : (
@@ -1974,7 +1763,7 @@ const ReplayPlayer = ({ ledger, dayMtm, defaultOpen = false }) => {
                         <button
                           key={`${e.kind}-${e.m}-${i}`}
                           type="button"
-                          onClick={() => { setPlaying(false); setCur(e.m); }}
+                          onClick={() => { setPlaying(false); stopSpeech(); setCur(e.m); }}
                           className={`flex items-start gap-2 rounded px-1.5 py-0.5 text-left text-[11px] hover:bg-slate-100 ${e.m <= curM ? 'text-slate-800' : 'text-slate-400'}`}
                         >
                           <span className="font-mono tabular-nums text-slate-500">{hhmm(e.m)}</span>
@@ -2012,7 +1801,7 @@ const ReplayPlayer = ({ ledger, dayMtm, defaultOpen = false }) => {
                       </select>
                       <select value={vidSec} onChange={(e) => setVidSec(Number(e.target.value))} disabled={exp.busy} className={selCls}>
                         {VID_SECS.map((s) => (
-                          <option key={s} value={s}>{s} sec ({videoCount(s)} comments)</option>
+                          <option key={s} value={s}>{s} sec (up to {videoCount(s)} comments)</option>
                         ))}
                       </select>
                       <select value={vFps} onChange={(e) => setVFps(Number(e.target.value))} disabled={exp.busy} className={selCls}>
