@@ -1,19 +1,23 @@
 import React, { useState, useMemo, useEffect, useRef } from 'react';
 import { ResponsiveContainer, LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ReferenceLine, ReferenceDot } from 'recharts';
 
-// [replay_player v8] Day replay: light theme, narration in English / Hindi, live voice-over.
-// v8 changes:
-//  - Tamil removed (English + Hindi only)
-//  - comments are short, and only the important ones are kept (first entry, key exits, new low / high ...)
-//    max 5 comments for a 30 sec video (about 1 comment per 6 sec)
-//  - chart never stops for the voice: voice lines are queued, the chart keeps running
-//  - order tags (CE / PE pills) removed from the video chart: only clean dots + pulse ring remain
-//  - MTM text in the video is crisp (no glow / blur on text)
-//  - speed 10x added
+// [replay_player v9] Day replay: light theme, narration in English / Hindi, live voice-over.
+// v9 changes:
+//  - minimum 10 comments (live + video). If there are not enough orders, MTM moments
+//    (new high / new low / green-red turn / profit giveback / comeback) fill the gap
+//  - comments describe ONLY what is already live on the chart (no future talk), with the current MTM
+//  - cinematic, emotional lines: loss = shock / fear, profit = joy (2 variants per type, EN + HI)
+//  - Indian English (en-IN) voice auto-picked, plus a voice dropdown to choose any local voice
+//  - voice tone changes with emotion (pitch + speed); stale lines are skipped so voice never lags behind
+//  - video export uses the same voice + emotion
+// v8 (kept): Tamil removed, chart never stops for the voice, no CE / PE tags in video, crisp MTM text, 10x speed
 
 const SPEEDS = [1, 5, 10, 20, 60];
 const DOW = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
-const LIVE_COMMENTS = 5;
+const LIVE_COMMENTS = 10;
+const MIN_COMMENTS = 10;
+const VID_SECS = [15, 30, 60, 90];
+const videoCount = (sec) => Math.max(MIN_COMMENTS, Math.round(sec / 4));
 
 const pick = (t, keys) => {
   for (const k of keys) {
@@ -143,25 +147,79 @@ const QUALITY = {
 const VLANG = { en: 'en-IN', hi: 'hi-IN' };
 const VNAME = { en: 'English', hi: 'Hindi' };
 
+// Voice emotion: pitch + speed per comment tone
+const TONES = {
+  intro: { rate: 1.08, pitch: 1.1 },
+  neutral: { rate: 1.05, pitch: 1.0 },
+  win: { rate: 1.12, pitch: 1.2 },
+  bigwin: { rate: 1.2, pitch: 1.32 },
+  tense: { rate: 1.0, pitch: 0.9 },
+  loss: { rate: 0.95, pitch: 0.85 },
+  shock: { rate: 0.88, pitch: 0.72 },
+};
+
+const normLang = (l) => String(l || '').replace('_', '-').toLowerCase();
+const VOICE_PREF = /neerja|prabhat|heera|ravi|swara|madhur|rishi|veena|kalpana|hemant|google/i;
+
+// All voices for a language. Indian voices (en-IN / hi-IN) come first, then other regional ones.
+const voicesFor = (lang) => {
+  try {
+    if (typeof window === 'undefined' || !window.speechSynthesis) return [];
+    const vs = window.speechSynthesis.getVoices();
+    const want = (VLANG[lang] || 'en-IN').toLowerCase();
+    const exact = vs.filter((v) => normLang(v.lang) === want);
+    const others = vs.filter((v) => normLang(v.lang).startsWith(lang) && normLang(v.lang) !== want);
+    return exact.concat(others);
+  } catch (e) {
+    return [];
+  }
+};
+
+// Auto pick: chosen name -> Indian natural/neural -> known Indian voice names -> local voice -> first
+const pickVoice = (lang, name) => {
+  const list = voicesFor(lang);
+  if (!list.length) return null;
+  if (name) {
+    const f = list.find((v) => v.name === name);
+    if (f) return f;
+  }
+  const want = (VLANG[lang] || 'en-IN').toLowerCase();
+  const ind = list.filter((v) => normLang(v.lang) === want);
+  const pool = ind.length ? ind : list;
+  return (
+    pool.find((v) => /natural|neural|online/i.test(v.name)) ||
+    pool.find((v) => VOICE_PREF.test(v.name)) ||
+    pool.find((v) => v.localService) ||
+    pool[0]
+  );
+};
+
 // Voice (browser text-to-speech) - queued, never cut. busy.n = number of lines still being spoken.
 const busy = { n: 0, gen: 0 };
 const isSpeaking = () => busy.n > 0;
 
-const speakText = (text, lang, rate = 1.05, queue = true) => {
+// opts: { queue, tone, voiceName, maxQueue }  (maxQueue: skip the line if that many are already waiting, so voice never lags)
+const speakText = (text, lang, opts = {}) => {
   try {
     if (typeof window === 'undefined' || !window.speechSynthesis || !text) return false;
+    const { queue = true, tone: toneKey = 'neutral', voiceName = '', maxQueue = 0 } = opts;
     const synth = window.speechSynthesis;
     if (!queue) {
       synth.cancel();
       busy.gen += 1;
       busy.n = 0;
     }
+    if (maxQueue && busy.n >= maxQueue) return false;
     const u = new SpeechSynthesisUtterance(text);
     u.lang = VLANG[lang] || 'en-IN';
-    const vs = synth.getVoices();
-    const v = vs.find((x) => x.lang === u.lang) || vs.find((x) => x.lang.toLowerCase().startsWith(lang));
-    if (v) u.voice = v;
-    u.rate = rate;
+    const v = pickVoice(lang, voiceName);
+    if (v) {
+      u.voice = v;
+      u.lang = v.lang || u.lang;
+    }
+    const tp = TONES[toneKey] || TONES.neutral;
+    u.rate = tp.rate;
+    u.pitch = tp.pitch;
     const myGen = busy.gen;
     let done = false;
     const fin = () => {
@@ -213,33 +271,137 @@ const reasonKey = (r) => {
   return 'other';
 };
 
-// Short templates: [text shown on screen, text spoken]. Placeholders: {leg} {act} {at} {res} {amt}
+// Cinematic templates. Every key has 2 variants, each variant = [text shown on screen, text spoken].
+// Placeholders: {leg} {act} {at} {res} {amt} {mtm}
+// Loss = shock / fear, profit = joy. Lines only describe what has ALREADY happened (live).
 const TPL = {
   en: {
-    entryFirst: ['Strategy live. {leg} {act}{at}.', 'Strategy live. {leg} {act}{at}.'],
-    sl: ['{leg} stopped out, {res} {amt}.', '{leg} stopped out, {res} {amt}.'],
-    tgt: ['{leg} target hit, {res} {amt}.', '{leg} target hit, {res} {amt}.'],
-    time: ['Time exit, {res} {amt}.', 'Time exit, {res} {amt}.'],
-    other: ['{leg} closed, {res} {amt}.', '{leg} closed, {res} {amt}.'],
+    entryFirst: [
+      ['Strategy live! {leg} {act}{at}. Here we go!', 'Strategy is live! {leg} {act}{at}. Here we go!'],
+      ['And we are LIVE! {leg} {act}{at}.', 'And we are live! {leg} {act}{at}. Fasten your seat belts!'],
+    ],
+    entryNext: [
+      ['{leg} {act}{at}. More action!', '{leg} {act}{at}. More action on the board!'],
+      ['New order! {leg} {act}{at}.', 'New order in! {leg} {act}{at}.'],
+    ],
+    sl: [
+      ['Ouch! {leg} stopped out, {res} {amt}.', 'Ouch! {leg} stopped out. {res} {amt}. That hurts!'],
+      ['Oh no! {leg} hits the stop loss, {res} {amt}.', 'Oh no! {leg} hits the stop loss. {res} {amt}. Hold your breath!'],
+    ],
+    tgt: [
+      ['Boom! {leg} target hit, {res} {amt}!', 'Boom! {leg} target hit! {res} {amt}! Yes!'],
+      ['Beautiful! {leg} hits the target, {res} {amt}!', 'Beautiful! {leg} smashes the target! {res} {amt}!'],
+    ],
+    exitWin: [
+      ['Nice! {leg} closed in green, {res} {amt}!', 'Nice! {leg} closed in the green. {res} {amt}!'],
+      ['Sweet! {leg} booked, {res} {amt}!', 'Sweet! {leg} booked with {res} {amt}!'],
+    ],
+    exitLoss: [
+      ['Danger! {leg} closed in red, {res} {amt}.', 'Danger! {leg} closed in the red. {res} {amt}.'],
+      ['Ouch! {leg} closed, {res} {amt}.', 'Ouch! {leg} closed with {res} {amt}.'],
+    ],
+    timeWin: [
+      ['Time exit, what a finish! {res} {amt}!', 'Time exit, and what a finish! {res} {amt}!'],
+      ['Closing bell! {res} {amt}, in the green!', 'Closing bell! {res} {amt}, in the green!'],
+    ],
+    timeLoss: [
+      ['Time exit, but it hurts. {res} {amt}.', 'Time exit, but it hurts. {res} {amt}.'],
+      ['Closing bell, in the red. {res} {amt}.', 'Closing bell, and we are in the red. {res} {amt}.'],
+    ],
+    newPeak: [
+      ['Fresh high! MTM {mtm}!', 'Fresh high! MTM {mtm}! Fire!'],
+      ['Climbing fast! MTM {mtm}!', 'Climbing fast! MTM {mtm}! Unstoppable!'],
+    ],
+    newLow: [
+      ['Danger zone! New low, MTM {mtm}.', 'Danger zone! New low. MTM {mtm}. Hold your breath!'],
+      ['Falling hard! MTM {mtm}.', 'Falling hard! MTM {mtm}. This is getting scary!'],
+    ],
+    turnProfit: [
+      ['Back in green! MTM {mtm}!', 'Back in the green! MTM {mtm}! What a turn!'],
+      ['Crossed zero! MTM {mtm}!', 'Crossed zero! MTM {mtm}! Profit zone!'],
+    ],
+    turnLoss: [
+      ['Red alert! MTM below zero, {mtm}.', 'Red alert! MTM slips below zero. {mtm}.'],
+      ['Slipping into red! MTM {mtm}.', 'Slipping into the red! MTM {mtm}. Careful now!'],
+    ],
+    giveback: [
+      ['Profit melting! MTM {mtm}.', 'Profit is melting away! MTM {mtm}.'],
+      ['Gains slipping away! MTM {mtm}.', 'Gains are slipping away! MTM {mtm}.'],
+    ],
+    recover: [
+      ['What a comeback! MTM {mtm}!', 'What a comeback! MTM {mtm}! Never give up!'],
+      ['Fighting back! MTM {mtm}!', 'Fighting back! MTM {mtm}! Bulls are alive!'],
+    ],
   },
   hi: {
-    entryFirst: ['Strategy shuru! {leg} {act}{at}.', '\u0938\u094D\u091F\u094D\u0930\u0948\u091F\u0947\u091C\u0940 \u0936\u0941\u0930\u0942\u0964 {leg} {act}{at}\u0964'],
-    sl: ['{leg} SL hit, {res} {amt}.', '{leg} \u0938\u094D\u091F\u0949\u092A \u0932\u0949\u0938 \u0939\u093F\u091F\u0964 {res} {amt}\u0964'],
-    tgt: ['{leg} target hit, {res} {amt}.', '{leg} \u091F\u093E\u0930\u0917\u0947\u091F \u0939\u093F\u091F\u0964 {res} {amt}\u0964'],
-    time: ['Time exit, {res} {amt}.', '\u091F\u093E\u0907\u092E \u090F\u0917\u094D\u091C\u093C\u093F\u091F\u0964 {res} {amt}\u0964'],
-    other: ['{leg} close, {res} {amt}.', '{leg} \u0915\u094D\u0932\u094B\u091C\u093C\u0964 {res} {amt}\u0964'],
+    entryFirst: [
+      ['Strategy LIVE! {leg} {act}{at}. Chalo shuru!', '\u0938\u094D\u091F\u094D\u0930\u0948\u091F\u0947\u091C\u0940 \u0932\u093E\u0907\u0935! {leg} {act}{at}\u0964 \u091A\u0932\u094B \u0936\u0941\u0930\u0942 \u0915\u0930\u0924\u0947 \u0939\u0948\u0902!'],
+      ['Game on! {leg} {act}{at}.', '\u0917\u0947\u092E \u0911\u0928! {leg} {act}{at}\u0964'],
+    ],
+    entryNext: [
+      ['{leg} {act}{at}. Aur ek order!', '{leg} {act}{at}\u0964 \u0914\u0930 \u090F\u0915 \u0911\u0930\u094D\u0921\u0930!'],
+      ['Naya order! {leg} {act}{at}.', '\u0928\u092F\u093E \u0911\u0930\u094D\u0921\u0930! {leg} {act}{at}\u0964'],
+    ],
+    sl: [
+      ['Oh no! {leg} SL hit, {res} {amt}.', '\u0905\u0930\u0947 \u0928\u0939\u0940\u0902! {leg} \u0938\u094D\u091F\u0949\u092A \u0932\u0949\u0938 \u0939\u093F\u091F\u0964 {res} {amt}\u0964'],
+      ['Dil dhadka! {leg} SL lag gaya, {res} {amt}.', '\u0926\u093F\u0932 \u0927\u0921\u093C\u0915 \u0917\u092F\u093E! {leg} \u0938\u094D\u091F\u0949\u092A \u0932\u0949\u0938 \u0932\u0917 \u0917\u092F\u093E\u0964 {res} {amt}\u0964'],
+    ],
+    tgt: [
+      ['Boom! {leg} target hit, {res} {amt}!', '\u0927\u092E\u093E\u0915\u093E! {leg} \u091F\u093E\u0930\u0917\u0947\u091F \u0939\u093F\u091F! {res} {amt}!'],
+      ['Zabardast! Target pura, {res} {amt}!', '\u091C\u093C\u092C\u0930\u0926\u0938\u094D\u0924! \u091F\u093E\u0930\u0917\u0947\u091F \u092A\u0942\u0930\u093E! {res} {amt}!'],
+    ],
+    exitWin: [
+      ['Shabash! {leg} green me close, {res} {amt}!', '\u0936\u093E\u092C\u093E\u0936! {leg} \u0917\u094D\u0930\u0940\u0928 \u092E\u0947\u0902 \u0915\u094D\u0932\u094B\u091C\u093C! {res} {amt}!'],
+      ['Mast! {leg} profit me band, {res} {amt}!', '\u092E\u0938\u094D\u0924! {leg} \u092E\u0941\u0928\u093E\u092B\u093C\u0947 \u092E\u0947\u0902 \u092C\u0902\u0926! {res} {amt}!'],
+    ],
+    exitLoss: [
+      ['Khatra! {leg} red me close, {res} {amt}.', '\u0916\u0924\u0930\u093E! {leg} \u0930\u0947\u0921 \u092E\u0947\u0902 \u0915\u094D\u0932\u094B\u091C\u093C\u0964 {res} {amt}\u0964'],
+      ['Ouch! {leg} loss me band, {res} {amt}.', '\u0906\u0909\u091A! {leg} \u0928\u0941\u0915\u0938\u093E\u0928 \u092E\u0947\u0902 \u092C\u0902\u0926\u0964 {res} {amt}\u0964'],
+    ],
+    timeWin: [
+      ['Time exit, shandar finish! {res} {amt}!', '\u091F\u093E\u0907\u092E \u090F\u0917\u094D\u091C\u093C\u093F\u091F, \u0936\u093E\u0928\u0926\u093E\u0930 \u092B\u093F\u0928\u093F\u0936! {res} {amt}!'],
+      ['Closing bell! {res} {amt}, green me!', '\u0915\u094D\u0932\u094B\u091C\u093C\u093F\u0902\u0917 \u092C\u0947\u0932! {res} {amt}, \u0917\u094D\u0930\u0940\u0928 \u092E\u0947\u0902!'],
+    ],
+    timeLoss: [
+      ['Time exit, par dard hua. {res} {amt}.', '\u091F\u093E\u0907\u092E \u090F\u0917\u094D\u091C\u093C\u093F\u091F, \u092A\u0930 \u0926\u0930\u094D\u0926 \u0939\u0941\u0906\u0964 {res} {amt}\u0964'],
+      ['Closing bell, red me. {res} {amt}.', '\u0915\u094D\u0932\u094B\u091C\u093C\u093F\u0902\u0917 \u092C\u0947\u0932, \u0930\u0947\u0921 \u092E\u0947\u0902\u0964 {res} {amt}\u0964'],
+    ],
+    newPeak: [
+      ['Naya high! MTM {mtm}!', '\u0928\u092F\u093E \u0939\u093E\u0908! \u090F\u092E \u091F\u0940 \u090F\u092E {mtm}!'],
+      ['Tezi se upar! MTM {mtm}!', '\u0924\u0947\u091C\u093C\u0940 \u0938\u0947 \u090A\u092A\u0930! \u090F\u092E \u091F\u0940 \u090F\u092E {mtm}!'],
+    ],
+    newLow: [
+      ['Danger zone! Naya low, MTM {mtm}.', '\u0921\u0947\u0902\u091C\u0930 \u091C\u093C\u094B\u0928! \u0928\u092F\u093E \u0932\u094B, \u090F\u092E \u091F\u0940 \u090F\u092E {mtm}\u0964'],
+      ['Gir raha hai! MTM {mtm}.', '\u0917\u093F\u0930 \u0930\u0939\u093E \u0939\u0948! \u090F\u092E \u091F\u0940 \u090F\u092E {mtm}\u0964'],
+    ],
+    turnProfit: [
+      ['Green ho gaya! MTM {mtm}!', '\u0917\u094D\u0930\u0940\u0928 \u0939\u094B \u0917\u092F\u093E! \u090F\u092E \u091F\u0940 \u090F\u092E {mtm}!'],
+      ['Zero cross! MTM {mtm}!', '\u091C\u093C\u0940\u0930\u094B \u0915\u094D\u0930\u0949\u0938! \u090F\u092E \u091F\u0940 \u090F\u092E {mtm}!'],
+    ],
+    turnLoss: [
+      ['Red alert! MTM zero ke neeche, {mtm}.', '\u0930\u0947\u0921 \u0905\u0932\u0930\u094D\u091F! \u090F\u092E \u091F\u0940 \u090F\u092E \u091C\u093C\u0940\u0930\u094B \u0915\u0947 \u0928\u0940\u091A\u0947, {mtm}\u0964'],
+      ['Red me phisal gaya! MTM {mtm}.', '\u0930\u0947\u0921 \u092E\u0947\u0902 \u092B\u093F\u0938\u0932 \u0917\u092F\u093E! \u090F\u092E \u091F\u0940 \u090F\u092E {mtm}\u0964'],
+    ],
+    giveback: [
+      ['Profit pighal raha hai! MTM {mtm}.', '\u092E\u0941\u0928\u093E\u092B\u093C\u093E \u092A\u093F\u0918\u0932 \u0930\u0939\u093E \u0939\u0948! \u090F\u092E \u091F\u0940 \u090F\u092E {mtm}\u0964'],
+      ['Profit haath se ja raha hai! MTM {mtm}.', '\u092E\u0941\u0928\u093E\u092B\u093C\u093E \u0939\u093E\u0925 \u0938\u0947 \u091C\u093E \u0930\u0939\u093E \u0939\u0948! \u090F\u092E \u091F\u0940 \u090F\u092E {mtm}\u0964'],
+    ],
+    recover: [
+      ['Kya comeback! MTM {mtm}!', '\u0915\u094D\u092F\u093E \u0915\u092E\u092C\u0948\u0915! \u090F\u092E \u091F\u0940 \u090F\u092E {mtm}!'],
+      ['Wapas ladai! MTM {mtm}!', '\u0935\u093E\u092A\u0938 \u0932\u0921\u093C\u093E\u0908! \u090F\u092E \u091F\u0940 \u090F\u092E {mtm}!'],
+    ],
   },
 };
 
 // short MTM remark added to an exit comment only when something important happened
 const SUF = {
   en: {
-    newLow: [' New low.', ' New low.'],
-    newPeak: [' New high.', ' New high.'],
-    turnProfit: [' MTM green.', ' MTM green.'],
-    turnLoss: [' MTM red.', ' MTM red.'],
-    recover: [' Recovering.', ' Recovering.'],
-    giveback: [' Profit given back.', ' Profit given back.'],
+    newLow: [' Danger, new low!', ' Danger, new low!'],
+    newPeak: [' Fresh high!', ' Fresh high!'],
+    turnProfit: [' Back in green!', ' Back in the green!'],
+    turnLoss: [' Slipping into red!', ' Slipping into the red!'],
+    recover: [' Fighting back!', ' Fighting back!'],
+    giveback: [' Profit melting!', ' Profit is melting!'],
   },
   hi: {
     newLow: [' Naya low.', ' \u0928\u092F\u093E \u0932\u094B\u0964'],
@@ -278,10 +440,13 @@ const mtmState = (a, b, lowS, peakS) => {
   return a < b ? 'drop' : 'rise';
 };
 
-// Builds only the IMPORTANT comments (max maxN). Every order still shows as a dot on the chart.
+// Builds the comments (at least MIN_COMMENTS when the day has enough happening, max maxN).
+// Every comment is about something that has ALREADY happened at that minute (live), with the current MTM.
+// Every order still shows as a dot on the chart.
 const buildNarration = (trades, pts, lang, maxN = LIVE_COMMENTS) => {
   const L = TPL[lang] ? lang : 'en';
   if (!trades.length || !pts.length) return [];
+  const want = Math.max(MIN_COMMENTS, maxN);
   const groups = {};
   trades.forEach((t) => {
     [['ENTRY', t.et], ['EXIT', t.xt]].forEach(([kind, m]) => {
@@ -293,6 +458,9 @@ const buildNarration = (trades, pts, lang, maxN = LIVE_COMMENTS) => {
   const list = Object.values(groups).sort((p, q) => p.m - q.m || (p.kind < q.kind ? -1 : 1));
   const span = Math.max(1, pts[pts.length - 1].m - pts[0].m);
   const px = (v) => (v !== null && v !== undefined ? v.toFixed(1) : '-');
+  const sayFix = (s) => (L === 'en' ? s.replace(/MTM/g, 'M T M') : s);
+  let vi = 0;
+  const pickV = (arr) => arr[(vi++) % arr.length];
 
   const exitPnls = list.filter((g) => g.kind === 'EXIT').map((g) => g.list.reduce((s, t) => s + t.realized, 0));
   const maxAbs = Math.max(1, ...exitPnls.map((v) => Math.abs(v)));
@@ -325,51 +493,121 @@ const buildNarration = (trades, pts, lang, maxN = LIVE_COMMENTS) => {
     if (g.kind === 'ENTRY') {
       const first = entryIdx === 0;
       entryIdx += 1;
-      if (!first) return; // no comment for later entries (dot only)
       const buy = t0.side === 'BUY';
       const ak = n === 1 ? (buy ? 'b' : 's') : 'm';
       vN.act = ACT_N[L][ak];
       vS.act = ACT_S[L][ak];
       vN.at = n === 1 ? ` @ ${px(t0.ep)}` : '';
       vS.at = n === 1 ? AT_S[L](px(t0.ep)) : '';
-      const t = TPL[L].entryFirst;
-      let say = fill(t[1], vS);
-      if (L === 'en') say = say.replace(/MTM/g, 'M T M');
-      cands.push({ m: g.m, kind: 'ENTRY', pnl: 0, narr: fill(t[0], vN), say, state, score: 100 });
+      const t = pickV(first ? TPL[L].entryFirst : TPL[L].entryNext);
+      cands.push({
+        m: g.m, kind: 'ENTRY', pnl: 0, tone: 'intro',
+        narr: fill(t[0], vN), say: sayFix(fill(t[1], vS)), state,
+        score: first ? 100 : 28,
+      });
       return;
     }
 
     const pnl = g.list.reduce((s, t) => s + t.realized, 0);
     const keys = g.list.map((t) => reasonKey(t.reason));
-    const key = new Set(keys).size === 1 ? keys[0] : 'other';
+    const rk = new Set(keys).size === 1 ? keys[0] : 'other';
+    let key;
+    if (rk === 'sl' && pnl < 0) key = 'sl';
+    else if (rk === 'tgt' && pnl >= 0) key = 'tgt';
+    else if (rk === 'time') key = pnl >= 0 ? 'timeWin' : 'timeLoss';
+    else key = pnl >= 0 ? 'exitWin' : 'exitLoss';
     const pr = pnl >= 0 ? 'p' : 'l';
     vN.res = RES_N[L][pr];
     vS.res = RES_S[L][pr];
     vN.amt = absInr(pnl);
     vS.amt = amtSay(Math.abs(pnl), L) + RUP[L];
-    const t = TPL[L][key];
+    const t = pickV(TPL[L][key]);
     const suf = SUF[L][state];
-    let narr = fill(t[0], vN) + (suf ? suf[0] : '');
-    let say = fill(t[1], vS) + (suf ? suf[1] : '');
-    if (L === 'en') say = say.replace(/MTM/g, 'M T M');
+    const narr = fill(t[0], vN) + (suf ? suf[0] : '');
+    const say = sayFix(fill(t[1], vS) + (suf ? suf[1] : ''));
+    const big = Math.abs(pnl) >= 0.6 * maxAbs;
+    const tone = pnl >= 0 ? (big || key === 'tgt' ? 'bigwin' : 'win') : (big || key === 'sl' ? 'shock' : 'loss');
     const score = 50 + 40 * (Math.abs(pnl) / maxAbs) + (key === 'sl' || key === 'tgt' ? 10 : 0) + (suf ? 15 : 0) + (gi === lastExitIdx ? 20 : 0);
-    cands.push({ m: g.m, kind: 'EXIT', pnl, narr, say, state, score });
+    cands.push({ m: g.m, kind: 'EXIT', pnl, tone, narr, say, state, score });
   });
 
-  // pick the best ones, keep them spread out so the voice never piles up
-  const minGap = Math.max(5, span / (maxN * 3));
-  const chosen = [];
-  cands.slice().sort((p, q) => q.score - p.score).forEach((c) => {
-    if (chosen.length >= maxN) return;
-    if (chosen.some((x) => Math.abs(x.m - c.m) < minGap)) return;
-    chosen.push(c);
+  // MTM moments scanned from the minute series (only things that already happened at that minute)
+  const amp = Math.max(1, ...pts.map((p) => Math.abs(p.v)));
+  let pk = 0;
+  let lw = 0;
+  let annPk = 0;
+  let annLw = 0;
+  let gbDone = false;
+  let rcDone = false;
+  let lastZeroM = -1e9;
+  let prevV = pts[0].v;
+  const MOM_TONE = { newPeak: 'win', turnProfit: 'bigwin', recover: 'win', newLow: 'shock', turnLoss: 'shock', giveback: 'tense' };
+  const MOM_SIGN = { newPeak: 1, turnProfit: 1, recover: 1, newLow: -1, turnLoss: -1, giveback: -1 };
+  pts.forEach((p, i) => {
+    const cv = p.v;
+    let st = '';
+    if (i > 0 && p.m - lastZeroM >= 10) {
+      if (prevV < 0 && cv >= 0) st = 'turnProfit';
+      else if (prevV >= 0 && cv < 0) st = 'turnLoss';
+      if (st) lastZeroM = p.m;
+    }
+    if (!st && cv > pk && cv > 0 && cv - annPk >= 0.2 * amp) {
+      st = 'newPeak';
+      annPk = cv;
+    }
+    if (!st && cv < lw && cv < 0 && annLw - cv >= 0.2 * amp) {
+      st = 'newLow';
+      annLw = cv;
+    }
+    if (!st && !gbDone && pk > 0 && pk >= 0.2 * amp && cv <= pk * 0.55) {
+      st = 'giveback';
+      gbDone = true;
+    }
+    if (!st && !rcDone && lw < 0 && Math.abs(lw) >= 0.2 * amp && cv - lw >= 0.5 * Math.abs(lw)) {
+      st = 'recover';
+      rcDone = true;
+    }
+    if (cv > pk) { pk = cv; gbDone = false; }
+    if (cv < lw) { lw = cv; rcDone = false; }
+    prevV = cv;
+    if (!st) return;
+    const vN = { mtm: inr(cv) };
+    const vS = { mtm: amtSay(cv, L) + RUP[L] };
+    const t = pickV(TPL[L][st]);
+    const score = 35 + 30 * (Math.abs(cv) / amp) + (st === 'turnProfit' || st === 'turnLoss' ? 10 : 0);
+    cands.push({
+      m: p.m, kind: 'MOMENT', pnl: MOM_SIGN[st], tone: MOM_TONE[st],
+      narr: fill(t[0], vN), say: sayFix(fill(t[1], vS)), state: st, score,
+    });
   });
+
+  // pick the best ones, keep them spread out so the voice never piles up.
+  // If we still have fewer than wanted, the gap is relaxed step by step.
+  const sorted = cands.slice().sort((p, q) => q.score - p.score);
+  let gap = Math.max(3, span / (want * 1.5));
+  let chosen = [];
+  for (let tries = 0; tries < 12; tries++) {
+    chosen = [];
+    sorted.forEach((c) => {
+      if (chosen.length >= want) return;
+      if (chosen.some((x) => Math.abs(x.m - c.m) < gap)) return;
+      chosen.push(c);
+    });
+    if (chosen.length >= want || gap <= 1) break;
+    gap = Math.max(1, gap * 0.6);
+  }
   return chosen.sort((p, q) => p.m - q.m);
 };
 
 const finalSayText = (v, lang) => {
-  if (lang === 'hi') return `\u0926\u093F\u0928 \u0916\u0924\u094D\u092E\u0964 \u092B\u093E\u0907\u0928\u0932 \u090F\u092E \u091F\u0940 \u090F\u092E ${amtSay(v, lang)} \u0930\u0941\u092A\u092F\u0947\u0964`;
-  return `Day closed. Final M T M ${amtSay(v, lang)} rupees.`;
+  if (lang === 'hi') {
+    return v >= 0
+      ? `\u0926\u093F\u0928 \u0916\u0924\u094D\u092E! \u0915\u094D\u092F\u093E \u0936\u093E\u0928\u0926\u093E\u0930 \u0926\u093F\u0928! \u092B\u093E\u0907\u0928\u0932 \u090F\u092E \u091F\u0940 \u090F\u092E ${amtSay(v, lang)} \u0930\u0941\u092A\u092F\u0947!`
+      : `\u0926\u093F\u0928 \u0916\u0924\u094D\u092E\u0964 \u092E\u0941\u0936\u094D\u0915\u093F\u0932 \u0926\u093F\u0928 \u0930\u0939\u093E\u0964 \u092B\u093E\u0907\u0928\u0932 \u090F\u092E \u091F\u0940 \u090F\u092E ${amtSay(v, lang)} \u0930\u0941\u092A\u092F\u0947\u0964`;
+  }
+  return v >= 0
+    ? `Day closed! What a day! Final M T M ${amtSay(v, lang)} rupees. Brilliant!`
+    : `Day closed. A tough one. Final M T M ${amtSay(v, lang)} rupees.`;
 };
 
 // ---------- audio: soft music bed + gentle sound effects (captured into the video) ----------
@@ -792,7 +1030,7 @@ const drawFrame = (ctx, W, H, o, m, outroT, introT = -1) => {
     ctx.font = vmono(30, 700);
     ctx.fillText(hhmm(last.m), tx, bannerY + 36);
     ctx.font = vfont(16, 800);
-    ctx.fillText(last.kind === 'ENTRY' ? 'ORDER IN' : 'ORDER OUT', tx, bannerY + 68);
+    ctx.fillText(last.kind === 'ENTRY' ? 'ORDER IN' : last.kind === 'EXIT' ? 'ORDER OUT' : 'MTM ALERT', tx, bannerY + 68);
     ctx.fillStyle = '#f1f5f9';
     ctx.font = vfont(fs, 600);
     wrapText(ctx, last.narr, W - P - 28 - nx, maxLines).forEach((ln, i) => ctx.fillText(ln, nx + (1 - k) * 28, bannerY + 36 + i * lh));
@@ -920,7 +1158,7 @@ const drawFrame = (ctx, W, H, o, m, outroT, introT = -1) => {
 };
 
 // sound: 'none' | 'soft' (music + effects) | 'voice' (music + effects + voice) | 'vonly' (voice only)
-const recordReplayVideo = async ({ pts, trades, narr, day, dow, start, end, aspect, seconds, sound, quality, lang, fps = 30, onProgress, shouldStop }) => {
+const recordReplayVideo = async ({ pts, trades, narr, day, dow, start, end, aspect, seconds, sound, quality, lang, voiceName = '', fps = 30, onProgress, shouldStop }) => {
   const mime = pickMime();
   if (!mime) throw new Error('This browser cannot record video. Use the latest Chrome or Edge.');
   const dim = ASPECTS[aspect] || ASPECTS['16:9'];
@@ -1040,7 +1278,8 @@ const recordReplayVideo = async ({ pts, trades, narr, day, dow, start, end, aspe
     const fire = (e) => {
       e.t0 = o.clock;
       if (actx && dest && wantFx) playSfx(actx, dest, e.kind, e.pnl);
-      if (voice) speakText(e.say, lang); // queued: the chart keeps running, lines play one after another
+      // queued: the chart keeps running; if 2 lines are already waiting, this one is skipped so voice never lags behind the chart
+      if (voice) speakText(e.say, lang, { tone: e.tone, voiceName, maxQueue: 2 });
     };
     const frame = (now) => {
       if (!last) last = now;
@@ -1069,7 +1308,7 @@ const recordReplayVideo = async ({ pts, trades, narr, day, dow, start, end, aspe
         if (!outroFired) {
           outroFired = true;
           if (actx && dest && wantFx) playSfx(actx, dest, 'EXIT', finalV);
-          if (voice) speakText(finalSayText(finalV, lang), lang);
+          if (voice) speakText(finalSayText(finalV, lang), lang, { tone: finalV >= 0 ? 'bigwin' : 'loss', voiceName });
         }
       }
       try {
@@ -1131,6 +1370,7 @@ const ReplayPlayer = ({ ledger, dayMtm }) => {
   const [lang, setLang] = useState('en');
   const [voiceOn, setVoiceOn] = useState(false);
   const [voiceVer, setVoiceVer] = useState(0);
+  const [voiceName, setVoiceName] = useState('');
   const [aspect, setAspect] = useState('16:9');
   const [vidSec, setVidSec] = useState(30);
   const [vFps, setVFps] = useState(30);
@@ -1211,15 +1451,26 @@ const ReplayPlayer = ({ ledger, dayMtm }) => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [lang, voiceVer]);
 
-  // live voice-over: every new comment is queued and spoken in order (nothing is cancelled)
+  // all voices for the selected language (Indian first) for the voice dropdown
+  const voiceList = useMemo(() => voicesFor(lang),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [lang, voiceVer]);
+
+  // language changed -> go back to Auto (Indian voice)
+  useEffect(() => { setVoiceName(''); }, [lang]);
+
+  // live voice-over: every new comment is queued and spoken in order.
+  // Old lines (after a slider jump or a lag) are skipped, so the voice only talks about what is live NOW.
   useEffect(() => {
     if (spokenRef.current > shownNarr.length) spokenRef.current = shownNarr.length;
     if (!voiceOn || !playing || exp.busy) {
       spokenRef.current = shownNarr.length;
       return;
     }
+    const staleMin = Math.max(10, speed * 4);
     while (spokenRef.current < shownNarr.length) {
-      speakText(shownNarr[spokenRef.current].say, lang);
+      const e = shownNarr[spokenRef.current];
+      if (curM - e.m <= staleMin) speakText(e.say, lang, { tone: e.tone, voiceName, maxQueue: 2 });
       spokenRef.current += 1;
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -1292,11 +1543,11 @@ const ReplayPlayer = ({ ledger, dayMtm }) => {
     stopRef.current = false;
     setExp({ busy: true, pct: 0, url: '', name: '', err: '', file: null });
     try {
-      // about 1 comment per 6 sec of video (30 sec = 5 comments)
-      const videoNarr = buildNarration(trades, pts, lang, Math.max(3, Math.round(vidSec / 6)));
+      // minimum 10 comments; longer videos get more (about 1 comment per 4 sec)
+      const videoNarr = buildNarration(trades, pts, lang, videoCount(vidSec));
       const out = await recordReplayVideo({
         pts, trades, narr: videoNarr, day: sel, dow: dowOf(sel), start, end, aspect, seconds: vidSec,
-        sound: vSound, quality: vQuality, lang, fps: vFps,
+        sound: vSound, quality: vQuality, lang, voiceName, fps: vFps,
         onProgress: (pct) => setExp((x) => ({ ...x, pct })),
         shouldStop: () => stopRef.current,
       });
@@ -1504,20 +1755,33 @@ const ReplayPlayer = ({ ledger, dayMtm }) => {
               </div>
             )}
 
-            {/* live narration (short, important comments only) */}
+            {/* live narration (cinematic comments, only what is already live) */}
             <div
               className="mt-2 flex flex-wrap items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5"
               style={{ borderLeft: '4px solid ' + (lastNarr ? (lastNarr.kind === 'ENTRY' ? '#6366f1' : lastNarr.pnl >= 0 ? '#10b981' : '#f43f5e') : '#cbd5e1') }}
             >
               <span className="font-mono text-[11px] font-semibold tabular-nums text-slate-500">{lastNarr ? hhmm(lastNarr.m) : hhmm(curM)}</span>
               <p className="min-w-0 flex-1 break-words text-[11.5px] font-medium text-slate-800">
-                {lastNarr ? lastNarr.narr : 'Press Play - key comments will appear here.'}
+                {lastNarr ? lastNarr.narr : 'Press Play - live comments will appear here.'}
               </p>
               <button type="button" onClick={() => setLang('en')} className={lang === 'en' ? chipOn : btn}>EN</button>
               <button type="button" onClick={() => setLang('hi')} className={lang === 'hi' ? chipOn : btn}>HI</button>
               <button type="button" onClick={() => setVoiceOn((v) => !v)} className={voiceOn ? chipOn : btn}>
                 {voiceOn ? 'Voice ON' : 'Voice OFF'}
               </button>
+              <select
+                value={voiceName}
+                onChange={(e) => setVoiceName(e.target.value)}
+                className={`${selCls} max-w-[200px]`}
+                title="Choose the voice (Indian voices are listed first)"
+              >
+                <option value="">{lang === 'en' ? 'Auto (Indian English)' : 'Auto (Hindi)'}</option>
+                {voiceList.map((v) => (
+                  <option key={v.name + v.lang} value={v.name}>
+                    {v.name} ({v.lang})
+                  </option>
+                ))}
+              </select>
             </div>
             {voiceOn && !hasVoice && (
               <p className="mt-1 text-[10px] text-amber-600">
@@ -1680,10 +1944,9 @@ const ReplayPlayer = ({ ledger, dayMtm }) => {
                         <option value="2160p">4K 2160p (ultra sharp, heavy)</option>
                       </select>
                       <select value={vidSec} onChange={(e) => setVidSec(Number(e.target.value))} disabled={exp.busy} className={selCls}>
-                        <option value={15}>15 sec (3 comments)</option>
-                        <option value={30}>30 sec (5 comments)</option>
-                        <option value={60}>60 sec (10 comments)</option>
-                        <option value={90}>90 sec (15 comments)</option>
+                        {VID_SECS.map((s) => (
+                          <option key={s} value={s}>{s} sec ({videoCount(s)} comments)</option>
+                        ))}
                       </select>
                       <select value={vFps} onChange={(e) => setVFps(Number(e.target.value))} disabled={exp.busy} className={selCls}>
                         <option value={30}>30 fps (standard)</option>
@@ -1713,7 +1976,7 @@ const ReplayPlayer = ({ ledger, dayMtm }) => {
                     </p>
                     {(vSound === 'voice' || vSound === 'vonly') && (
                       <p className="mt-0.5 text-[9.5px] text-slate-400">
-                        Voice-over: when you press Record, the browser asks to share this tab. Choose &quot;This Tab&quot; and tick &quot;Share tab audio&quot;. Keep your speakers on and do not mute the tab. The chart keeps running, voice lines play one after another.
+                        Voice-over: when you press Record, the browser asks to share this tab. Choose &quot;This Tab&quot; and tick &quot;Share tab audio&quot;. Keep your speakers on and do not mute the tab. The chart keeps running, voice lines play one after another. The voice selected in the dropdown above is used.
                       </p>
                     )}
                     {exp.err && <p className="mt-1 text-[11px] text-rose-600">{exp.err}</p>}
