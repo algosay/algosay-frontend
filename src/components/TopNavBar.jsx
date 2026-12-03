@@ -1,3 +1,4 @@
+// [no_fyers v1]
 // ALGOSAY_NAV_V1 (same look as the Portfolio header: navy gradient, logo.png, green Say, gradient stripe)
 import React from 'react';
 import { signOut } from 'firebase/auth';
@@ -11,8 +12,6 @@ const TopNavBar = ({
   openStrategiesModal,
   setShowProfileModal,
   setShowPricingModal,
-  isFyersConnected,
-  handleFyersLogin,
   activeTab,       // 'trade' or 'wealth'
   setActiveTab
 }) => {
@@ -68,22 +67,6 @@ const TopNavBar = ({
               {user?.email || user?.displayName}
             </button>
           </div>
-
-          {/* Fyers badge */}
-          {isFyersConnected ? (
-            <div className="flex items-center gap-1.5 px-2.5 py-1 bg-emerald-400/10 border border-emerald-400/30 rounded-full cursor-default">
-              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400"></span>
-              <span className="text-[11px] font-semibold text-emerald-300 hidden md:block">Fyers connected</span>
-            </div>
-          ) : (
-            <button
-              onClick={handleFyersLogin}
-              className="flex items-center gap-1.5 px-2.5 py-1 bg-orange-400/10 hover:bg-orange-400/20 border border-orange-400/30 rounded-full transition-all cursor-pointer"
-            >
-              <span className="w-1.5 h-1.5 rounded-full bg-orange-400"></span>
-              <span className="text-[11px] font-semibold text-orange-300 hidden md:block">Fyers login</span>
-            </button>
-          )}
 
           {/* Credits / Pro badge */}
           <button

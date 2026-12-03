@@ -1,11 +1,7 @@
+// [no_fyers v1]
 import React from 'react';
 
-const TopHeader = ({ dataSource, setDataSource, fromDate, setFromDate, toDate, setToDate, handleConfigChange }) => {
-  const seg = (active) =>
-    `flex h-6 items-center gap-1.5 rounded-md px-2.5 text-[11px] font-semibold transition-all ${
-      active ? 'bg-white text-slate-900 shadow-sm ring-1 ring-slate-200' : 'text-slate-500 hover:text-slate-900'
-    }`;
-
+const TopHeader = ({ fromDate, setFromDate, toDate, setToDate, handleConfigChange }) => {
   return (
     <div className="relative overflow-hidden rounded-xl border border-indigo-200 bg-white shadow-[0_8px_24px_-14px_rgba(79,70,229,0.45)]">
       <div className="h-[3px] w-full bg-gradient-to-r from-indigo-500 via-violet-500 to-fuchsia-500" />
@@ -24,18 +20,6 @@ const TopHeader = ({ dataSource, setDataSource, fromDate, setFromDate, toDate, s
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          {/* ⚡ Data Source Toggle Switch (S3 vs Fyers) */}
-          <div className="flex items-center gap-0.5 rounded-lg border border-slate-200 bg-slate-100 p-0.5">
-            <button onClick={() => handleConfigChange(setDataSource, 's3')} className={seg(dataSource === 's3')}>
-              <span className={`h-1.5 w-1.5 rounded-full ${dataSource === 's3' ? 'bg-indigo-500' : 'bg-slate-300'}`} />
-              Historical · S3
-            </button>
-            <button onClick={() => handleConfigChange(setDataSource, 'fyers')} className={seg(dataSource === 'fyers')}>
-              <span className={`h-1.5 w-1.5 rounded-full ${dataSource === 'fyers' ? 'bg-orange-500' : 'bg-slate-300'}`} />
-              Fyers · Live 30D
-            </button>
-          </div>
-
           {/* Date range as one joined control */}
           <div className="flex h-8 items-center rounded-lg border border-slate-200 bg-white px-1 transition-colors hover:border-slate-300 focus-within:border-indigo-500 focus-within:ring-2 focus-within:ring-indigo-500/15">
             <input
