@@ -2336,6 +2336,26 @@ const PortfolioView = ({ user, result, onUsePrompt }) => {
     }
   };
 
+  // [rename_strategy v1] rename a saved strategy (Firestore name field)
+  const [runRenaming, setRunRenaming] = useState('');
+  const [runRenameVal, setRunRenameVal] = useState('');
+  const renameRun = async (r, nm0) => {
+    const nm = String(nm0 || '').trim().slice(0, 60);
+    if (!nm || !uid) return;
+    if (nm === r.name) { setRunRenaming(''); return; }
+    if (runs.some((x) => x.id !== r.id && (x.folder || '') === (r.folder || '') && String(x.name || '').toLowerCase() === nm.toLowerCase())) { setErr('A strategy named "' + nm + '" already exists in this folder'); return; }
+    try {
+      const b = writeBatch(db);
+      b.update(doc(db, 'users', uid, 'portfolio_runs', r.id), { name: nm });
+      await b.commit();
+      setRuns((rs) => rs.map((x) => (x.id === r.id ? { ...x, name: nm } : x)));
+      setRunRenaming('');
+      setErr('');
+    } catch (e) {
+      setErr('Could not rename strategy: ' + (e.message || e));
+    }
+  };
+
   const toggle = (id) => setSelected((s) => (s.includes(id) ? s.filter((x) => x !== id) : s.length >= MAX_S ? s : [...s, id]));
 
   // fetch full detail (trades + minute MTM) for the selected runs
@@ -2504,10 +2524,19 @@ const PortfolioView = ({ user, result, onUsePrompt }) => {
             <div className="mt-0.5 text-[12px] font-semibold tabular-nums" style={{ color: num(r.totalPnl) >= 0 ? GREEN : RED }}>{inr(num(r.totalPnl))}</div>
             {promptBlock(r.id, r.strategyText)}
           </div>
-          <button type="button" onClick={(e) => { e.stopPropagation(); setMenu(menu === key ? '' : key); }} className="p-1 rounded-md text-slate-400 hover:text-slate-800 hover:bg-slate-200/70 cursor-pointer" title="Move or remove" aria-expanded={menu === key}>{dots}</button>
+          <button type="button" onClick={(e) => { e.stopPropagation(); setMenu(menu === key ? '' : key); setRunRenaming(''); }} className="p-1 rounded-md text-slate-400 hover:text-slate-800 hover:bg-slate-200/70 cursor-pointer" title="Rename, move or remove" aria-expanded={menu === key}>{dots}</button>
         </div>
         {menu === key ? (
           <div className="pl-11 pr-3 pb-2.5 space-y-1.5">
+            {runRenaming === r.id ? (
+              <div className="flex gap-1.5">
+                <input autoFocus value={runRenameVal} maxLength={60} onChange={(e) => setRunRenameVal(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') renameRun(r, runRenameVal); if (e.key === 'Escape') setRunRenaming(''); }} className="flex-1 min-w-0 px-2 py-1 text-[12px] rounded-md border border-slate-300 bg-white outline-none focus:border-indigo-400" />
+                <button type="button" onClick={() => renameRun(r, runRenameVal)} className="px-2.5 py-1 text-[11px] font-semibold rounded-md text-white cursor-pointer" style={{ background: GREEN }}>Save</button>
+                <button type="button" onClick={() => setRunRenaming('')} className={smallBtn}>Cancel</button>
+              </div>
+            ) : (
+              <button type="button" onClick={() => { setRunRenaming(r.id); setRunRenameVal(r.name || ''); }} className={smallBtn}>Rename</button>
+            )}
             <label className="block text-[10px] font-semibold uppercase tracking-wider text-slate-500">Move to folder</label>
             <div className="flex gap-1.5">
               <select value={r.folder || ''} onChange={(e) => { moveRun(r.id, e.target.value); setOpenF((o) => ({ ...o, [e.target.value || 'none']: true })); setMenu(''); }} className="flex-1 min-w-0 px-2 py-1 text-[11px] rounded-md border border-slate-300 bg-white text-slate-700">
