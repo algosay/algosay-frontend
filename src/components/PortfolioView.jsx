@@ -13,8 +13,8 @@ import { db } from '../firebase';
 
 const MIN_S = 2;
 const MAX_S = 100;
-const MAX_SAVED = 100;
-const MAX_FOLDERS = 50;
+const MAX_SAVED = 1000; // [portfolio_1000 v1]
+const MAX_FOLDERS = 200;
 const CHUNK = 700000;
 const NAVY = '#0B1530';
 const GREEN = '#1F9D6B';
