@@ -20,7 +20,7 @@ import { ResponsiveContainer, LineChart, Line, XAxis, YAxis, CartesianGrid, Tool
 // v8 (kept): Tamil removed, chart never stops for the voice, no CE / PE tags in video, crisp MTM text, 10x speed
 
 // [replay_player v18 caption] (v18: subtitle caption on the chart + editable post caption)
-// [replay_player v20 savevideo] [replay_player v19 flowvideo] (v19: video export runs at one constant speed, no slow-down / stop at comments)
+// [replay_player v21 smooth] [replay_player v20 savevideo] [replay_player v19 flowvideo] (v19: video export runs at one constant speed, no slow-down / stop at comments)
 // [replay_player v17 autoflow] (v17: autoPlay + onFinish props for Replay Studio, shared exports for Equity replay)
 // [logo v1] AlgoSay logo for the video canvas (falls back to the old 'A' box if the image is not loaded)
 let LOGO_IMG = null;
@@ -1079,6 +1079,7 @@ const recordReplayVideo = async ({ pts, trades, narr, day, dow, start, end, aspe
       throw new Error('Tab audio was not shared. Try again and tick "Share tab audio" in the share dialog.');
     }
     actx.createMediaStreamSource(new MediaStream(tabStream.getAudioTracks())).connect(dest);
+    tabStream.getVideoTracks().forEach((t) => { try { t.stop(); } catch (e) { /* ignore */ } }); // audio only, less load
   }
   if (actx && dest && wantMusic) music = startMusic(actx, dest, voice ? 0.014 : 0.028);
 
@@ -1131,7 +1132,7 @@ const recordReplayVideo = async ({ pts, trades, narr, day, dow, start, end, aspe
     };
     const frame = (now) => {
       if (!last) last = now;
-      const dt = Math.min(100, now - last);
+      const dt = Math.min(1000, now - last); // real time clock, video length stays exact
       last = now;
       clock += dt;
       o.clock = clock / 1000;
@@ -1164,7 +1165,7 @@ const recordReplayVideo = async ({ pts, trades, narr, day, dow, start, end, aspe
       } catch (err) { cancelled = true; stopAll(); cleanup(); reject(err); return; }
       const pct = Math.min(99, Math.round(((introEl + pv + outroEl) / total) * 100));
       if (pct !== lastPct) { lastPct = pct; if (onProgress) onProgress(pct); }
-      if (outroEl >= outroMs && !(voice && isSpeaking())) { stopAll(); return; }
+      if (outroEl >= outroMs && (!(voice && isSpeaking()) || outroEl >= outroMs + 6000)) { stopAll(); return; }
       requestAnimationFrame(frame);
     };
     drawFrame(ctx, dim.w, dim.h, o, start, -1, 0);

@@ -5,7 +5,7 @@ import {
   SLOW_FACTOR, TPL, RES_N, RES_S, RUP, amtSay, fill, absInr, VNAME, videoCount, QUALITY, drawLogo,
 } from './ReplayPlayer';
 
-// [replay_studio v20 savevideo] [replay_studio v9 flowvideo] [replay_studio v8 equity] white screen like Day replay, period + expectancy matrix, live captions, voice, full video options.
+// [replay_studio v21 smooth] [replay_studio v20 savevideo] [replay_studio v9 flowvideo] [replay_studio v8 equity] white screen like Day replay, period + expectancy matrix, live captions, voice, full video options.
 // The screen preview and the exported video are drawn by the SAME canvas function (preview is shown light, the video stays dark).
 
 const SIZES = { '16:9': { w: 1920, h: 1080 }, '9:16': { w: 1080, h: 1920 }, '1:1': { w: 1080, h: 1080 } };
@@ -600,6 +600,7 @@ const record = async ({ data, narr, aspect, seconds, sound, quality, fps, lang, 
       throw new Error('Tab audio was not shared. Try again and tick "Share tab audio" in the share dialog.');
     }
     actx.createMediaStreamSource(new MediaStream(tabStream.getAudioTracks())).connect(dest);
+    tabStream.getVideoTracks().forEach((t) => { try { t.stop(); } catch (e) { /* ignore */ } }); // audio only, less load
   }
   if (actx && dest && wantFx) music = startMusic(actx, dest, voice ? 0.014 : 0.028);
 
@@ -643,13 +644,14 @@ const record = async ({ data, narr, aspect, seconds, sound, quality, fps, lang, 
     let evI = 0;
     let outroFired = false;
     let tailEl = 0;
+    let lastUi = 0;
     const fire = (e) => {
       if (actx && dest && wantFx) playSfx(actx, dest, 'EXIT', e.pnl);
       if (voice) speakText(e.say, lang, { tone: e.tone, voiceName, maxQueue: 1 });
     };
     const frame = (now) => {
       if (!last) last = now;
-      const dt = Math.min(100, now - last);
+      const dt = Math.min(1000, now - last); // real time clock, video length stays exact
       last = now;
       if (shouldStop && shouldStop()) { cancelled = true; stopAll(); return; }
       try {
@@ -660,7 +662,7 @@ const record = async ({ data, narr, aspect, seconds, sound, quality, fps, lang, 
           pv = Math.min(playMs, pv + dt); // constant speed, never waits for the voice
           const p = (pv / playMs) * N;
           while (evI < narr.length && narr[evI].at <= p + 1e-9) { fire(narr[evI]); evI++; }
-          if (onFrame) onFrame(p);
+          if (onFrame && now - lastUi > 500) { lastUi = now; onFrame(p); }
           drawBoard(ctx, dim.w, dim.h, data, p, withTax, capAt(narr, p));
         } else if (voice && isSpeaking() && !outroFired && (tailEl += dt) < 4000) {
           drawBoard(ctx, dim.w, dim.h, data, N, withTax, capAt(narr, N));
@@ -676,7 +678,7 @@ const record = async ({ data, narr, aspect, seconds, sound, quality, fps, lang, 
       } catch (err) { cancelled = true; stopAll(); cleanup(); reject(err); return; }
       const pct = Math.min(99, Math.round(((introEl + pv + outroEl) / total) * 100));
       if (pct !== lastPct) { lastPct = pct; if (onProgress) onProgress(pct); }
-      if (outroEl >= OUTRO && !(voice && isSpeaking())) { stopAll(); return; }
+      if (outroEl >= OUTRO && (!(voice && isSpeaking()) || outroEl >= OUTRO + 6000)) { stopAll(); return; }
       requestAnimationFrame(frame);
     };
     drawIntro(ctx, dim.w, dim.h, data.rows, withTax);
