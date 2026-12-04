@@ -93,7 +93,7 @@ const PricingModal = ({ isOpen, onClose }) => {
 
       try {
           // 1. Backend-ku call panni Order ID vaangurathu
-          const orderResponse = await fetch("https://algosay-backend.onrender.com/create_razorpay_order", {
+          const orderResponse = await fetch(`${process.env.REACT_APP_API_URL || 'https://algosay-backend.onrender.com'}/create_razorpay_order`, {
               method: "POST",
               headers: { "Content-Type": "application/json" },
               body: JSON.stringify({

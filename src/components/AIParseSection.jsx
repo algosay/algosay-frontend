@@ -128,7 +128,7 @@ const AIParseSection = ({
     setParsedRisk(null);
 
     try {
-      const response = await axios.post("https://algosay-backend.onrender.com/parse_strategy", {
+      const response = await axios.post(`${process.env.REACT_APP_API_URL || 'https://algosay-backend.onrender.com'}/parse_strategy`, {
         prompt: localPrompt
       });
 

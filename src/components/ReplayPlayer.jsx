@@ -20,6 +20,7 @@ import { ResponsiveContainer, LineChart, Line, XAxis, YAxis, CartesianGrid, Tool
 // v8 (kept): Tamil removed, chart never stops for the voice, no CE / PE tags in video, crisp MTM text, 10x speed
 
 // [replay_player v18 caption] (v18: subtitle caption on the chart + editable post caption)
+// [replay_player v19 flowvideo] (v19: video export runs at one constant speed, no slow-down / stop at comments)
 // [replay_player v17 autoflow] (v17: autoPlay + onFinish props for Replay Studio, shared exports for Equity replay)
 // [logo v1] AlgoSay logo for the video canvas (falls back to the old 'A' box if the image is not loaded)
 let LOGO_IMG = null;
@@ -1121,11 +1122,12 @@ const recordReplayVideo = async ({ pts, trades, narr, day, dow, start, end, aspe
     let lastPct = -1;
     let evI = 0;
     let outroFired = false;
+    let tailEl = 0;
     const fire = (e) => {
       e.t0 = o.clock;
       if (actx && dest && wantFx) playSfx(actx, dest, e.kind, e.pnl);
       // queued: the chart keeps running; if 2 lines are already waiting, this one is skipped so voice never lags behind the chart
-      if (voice) speakText(e.say, lang, { tone: e.tone, voiceName }); // full line, chart slows down while it is spoken
+      if (voice) speakText(e.say, lang, { tone: e.tone, voiceName, maxQueue: 1 }); // skipped if the previous line is still being spoken
     };
     const frame = (now) => {
       if (!last) last = now;
@@ -1142,13 +1144,10 @@ const recordReplayVideo = async ({ pts, trades, narr, day, dow, start, end, aspe
         introT = Math.min(1, introEl / introMs);
       } else if (pv < playMs) {
         // hybrid: chart slows down while a comment is spoken, and stops exactly at the next comment minute
-        const slow = voice && isSpeaking() ? SLOW_FACTOR : 1;
-        let nextPv = Math.min(playMs, pv + dt * slow);
-        if (evI < o.evs.length) nextPv = Math.min(nextPv, ((o.evs[evI].m - start) / span) * playMs);
-        pv = Math.max(pv, nextPv);
+        pv = Math.min(playMs, pv + dt); // constant speed, never waits for the voice
         m = start + (pv / playMs) * span;
         while (evI < o.evs.length && o.evs[evI].m <= m + 1e-9) { fire(o.evs[evI]); evI++; }
-      } else if (voice && isSpeaking() && !outroFired) {
+      } else if (voice && isSpeaking() && !outroFired && (tailEl += dt) < 4000) {
         m = end; // chart is over: let the last comment finish, then the closing card
       } else {
         m = end;

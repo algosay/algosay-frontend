@@ -377,7 +377,7 @@ const WealthRiskQuiz = ({ onPlanCalculated, onError }) => {
   const fetchWealthPlan = async () => {
     setLoading(true);
     try {
-      const response = await axios.post('https://algosay-backend.onrender.com/api/wealth/calculate-plan', {
+      const response = await axios.post(`${process.env.REACT_APP_API_URL || 'https://algosay-backend.onrender.com'}/api/wealth/calculate-plan`, {
         capital: Number(capital),
         target_return: Number(targetReturn),
         mode: investmentMode

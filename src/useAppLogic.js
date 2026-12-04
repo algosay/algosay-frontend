@@ -125,7 +125,7 @@ export const useAppLogic = () => {
 
   // ⚡ Trigger Fyers Auth Flow ⚡
   const handleFyersLogin = () => {
-    window.location.href = "https://algosay-backend.onrender.com/fyers-login";
+    window.location.href = `${process.env.REACT_APP_API_URL || 'https://algosay-backend.onrender.com'}/fyers-login`;
   };
 
   useEffect(() => {
@@ -824,7 +824,7 @@ export const useAppLogic = () => {
     };
 
     try {
-      const response = await progressFetch("https://algosay-backend.onrender.com/run_strategy", {
+      const response = await progressFetch(`${process.env.REACT_APP_API_URL || 'https://algosay-backend.onrender.com'}/run_strategy`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
