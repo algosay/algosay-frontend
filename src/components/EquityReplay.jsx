@@ -1,3 +1,5 @@
+// [replay_studio v24 novoicevideo]
+// [replay_studio v22 expratio]
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { ResponsiveContainer, LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ReferenceLine } from 'recharts';
 import {
@@ -47,7 +49,47 @@ const spanText = (a, b) => {
 };
 
 // ---------- data: one row per trading day, metrics "as of that day" ----------
+// [replay_studio v23 edgefix] edge score = same 5-factor score as the dashboard (backend _scorecard), as of each day
 export const buildDays = (result, withTax) => {
+  const base = buildDaysBase(result, withTax);
+  const ledger = Array.isArray(result?.Trade_Ledger) ? result.Trade_Ledger : [];
+  const byDay = {};
+  ledger.forEach((t) => {
+    const m = String(t?.Entry_Time ?? t?.['Entry Time'] ?? '').match(/\d{4}-\d{2}-\d{2}/);
+    if (!m) return;
+    const v = num(withTax ? t['Net Real PnL'] : t['Gross PnL (No Tax)']);
+    if (!byDay[m[0]]) byDay[m[0]] = { w: 0, l: 0, gp: 0, gl: 0 };
+    if (v > 0) { byDay[m[0]].w += 1; byDay[m[0]].gp += v; }
+    if (v < 0) { byDay[m[0]].l += 1; byDay[m[0]].gl -= v; }
+  });
+  const clip = (x) => Math.max(0, Math.min(100, x));
+  let w = 0;
+  let l = 0;
+  let gp = 0;
+  let gl = 0;
+  base.rows.forEach((r, i) => {
+    const b = byDay[r.d];
+    if (b) { w += b.w; l += b.l; gp += b.gp; gl += b.gl; }
+    const days = i + 1;
+    const avgW = w ? gp / w : 0;
+    const avgL = l ? gl / l : 0;
+    const pfS = gl > 0 ? clip(((gp / gl) - 0.8) / 1.2 * 100) : (r.eq > 0 ? 100 : 0);
+    const consS = clip(((r.win / days) - 0.3) / 0.4 * 100);
+    let riskS;
+    if (r.maxDd >= 0) riskS = r.eq > 0 ? 100 : 0;
+    else riskS = r.eq > 0 ? clip(((r.recovery === null ? 0 : r.recovery) / 5) * 100) : 0;
+    const rr = avgL > 0 && w > 0 ? avgW / avgL : null;
+    const payS = rr === null ? (w > 0 ? 100 : 0) : clip((rr / 2) * 100);
+    const sampS = clip(Math.min(r.trades / 100, days / 60) * 100);
+    let total = (30 * pfS + 20 * consS + 25 * riskS + 15 * payS + 10 * sampS) / 100;
+    if (r.eq <= 0) total = Math.min(total, 39);
+    r.edge = Math.round(total);
+    r.edgeGrade = total >= 80 ? 'A' : total >= 65 ? 'B' : total >= 50 ? 'C' : total >= 35 ? 'D' : 'F';
+  });
+  return base;
+};
+
+const buildDaysBase = (result, withTax) => {
   const ledger = Array.isArray(result?.Trade_Ledger) ? result.Trade_Ledger : [];
   const byDay = {};
   ledger.forEach((t) => {
@@ -148,7 +190,7 @@ export const buildDays = (result, withTax) => {
       avg: eq / (i + 1),
       recovery: worstDd < 0 ? eq / Math.abs(worstDd) : null,
       exp,
-      expR: avgL > 0 ? exp / avgL : null,
+      expR: loss > 0 ? (eq / (i + 1)) / (gl / loss) : null, // day-based expectancy ratio = avg per day / avg losing day (same as dashboard)
       edge: edgeV,
       margin: marginV,
     };
@@ -199,13 +241,13 @@ const metricList = (r, intraday) => [
   ['AVG PER DAY', money(r.avg), colorOf(r.avg)],
   ['TRADES', r.trades.toLocaleString('en-IN'), '#e2e8f0'],
   ['EXPECTANCY / TRADE', money(r.exp), colorOf(r.exp)],
-  ['EXPECTANCY (R)', r.expR === null ? '-' : `${r.expR.toFixed(2)}R`, colorOf(r.exp)],
+  ['EXPECTANCY RATIO', r.expR === null ? '-' : `${r.expR.toFixed(2)}`, colorOf(r.exp)],
   [intraday ? 'MAX DD (INTRADAY)' : 'MAX DD (DAY CLOSE)', money(r.maxDd), colorOf(r.maxDd)],
   ['BEST DAY', money(r.best), colorOf(r.best)],
   ['WORST DAY', money(r.worst), colorOf(r.worst)],
   ['LOSING STREAK', `${r.maxStreak} days`, '#e2e8f0'],
   ['RETURN / MAX DD', r.recovery === null ? '-' : r.recovery.toFixed(2), '#e2e8f0'],
-  ['MDD EDGE SCORE', r.edge === null ? '-' : `${r.edge} / 100`, r.edge === null ? '#e2e8f0' : r.edge >= 60 ? GREEN : r.edge < 40 ? RED : '#e2e8f0'],
+  ['EDGE SCORE', r.edge === null ? '-' : `${r.edge} / 100`, r.edge === null ? '#e2e8f0' : r.edge >= 60 ? GREEN : r.edge < 40 ? RED : '#e2e8f0'],
   ['EST. MARGIN', r.margin > 0 ? RS + Math.round(r.margin).toLocaleString('en-IN') : '-', '#e2e8f0'],
 ];
 
@@ -560,7 +602,7 @@ const record = async ({ data, narr, aspect, seconds, sound, quality, fps, lang, 
   ctx.imageSmoothingEnabled = true;
   ctx.imageSmoothingQuality = 'high';
   const wantFx = sound === 'soft' || sound === 'voice';
-  const voice = sound === 'voice' || sound === 'vonly';
+  const voice = false; // v24: no voice in downloaded video (voice only in live replay)
   const AC = typeof window !== 'undefined' ? (window.AudioContext || window.webkitAudioContext) : null;
   let actx = null;
   let dest = null;
@@ -958,13 +1000,13 @@ const EquityReplay = ({ result, autoPlay = false }) => {
         <Tile label="Avg per day" value={money(r.avg)} cls={tone(r.avg)} />
         <Tile label="Trades" value={r.trades.toLocaleString('en-IN')} cls="text-slate-700" />
         <Tile label="Expectancy / trade" value={money(r.exp)} cls={tone(r.exp)} />
-        <Tile label="Expectancy (R)" value={r.expR === null ? '-' : `${r.expR.toFixed(2)}R`} cls={tone(r.exp)} />
+        <Tile label="Expectancy ratio" value={r.expR === null ? '-' : `${r.expR.toFixed(2)}`} cls={tone(r.exp)} />
         <Tile label={data.intraday ? 'Max DD (intraday)' : 'Max DD (day close)'} value={money(r.maxDd)} cls={tone(r.maxDd)} />
         <Tile label="Best day" value={money(r.best)} cls={tone(r.best)} />
         <Tile label="Worst day" value={money(r.worst)} cls={tone(r.worst)} />
         <Tile label="Losing streak" value={`${r.maxStreak} days`} cls="text-slate-700" />
         <Tile label="Return / max DD" value={r.recovery === null ? '-' : r.recovery.toFixed(2)} cls="text-slate-700" />
-        <Tile label="MDD edge score" value={r.edge === null ? '-' : `${r.edge} / 100`} cls={r.edge === null ? 'text-slate-700' : r.edge >= 60 ? 'text-emerald-600' : r.edge < 40 ? 'text-rose-600' : 'text-slate-700'} />
+        <Tile label="Edge score" value={r.edge === null ? '-' : `${r.edge} / 100`} cls={r.edge === null ? 'text-slate-700' : r.edge >= 60 ? 'text-emerald-600' : r.edge < 40 ? 'text-rose-600' : 'text-slate-700'} />
         <Tile label="Est. margin" value={r.margin > 0 ? RS + Math.round(r.margin).toLocaleString('en-IN') : '-'} cls="text-slate-700" />
       </div>
 
@@ -1100,8 +1142,8 @@ const EquityReplay = ({ result, autoPlay = false }) => {
           <select className={sel} value={sound} disabled={exp.busy} onChange={(e) => setSound(e.target.value)}>
             <option value="none">No sound (silent video)</option>
             <option value="soft">Soft music + effects</option>
-            <option value="voice">Soft music + effects + voice-over ({VNAME[lang]})</option>
-            <option value="vonly">Voice-over only, no music ({VNAME[lang]})</option>
+            
+            
           </select>
           <button type="button" className={exp.busy ? chipOn : btn} disabled={exp.busy} onClick={exportVideo}>{exp.busy ? `Recording ${exp.pct}%` : 'Record video'}</button>
           {exp.busy && <button type="button" className={btn} onClick={() => { stopRef.current = true; }}>Cancel</button>}

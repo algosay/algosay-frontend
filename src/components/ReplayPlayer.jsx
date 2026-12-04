@@ -1,3 +1,4 @@
+// [replay_player v24 novoicevideo]
 import React, { useState, useMemo, useEffect, useRef } from 'react';
 import { ResponsiveContainer, LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ReferenceLine, ReferenceDot } from 'recharts';
 
@@ -1038,7 +1039,7 @@ const recordReplayVideo = async ({ pts, trades, narr, day, dow, start, end, aspe
 
   const wantMusic = sound === 'soft' || sound === 'voice';
   const wantFx = sound === 'soft' || sound === 'voice';
-  const voice = sound === 'voice' || sound === 'vonly';
+  const voice = false; // v24: no voice in downloaded video (voice only in live replay)
 
   const AC = typeof window !== 'undefined' ? (window.AudioContext || window.webkitAudioContext) : null;
   let actx = null;
@@ -1903,8 +1904,8 @@ const ReplayPlayer = ({ ledger, dayMtm, defaultOpen = false, embedded = false, a
                       <select value={vSound} onChange={(e) => setVSound(e.target.value)} disabled={exp.busy} className={selCls}>
                         <option value="none">No sound (silent video)</option>
                         <option value="soft">Soft music + effects</option>
-                        <option value="voice">Soft music + effects + voice-over ({VNAME[lang]})</option>
-                        <option value="vonly">Voice-over only, no music ({VNAME[lang]})</option>
+                        
+                        
                       </select>
                       <button type="button" onClick={exportVideo} disabled={exp.busy} className={exp.busy ? chipOn : btn}>
                         {exp.busy ? `Recording ${exp.pct}%` : 'Record video'}
