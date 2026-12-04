@@ -68,7 +68,7 @@ const fromB64 = (b64) => {
   for (let i = 0; i < s.length; i++) out[i] = s.charCodeAt(i);
   return out;
 };
-const gzip = async (str) => {
+export const gzip = async (str) => {
   if (typeof CompressionStream === 'undefined') return 'RAW:' + str;
   const cs = new CompressionStream('gzip');
   const w = cs.writable.getWriter();
@@ -2152,7 +2152,7 @@ export const ReportBody = ({ A, strats }) => {
 };
 
 /* ---------- panel (Firestore save / load / select / folders) ---------- */
-const fpHash = (s) => { let h = 2166136261; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); } return (h >>> 0).toString(36); };
+export const fpHash = (s) => { let h = 2166136261; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); } return (h >>> 0).toString(36); };
 const normTxt = (t) => String(t || '').replace(/\s+/g, ' ').trim().slice(0, 5000);
 const sameRun = (r, s) => r.start === s.start && r.end === s.end && num(r.tradesCount) === s.tradesCount && Math.abs(num(r.totalPnl) - s.totalPnl) < 1 && (!normTxt(r.strategyText) || normTxt(r.strategyText) === normTxt(s.strategyText));
 

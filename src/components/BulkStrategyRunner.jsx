@@ -1,6 +1,9 @@
 // [bulk_runner v1] Bulk strategy checker: paste many strategies, run them one by one, compare results.
 import React, { useState, useRef, useMemo } from 'react';
 import { deductUserCredit } from '../firebase';
+import { collection, doc, getDocs, writeBatch, serverTimestamp } from 'firebase/firestore';
+import { db } from '../firebase';
+import { buildRun, gzip, fpHash } from './PortfolioView';
 
 const API = process.env.REACT_APP_API_URL || 'https://algosay-backend.onrender.com';
 const STRIKE_STEP = 100; // Sensex strike gap in points
@@ -70,6 +73,7 @@ export function parseStrategies(text) {
 
     return {
       no: k + 1,
+      raw: chunk.trim(),
       entry,
       exit,
       mtmSL: mm ? Number(mm[1]) : 0,
@@ -225,8 +229,8 @@ function buildPayload(s, cfg) {
       exitTime: s.exit,
     },
     risk_management: {
-      trailMoveX: '',
-      trailPointY: '',
+      trailMoveX: 0,
+      trailPointY: 0,
       time_loop_limit: 1,
       overall_strategy_target: null,
       overall_strategy_target_unit: 'Rs',
@@ -248,9 +252,33 @@ function buildPayload(s, cfg) {
   };
 }
 
+const PORTFOLIO_MAX = 100;
+const PORTFOLIO_CHUNK = 700000;
+
+// saves one finished backtest into the user's Portfolio, same format the Portfolio screen uses
+async function saveToPortfolio(uid, s, data) {
+  const res = (data && data.results) || data || {};
+  const result = { ...res, Strategy_Meta: { ...(res.Strategy_Meta || {}), strategy_text: s.raw || s.name } };
+  const cur = buildRun(result);
+  if (!cur) throw new Error('No trades to save');
+  const sm = cur.summary;
+  const docId = 'run_' + (sm.recordId || 'x') + '_' + fpHash([sm.ticker, sm.start, sm.end, sm.tradesCount, Math.round(sm.totalPnl), sm.strategyText].join('|'));
+  const packed = await gzip(JSON.stringify(cur.payload));
+  const chunks = [];
+  for (let i = 0; i < packed.length; i += PORTFOLIO_CHUNK) chunks.push(packed.slice(i, i + PORTFOLIO_CHUNK));
+  if (chunks.length > 12) throw new Error('Too large to save');
+  const base = ['users', uid, 'portfolio_runs', docId];
+  const rest = { ...sm };
+  delete rest.defaultName;
+  const batch = writeBatch(db);
+  batch.set(doc(db, ...base), { ...rest, name: ('#' + s.no + ' ' + s.name).slice(0, 80), folder: '', version: 2, chunks: chunks.length, savedAt: serverTimestamp() });
+  chunks.forEach((c, i) => batch.set(doc(db, ...base, 'parts', String(i).padStart(3, '0')), { i, data: c }));
+  await batch.commit();
+}
+
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-async function runOne(s, cfg, onProgress, cancelRef) {
+async function runOne(s, cfg, onProgress, cancelRef, onResult) {
   const body = JSON.stringify(buildPayload(s, cfg));
   const opts = { method: 'POST', headers: { 'Content-Type': 'application/json' }, body };
   const start = await fetch(API + '/run_strategy_async', opts);
@@ -259,6 +287,7 @@ async function runOne(s, cfg, onProgress, cancelRef) {
     const r = await fetch(API + '/run_strategy', opts);
     const j = await r.json();
     if (!r.ok) throw new Error(j.detail || j.error || 'Backtest failed');
+    if (onResult) await onResult(j);
     return summarize(j);
   }
   if (!start.ok) {
@@ -287,7 +316,7 @@ async function runOne(s, cfg, onProgress, cancelRef) {
       if (failures >= 10) throw new Error('Lost connection to server');
       continue;
     }
-    if (st.status === 'done') return summarize(st.result);
+    if (st.status === 'done') { if (onResult) await onResult(st.result); return summarize(st.result); }
     if (st.status === 'error') throw new Error(st.error || 'Backtest failed');
     onProgress(st.percent || 0, st.message || '');
   }
@@ -316,6 +345,7 @@ export default function BulkStrategyRunner({ user, isSubscribed, userCredits, de
   const [running, setRunning] = useState(false);
   const [sort, setSort] = useState({ key: 'no', dir: 1 });
   const cancelRef = useRef(false);
+  const [saveP, setSaveP] = useState(false);
 
   const doParse = () => setParsed(parseStrategies(text));
 
@@ -340,6 +370,20 @@ export default function BulkStrategyRunner({ user, isSubscribed, userCredits, de
       alert('Insufficient credits and no active subscription. Please recharge first.');
       return;
     }
+    if (saveP) {
+      if (!user || !user.uid) { alert('Please log in to save results to your Portfolio.'); return; }
+      try {
+        const snap = await getDocs(collection(db, 'users', user.uid, 'portfolio_runs'));
+        const room = PORTFOLIO_MAX - snap.size;
+        if (list.length > room) {
+          alert('Your Portfolio holds ' + PORTFOLIO_MAX + ' strategies and has ' + snap.size + ' now, so only ' + Math.max(0, room) + ' more can be saved. Run fewer strategies or untick "Save each result to Portfolio".');
+          return;
+        }
+      } catch (e) {
+        alert('Could not check your Portfolio: ' + (e.message || e));
+        return;
+      }
+    }
     const ok = window.confirm('Run ' + list.length + ' strategies? This uses ' + (isSubscribed ? 'no credit (subscribed)' : '1 credit for the whole bulk run') + '. Keep this tab open until it finishes.');
     if (!ok) return;
     if (!isSubscribed) {
@@ -356,7 +400,10 @@ export default function BulkStrategyRunner({ user, isSubscribed, userCredits, de
         const s = queue.shift();
         setRow(s.no, { status: 'running', pct: 0 });
         try {
-          const r = await runOne(s, cfg, (pct, msg) => setRow(s.no, { pct, msg }), cancelRef);
+          const onRes = saveP ? async (data) => {
+            try { await saveToPortfolio(user.uid, s, data); setRow(s.no, { saved: true }); } catch (e) { setRow(s.no, { saveErr: (e && e.message) || 'save failed' }); }
+          } : null;
+          const r = await runOne(s, cfg, (pct, msg) => setRow(s.no, { pct, msg }), cancelRef, onRes);
           setRow(s.no, { status: 'done', res: r });
         } catch (e) {
           setRow(s.no, { status: 'error', err: e.message || 'Failed' });
@@ -474,6 +521,7 @@ export default function BulkStrategyRunner({ user, isSubscribed, userCredits, de
                   <label className="flex items-center gap-1">Start at # <input type="number" min={1} value={startNo} onChange={(e) => setStartNo(Math.max(1, Number(e.target.value) || 1))} className={field + ' w-16'} /></label>
                   <label className="flex items-center gap-1">How many <input type="number" min={1} value={count} onChange={(e) => setCount(Math.max(1, Number(e.target.value) || 1))} className={field + ' w-16'} /></label>
                   <button onClick={() => setCount(parsed.length)} className="text-indigo-600 hover:underline">All {parsed.length}</button>
+                  <label className="flex items-center gap-1"><input type="checkbox" checked={saveP} disabled={running} onChange={(e) => setSaveP(e.target.checked)} /> Save each result to Portfolio</label>
                   <button disabled={running || !selected.length} onClick={() => run(selected)} className="rounded bg-indigo-600 px-3 py-1 font-semibold text-white disabled:opacity-40">
                     Run {selected.length} {selected.length === 1 ? 'strategy' : 'strategies'}
                   </button>
@@ -518,7 +566,7 @@ export default function BulkStrategyRunner({ user, isSubscribed, userCredits, de
                             <td className="px-2 py-1">{x.dayWin ?? '-'}</td>
                             <td className="px-2 py-1 text-rose-700">{inr(x.maxDD)}</td>
                             <td className="px-2 py-1 whitespace-nowrap">
-                              {r.status === 'running' ? 'Running ' + (r.pct || 0) + '%' : r.status === 'error' ? <span className="text-rose-700" title={r.err}>Failed: {String(r.err || '').slice(0, 40)}</span> : r.status || ''}
+                              {r.status === 'running' ? 'Running ' + (r.pct || 0) + '%' : r.status === 'error' ? <span className="text-rose-700" title={r.err}>Failed: {String(r.err || '').slice(0, 40)}</span> : (r.status === 'done' ? (r.saveErr ? 'Done (not saved: ' + String(r.saveErr).slice(0, 30) + ')' : r.saved ? 'Done, saved' : 'Done') : r.status || '')}
                             </td>
                           </tr>
                         );
