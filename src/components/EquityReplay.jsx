@@ -5,7 +5,7 @@ import {
   SLOW_FACTOR, TPL, RES_N, RES_S, RUP, amtSay, fill, absInr, VNAME, videoCount, QUALITY, drawLogo,
 } from './ReplayPlayer';
 
-// [replay_studio v9 flowvideo] [replay_studio v8 equity] white screen like Day replay, period + expectancy matrix, live captions, voice, full video options.
+// [replay_studio v20 savevideo] [replay_studio v9 flowvideo] [replay_studio v8 equity] white screen like Day replay, period + expectancy matrix, live captions, voice, full video options.
 // The screen preview and the exported video are drawn by the SAME canvas function (preview is shown light, the video stays dark).
 
 const SIZES = { '16:9': { w: 1920, h: 1080 }, '9:16': { w: 1080, h: 1920 }, '1:1': { w: 1080, h: 1080 } };
@@ -871,6 +871,19 @@ const EquityReplay = ({ result, autoPlay = false }) => {
 
   const caption = `${n} trading days backtest replay (${nice(first)} to ${nice(lastD)}, ${spanText(first, lastD)}). Profit or loss? Watch till the end.\nBacktest, not live trading. Not investment advice.\nalgosay.com\n#AlgoSay #backtest #optionstrading`;
   const capValue = capText === null ? caption : capText;
+  const saveVideo = () => {
+    if (!exp.file) return;
+    try {
+      const u = URL.createObjectURL(exp.file);
+      const a = document.createElement('a');
+      a.href = u;
+      a.download = exp.name;
+      a.style.display = 'none';
+      document.body.appendChild(a);
+      a.click();
+      setTimeout(() => { try { document.body.removeChild(a); URL.revokeObjectURL(u); } catch (e) { /* ignore */ } }, 60000);
+    } catch (e) { /* ignore */ }
+  };
   const copyCaption = async () => {
     try {
       await navigator.clipboard.writeText(capValue);
@@ -1091,7 +1104,7 @@ const EquityReplay = ({ result, autoPlay = false }) => {
           <button type="button" className={exp.busy ? chipOn : btn} disabled={exp.busy} onClick={exportVideo}>{exp.busy ? `Recording ${exp.pct}%` : 'Record video'}</button>
           {exp.busy && <button type="button" className={btn} onClick={() => { stopRef.current = true; }}>Cancel</button>}
           <button type="button" className={btn} onClick={copyCaption}>{copied ? 'Caption copied' : 'Copy caption'}</button>
-          {exp.url && !exp.busy && <a className={chipOn} href={exp.url} download={exp.name}>Download {exp.name}</a>}
+          {exp.file && !exp.busy && <button type="button" className={chipOn} onClick={saveVideo}>Download {exp.name}</button>}
           {canShare && !exp.busy && <button type="button" className={btn} onClick={shareVideo}>Share</button>}
         </div>
         <textarea

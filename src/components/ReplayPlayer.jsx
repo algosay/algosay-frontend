@@ -20,7 +20,7 @@ import { ResponsiveContainer, LineChart, Line, XAxis, YAxis, CartesianGrid, Tool
 // v8 (kept): Tamil removed, chart never stops for the voice, no CE / PE tags in video, crisp MTM text, 10x speed
 
 // [replay_player v18 caption] (v18: subtitle caption on the chart + editable post caption)
-// [replay_player v19 flowvideo] (v19: video export runs at one constant speed, no slow-down / stop at comments)
+// [replay_player v20 savevideo] [replay_player v19 flowvideo] (v19: video export runs at one constant speed, no slow-down / stop at comments)
 // [replay_player v17 autoflow] (v17: autoPlay + onFinish props for Replay Studio, shared exports for Equity replay)
 // [logo v1] AlgoSay logo for the video canvas (falls back to the old 'A' box if the image is not loaded)
 let LOGO_IMG = null;
@@ -1463,6 +1463,19 @@ const ReplayPlayer = ({ ledger, dayMtm, defaultOpen = false, embedded = false, a
 
   // caption never promises returns
   const caption = `${sel} (${dowOf(sel)}) backtest day replay, minute by minute. Profit or loss? Watch till the end.\nBacktest result, not live trading. Not investment advice.\n${WM_SITE}\n#AlgoSay #backtest #optionstrading`;
+  const saveVideo = () => {
+    if (!exp.file) return;
+    try {
+      const u = URL.createObjectURL(exp.file);
+      const a = document.createElement('a');
+      a.href = u;
+      a.download = exp.name;
+      a.style.display = 'none';
+      document.body.appendChild(a);
+      a.click();
+      setTimeout(() => { try { document.body.removeChild(a); URL.revokeObjectURL(u); } catch (e) { /* ignore */ } }, 60000);
+    } catch (e) { /* ignore */ }
+  };
   const copyCaption = async () => {
     try {
       await navigator.clipboard.writeText(capEdit.day === sel ? capEdit.text : caption);
@@ -1901,8 +1914,8 @@ const ReplayPlayer = ({ ledger, dayMtm, defaultOpen = false, embedded = false, a
                       <button type="button" onClick={copyCaption} className={btn}>
                         {copied ? 'Caption copied' : 'Copy caption'}
                       </button>
-                      {exp.url && !exp.busy && (
-                        <a href={exp.url} download={exp.name} className={chipOn}>Download {exp.name}</a>
+                      {exp.file && !exp.busy && (
+                        <button type="button" onClick={saveVideo} className={chipOn}>Download {exp.name}</button>
                       )}
                       {canShare && !exp.busy && (
                         <button type="button" onClick={shareVideo} className={btn}>Share</button>
