@@ -151,13 +151,14 @@ const ExecutionLedger = ({ result, onFilterChange, withTax = false }) => {
       const pnlValue = getPnl(trade, withTax);
       const dateStr = trade.Date || trade.date || trade.Day || 'Unknown Date';
       const legId = trade.Leg_ID ?? trade['Leg ID'];
+      const legKey = legId ? `${dateStr}|${legId}` : null; // [LEDGER-DATEKEY-FE v1] Leg_ID repeats daily, chain = date + leg
       const parentNum = trade.Parent_Trade_Num ?? trade['Parent Trade Num'];
 
       if (isReentry) {
         let parent = null;
 
-        if (legId && byLeg[legId]) {
-          parent = byLeg[legId];
+        if (legKey && byLeg[legKey]) {
+          parent = byLeg[legKey];
         } else if (parentNum !== null && parentNum !== undefined && parentNum !== '') {
           parent = groupedList.find((g) => numOf(g.firstTrade) === String(parentNum)) || null;
         } else if (!legId) {
@@ -184,7 +185,7 @@ const ExecutionLedger = ({ result, onFilterChange, withTax = false }) => {
 
       const group = { firstTrade: trade, reentries: [], totalPnl: pnlValue, totalTrades: 1, dateStr };
       groupedList.push(group);
-      if (legId && !byLeg[legId]) byLeg[legId] = group;
+      if (legKey && !byLeg[legKey]) byLeg[legKey] = group;
     });
 
     return groupedList;
