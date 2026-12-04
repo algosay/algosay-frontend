@@ -3,6 +3,7 @@ import { BrowserRouter as Router, Routes, Route } from 'react-router-dom';
 import Header from './components/Header';
 import AIParseSection from './components/AIParseSection';
 import StrategyConfig from './components/StrategyConfig';
+import BulkStrategyRunner from './components/BulkStrategyRunner';
 import ResultsDashboard from './components/ResultsDashboard';
 import MyStrategiesModal from './MyStrategiesModal';
 import PortfolioView from './components/PortfolioView';
@@ -74,6 +75,7 @@ const ProtectedDashboard = ({ logic }) => {
       {/* 🚨 Modals 🚨 */}
       <PortfolioView onUsePrompt={loadPortfolioPrompt} user={logic.user} userCredits={logic.userCredits} result={logic.result} />
       <DayReplayView result={logic.result} />
+      <BulkStrategyRunner user={logic.user} isSubscribed={logic.isSubscribed} userCredits={logic.userCredits} defaults={{ underlyingFrom: logic.underlyingFrom, qty: logic.qty, transactionType: logic.transactionType, strategyType: logic.strategyType }} />
       <MyStrategiesModal 
         isOpen={logic.showStrategiesModal} 
         onClose={() => logic.setShowStrategiesModal(false)}
