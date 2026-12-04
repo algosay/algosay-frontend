@@ -11,8 +11,7 @@ import PricingModal from './components/PricingModal';
 import UserProfile from './components/UserProfile'; 
 import Login from './Login';
 import TopNavBar from './components/TopNavBar';
-import { useAppLogic } from './useAppLogic';
-import BatchQueue, { QueueLink } from './components/BatchQueue'; // [batch_queue v2] 
+import { useAppLogic } from './useAppLogic'; 
 
 // 🌟 NEW: Wealth Engine Components
 import WealthConfigView from './components/WealthConfigView';
@@ -145,9 +144,6 @@ const ProtectedDashboard = ({ logic }) => {
           /* ⚡ EXISTING INTRADAY ALGO TRADING VIEW (Trading Header appears ONLY here) */
           <>
             <Header />
-
-            <BatchQueue logic={logic} />
-            <QueueLink logic={logic} />
 
             <div id="strategy-box">
             <AIParseSection 
