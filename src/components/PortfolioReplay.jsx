@@ -1,6 +1,6 @@
-// PORTFOLIO_REPLAY_V3: Portfolio Replay Studio (minute replay + Equity replay tab, entry/exit markers and trade list, captions, voice, video download)
+// PORTFOLIO_REPLAY_V5 (length chips 30/60/90) + V4 (Studio look + branded video, same as normal Replay Studio):  Portfolio Replay Studio (minute replay + Equity replay tab, entry/exit markers and trade list, captions, voice, video download)
 import React, { useState, useEffect, useMemo, useRef } from 'react';
-import { pickMime, QUALITY } from './ReplayPlayer';
+import { pickMime, QUALITY, drawLogo } from './ReplayPlayer';
 import EquityReplay from './EquityReplay';
 
 const RS = '\u20B9';
@@ -150,55 +150,122 @@ const rrect = (ctx, x, y, w, h, r) => {
 };
 const FONT = 'Inter, Segoe UI, Arial, sans-serif';
 
+const pvBackground = (ctx, W, H) => {
+  const g = ctx.createLinearGradient(0, 0, W, H);
+  g.addColorStop(0, '#070d1b');
+  g.addColorStop(1, '#101c39');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, W, H);
+};
+const pvLogo = (ctx, x, y, size, r) => {
+  ctx.fillStyle = '#4f46e5';
+  rrect(ctx, x, y, size, size, r);
+  ctx.fill();
+  if (!drawLogo(ctx, x, y, size, r)) {
+    ctx.fillStyle = '#FFFFFF';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.font = '800 ' + size * 0.6 + 'px ' + FONT;
+    ctx.fillText('A', x + size / 2, y + size / 2);
+    ctx.textBaseline = 'alphabetic';
+  }
+};
+const pvFooter = (ctx, W, H) => {
+  const s = Math.min(W, H) / 1080;
+  ctx.textBaseline = 'alphabetic';
+  ctx.textAlign = 'left';
+  ctx.fillStyle = '#64748B';
+  ctx.font = '500 ' + 20 * s + 'px ' + FONT;
+  ctx.fillText('Backtest, not live trading. Not investment advice.', 48 * s, H - 30 * s);
+  ctx.textAlign = 'right';
+  ctx.fillStyle = '#FFFFFF';
+  ctx.font = '800 ' + 26 * s + 'px ' + FONT;
+  ctx.fillText('algosay.com', W - 48 * s, H - 30 * s);
+};
+const pvIntro = (ctx, W, H, S) => {
+  const s = Math.min(W, H) / 1080;
+  const cx = W / 2;
+  const cy = H / 2;
+  pvBackground(ctx, W, H);
+  pvLogo(ctx, cx - 55 * s, cy - 330 * s, 110 * s, 28 * s);
+  ctx.textBaseline = 'alphabetic';
+  ctx.textAlign = 'center';
+  const ln = (tx, y, px, color, wt) => { ctx.fillStyle = color; ctx.font = wt + ' ' + px * s + 'px ' + FONT; ctx.fillText(tx, cx, y, W - 80 * s); };
+  ln('AlgoSay', cy - 140 * s, 76, '#FFFFFF', 800);
+  ln('PORTFOLIO MINUTE REPLAY', cy - 85 * s, 30, '#CBD5E1', 700);
+  ln(S.day, cy + 40 * s, 72, '#FFFFFF', 800);
+  ln(S.modeLabel, cy + 105 * s, 32, '#CBD5E1', 600);
+  ln('Profit or Loss?', cy + 235 * s, 60, '#FFFFFF', 800);
+  ln('Watch till the end', cy + 295 * s, 34, '#1F9D6B', 700);
+  pvFooter(ctx, W, H);
+};
+const pvOutro = (ctx, W, H, S) => {
+  const s = Math.min(W, H) / 1080;
+  const st = S.stats;
+  const cx = W / 2;
+  const oy = Math.max(0, (H - 1000 * s) * 0.3);
+  pvBackground(ctx, W, H);
+  ctx.save();
+  ctx.translate(0, oy);
+  pvLogo(ctx, cx - 40 * s, 70 * s, 80 * s, 20 * s);
+  ctx.textBaseline = 'alphabetic';
+  ctx.textAlign = 'center';
+  ctx.fillStyle = '#FFFFFF';
+  ctx.font = '800 ' + 40 * s + 'px ' + FONT;
+  ctx.fillText('AlgoSay', cx, 200 * s);
+  ctx.fillStyle = '#94A3B8';
+  ctx.font = '600 ' + 30 * s + 'px ' + FONT;
+  ctx.fillText(S.day + '  |  ' + S.modeLabel, cx, 262 * s, W - 80 * s);
+  ctx.font = '700 ' + 24 * s + 'px ' + FONT;
+  ctx.fillText('PORTFOLIO P&L', cx, 340 * s);
+  ctx.fillStyle = st.final >= 0 ? '#34D399' : '#FB7185';
+  ctx.font = '800 ' + 130 * s + 'px ' + FONT;
+  ctx.fillText(inr(st.final), cx, 480 * s, W - 80 * s);
+  const tiles = [['BEST POINT', inr(st.peak), '#34D399'], ['WORST DRAWDOWN', inr(st.maxDd), '#FB7185']];
+  if (S.mode !== 'port') {
+    tiles.push(['STRATEGIES IN PROFIT', String(S.greenN), '#34D399']);
+    tiles.push(['STRATEGIES IN LOSS', String(S.redN), '#FB7185']);
+  }
+  const cols = W > H ? tiles.length : 2;
+  const gap = 20 * s;
+  const gw = Math.min(W - 96 * s, 1700 * s);
+  const tw = (gw - gap * (cols - 1)) / cols;
+  const th = 130 * s;
+  const x0 = cx - gw / 2;
+  tiles.forEach((tl, i) => {
+    const x = x0 + (i % cols) * (tw + gap);
+    const y = 560 * s + Math.floor(i / cols) * (th + gap);
+    ctx.fillStyle = 'rgba(255,255,255,0.07)';
+    rrect(ctx, x, y, tw, th, 16 * s);
+    ctx.fill();
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#94A3B8';
+    ctx.font = '700 ' + 20 * s + 'px ' + FONT;
+    ctx.fillText(tl[0], x + tw / 2, y + 40 * s, tw - 20 * s);
+    ctx.fillStyle = tl[2];
+    ctx.font = '800 ' + 44 * s + 'px ' + FONT;
+    ctx.fillText(tl[1], x + tw / 2, y + 100 * s, tw - 20 * s);
+  });
+  const yEnd = 560 * s + Math.ceil(tiles.length / cols) * (th + gap);
+  ctx.textAlign = 'center';
+  ctx.fillStyle = '#FFFFFF';
+  ctx.font = '800 ' + 34 * s + 'px ' + FONT;
+  ctx.fillText('Replay your own strategy: algosay.com', cx, yEnd + 70 * s, W - 80 * s);
+  ctx.restore();
+  pvFooter(ctx, W, H);
+};
+
 export const drawVideoFrame = (ctx, Wd, Hd, S) => {
   const s = Math.min(Wd, Hd) / 1080;
-  ctx.fillStyle = NAVY;
-  ctx.fillRect(0, 0, Wd, Hd);
+  pvBackground(ctx, Wd, Hd);
   ctx.textBaseline = 'alphabetic';
   const white = '#FFFFFF';
   const muted = '#94A3B8';
   const view = S.view;
   const n = view.comb.length;
 
-  if (S.phase === 'intro') {
-    ctx.textAlign = 'center';
-    ctx.fillStyle = white;
-    ctx.font = '700 ' + 84 * s + 'px ' + FONT;
-    ctx.fillText('Portfolio Replay', Wd / 2, Hd * 0.42);
-    ctx.fillStyle = '#7DD3FC';
-    ctx.font = '600 ' + 44 * s + 'px ' + FONT;
-    ctx.fillText(S.day, Wd / 2, Hd * 0.42 + 80 * s);
-    ctx.fillStyle = muted;
-    ctx.font = '500 ' + 32 * s + 'px ' + FONT;
-    ctx.fillText(S.modeLabel, Wd / 2, Hd * 0.42 + 140 * s);
-    ctx.font = '500 ' + 24 * s + 'px ' + FONT;
-    ctx.fillText('algosay.com', Wd / 2, Hd - 60 * s);
-    return;
-  }
-
-  if (S.phase === 'outro') {
-    const st = S.stats;
-    ctx.textAlign = 'center';
-    ctx.fillStyle = muted;
-    ctx.font = '600 ' + 40 * s + 'px ' + FONT;
-    ctx.fillText(S.day + '  |  ' + S.modeLabel, Wd / 2, Hd * 0.30);
-    ctx.fillStyle = st.final >= 0 ? '#34D399' : '#FB7185';
-    ctx.font = '800 ' + 150 * s + 'px ' + FONT;
-    ctx.fillText(inr(st.final), Wd / 2, Hd * 0.30 + 190 * s);
-    ctx.fillStyle = white;
-    ctx.font = '600 ' + 38 * s + 'px ' + FONT;
-    ctx.fillText('Best point ' + inr(st.peak) + '   |   Worst drawdown ' + inr(st.maxDd), Wd / 2, Hd * 0.30 + 280 * s);
-    if (S.mode !== 'port') {
-      ctx.fillStyle = muted;
-      ctx.font = '500 ' + 34 * s + 'px ' + FONT;
-      ctx.fillText(S.greenN + ' strategies in profit, ' + S.redN + ' in loss', Wd / 2, Hd * 0.30 + 350 * s);
-    }
-    ctx.fillStyle = '#64748B';
-    ctx.font = '500 ' + 24 * s + 'px ' + FONT;
-    ctx.fillText('Backtest, not live trading. Not investment advice.   algosay.com', Wd / 2, Hd - 50 * s);
-    return;
-  }
-
+  if (S.phase === 'intro') { pvIntro(ctx, Wd, Hd, S); return; }
+  if (S.phase === 'outro') { pvOutro(ctx, Wd, Hd, S); return; }
   // play phase
   const p = Math.max(0, Math.min(n - 1, S.p));
   const k = Math.floor(p);
@@ -218,11 +285,16 @@ export const drawVideoFrame = (ctx, Wd, Hd, S) => {
 
   ctx.textAlign = 'left';
   ctx.fillStyle = white;
-  ctx.font = '700 ' + 46 * s + 'px ' + FONT;
-  ctx.fillText('AlgoSay Portfolio Replay', pad, 85 * s);
+  ctx.fillStyle = GREEN;
+  ctx.fillRect(0, 0, Wd * (p / Math.max(1, n - 1)), 8 * s);
+  pvLogo(ctx, pad, 44 * s, 70 * s, 16 * s);
+  ctx.textAlign = 'left';
+  ctx.fillStyle = white;
+  ctx.font = '700 ' + 44 * s + 'px ' + FONT;
+  ctx.fillText('AlgoSay Replay', pad + 90 * s, 86 * s);
   ctx.fillStyle = muted;
   ctx.font = '500 ' + 28 * s + 'px ' + FONT;
-  ctx.fillText(S.day + '  |  ' + S.modeLabel + '  |  ' + S.times[k], pad, 132 * s);
+  ctx.fillText(S.day + '  |  ' + S.modeLabel + '  |  ' + S.times[k], pad + 90 * s, 132 * s);
   ctx.textAlign = 'right';
   ctx.fillStyle = cv >= 0 ? '#34D399' : '#FB7185';
   ctx.font = '800 ' + 76 * s + 'px ' + FONT;
@@ -368,9 +440,13 @@ const recordVideo = (o) => new Promise((resolve, reject) => {
   const dim = SIZES[o.aspect] || SIZES['16:9'];
   const Q = (QUALITY && (QUALITY[o.quality] || QUALITY['1080p'])) || { br: 8000000 };
   const canvas = document.createElement('canvas');
-  canvas.width = dim.w;
-  canvas.height = dim.h;
+  const qs = Q.s || 1;
+  canvas.width = Math.round(dim.w * qs);
+  canvas.height = Math.round(dim.h * qs);
   const ctx = canvas.getContext('2d');
+  ctx.setTransform(qs, 0, 0, qs, 0, 0);
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
   const view = viewOf(o.m, o.mode, o.sel);
   const n = view.comb.length;
   if (n < 2) { reject(new Error('Nothing to record for this selection.')); return; }
@@ -396,7 +472,7 @@ const recordVideo = (o) => new Promise((resolve, reject) => {
   if (dest) dest.stream.getAudioTracks().forEach((t) => stream.addTrack(t));
   let rec;
   try {
-    const opts = { mimeType: mime, videoBitsPerSecond: Q.br };
+    const opts = { mimeType: mime, videoBitsPerSecond: Math.round(Q.br * (o.fps >= 60 ? 1.35 : 1)) };
     if (dest) opts.audioBitsPerSecond = 128000;
     rec = new MediaRecorder(stream, opts);
   } catch (e) { cleanup(); reject(e); return; }
@@ -472,7 +548,7 @@ export default function PortfolioReplay({ A, defaultOpen }) {
   const [idx, setIdx] = useState(0);
   const [playing, setPlaying] = useState(false);
   const [speed, setSpeed] = useState(5);
-  const [seconds, setSeconds] = useState(30);
+  const [seconds, setSeconds] = useState(60);
   const [aspect, setAspect] = useState('16:9');
   const [quality, setQuality] = useState('1080p');
   const [fps, setFps] = useState(30);
@@ -480,6 +556,7 @@ export default function PortfolioReplay({ A, defaultOpen }) {
   const [caps, setCaps] = useState(true);
   const [showMk, setShowMk] = useState(true);
   const [tab, setTab] = useState('min');
+  const [chartOnly, setChartOnly] = useState(false);
   const [voiceOn, setVoiceOn] = useState(false);
   const [voiceName, setVoiceName] = useState('');
   const [voices, setVoices] = useState([]);
@@ -539,6 +616,12 @@ export default function PortfolioReplay({ A, defaultOpen }) {
     return () => window.removeEventListener('keydown', onKey);
   }, [studio, exp.busy, tab]);
 
+  useEffect(() => {
+    const h = () => { if (!document.fullscreenElement) setChartOnly(false); };
+    document.addEventListener('fullscreenchange', h);
+    return () => document.removeEventListener('fullscreenchange', h);
+  }, []);
+
   if (!dates.length) {
     return <div className="rounded-xl border border-slate-200 bg-white py-14 px-6 text-center text-[13px] text-slate-500">Replay needs trades with a time. Nothing to replay for this selection.</div>;
   }
@@ -560,6 +643,15 @@ export default function PortfolioReplay({ A, defaultOpen }) {
       if (document.fullscreenElement) document.exitFullscreen();
       else document.documentElement.requestFullscreen();
     } catch (e) { /* ignore */ }
+  };
+  const toggleChartOnly = () => {
+    if (chartOnly) {
+      setChartOnly(false);
+      try { if (document.fullscreenElement && document.exitFullscreen) document.exitFullscreen(); } catch (e) { /* ignore */ }
+    } else {
+      setChartOnly(true);
+      try { const el = document.documentElement; if (!document.fullscreenElement && el.requestFullscreen) el.requestFullscreen().catch(() => {}); } catch (e) { /* ignore */ }
+    }
   };
   const makeVideo = async () => {
     if (exp.busy || !m) return;
@@ -609,22 +701,26 @@ export default function PortfolioReplay({ A, defaultOpen }) {
   if (!m) return null;
 
   const head = (
-    <div className="flex flex-wrap items-center justify-between gap-2">
+    <header className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-white/10 bg-[#0F1B2D] px-5 py-3 text-white">
       <div className="flex flex-wrap items-center gap-3">
+        <img src="/image/logo.png" alt="AlgoSay" className="h-9 w-9 rounded-lg object-cover" onError={(e) => { e.currentTarget.style.display = 'none'; }} />
         <div>
-          <div className="text-[16px] font-semibold" style={{ color: NAVY }}>Portfolio Replay Studio</div>
-          <div className="text-[11px] text-slate-500">{tab === 'min' ? d + '  |  ' + modeLabel : dates.length + ' trading day(s) | all strategies together'}</div>
+          <div className="text-[15px] font-semibold leading-tight">AlgoSay Portfolio Replay Studio</div>
+          <div className="text-[11px] text-slate-400">{tab === 'min' ? d + '  |  ' + modeLabel : dates.length + ' trading day(s) | all strategies together'}</div>
         </div>
-        <div className="flex gap-1 rounded-lg bg-slate-100 p-1">
-          <button type="button" onClick={() => switchTab('min')} className={'px-3.5 py-1.5 rounded-md text-[12px] font-semibold cursor-pointer ' + (tab === 'min' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500 hover:text-slate-800')}>1  Minute replay</button>
-          <button type="button" onClick={() => switchTab('eq')} className={'px-3.5 py-1.5 rounded-md text-[12px] font-semibold cursor-pointer ' + (tab === 'eq' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500 hover:text-slate-800')}>2  Equity replay</button>
+        <div className="flex gap-1 rounded-lg bg-white/10 p-1">
+          <button type="button" onClick={() => switchTab('min')} className={'whitespace-pre rounded-md px-3.5 py-1.5 text-[12px] font-semibold cursor-pointer ' + (tab === 'min' ? 'bg-white text-[#0F1B2D]' : 'text-slate-300 hover:text-white')}>{'1  Minute replay'}</button>
+          <button type="button" onClick={() => switchTab('eq')} className={'whitespace-pre rounded-md px-3.5 py-1.5 text-[12px] font-semibold cursor-pointer ' + (tab === 'eq' ? 'bg-white text-[#0F1B2D]' : 'text-slate-300 hover:text-white')}>{'2  Equity replay'}</button>
         </div>
       </div>
-      <div className="flex gap-2">
-        <button type="button" onClick={goFull} className={btn(false)}>Fullscreen</button>
-        <button type="button" onClick={closeStudio} disabled={exp.busy} className={btn(false)}>Close{tab === 'min' ? ' (Esc)' : ''}</button>
+      <div className="flex flex-wrap gap-2">
+        {tab === 'min' ? (
+          <button type="button" onClick={toggleChartOnly} disabled={exp.busy} className={'rounded-md border px-3.5 py-1.5 text-[12px] font-semibold cursor-pointer disabled:opacity-50 ' + (chartOnly ? 'border-white bg-white text-[#0F1B2D]' : 'border-white/20 text-white hover:bg-white/10')}>{chartOnly ? 'Exit chart view' : 'Chart only (full)'}</button>
+        ) : null}
+        <button type="button" onClick={goFull} className="rounded-md border border-white/20 px-3.5 py-1.5 text-[12px] font-semibold text-white cursor-pointer hover:bg-white/10">Fullscreen</button>
+        <button type="button" onClick={closeStudio} disabled={exp.busy} className="rounded-md border border-white/20 px-3.5 py-1.5 text-[12px] font-semibold text-white cursor-pointer hover:bg-white/10 disabled:opacity-50">{'\u2715 Close' + (tab === 'min' ? ' (Esc)' : '')}</button>
       </div>
-    </div>
+    </header>
   );
   if (tab === 'eq') {
     return (
@@ -665,7 +761,7 @@ export default function PortfolioReplay({ A, defaultOpen }) {
   return (
     <div className="fixed inset-0 z-[100] overflow-auto bg-white text-slate-800">
       <div className="h-[3px] w-full bg-gradient-to-r from-emerald-400 via-sky-500 to-indigo-500" />
-      <div className="mx-auto max-w-[1500px] space-y-3 p-4">
+      <div className={'mx-auto space-y-3 p-4 ' + (chartOnly ? 'max-w-[2200px]' : 'max-w-[1500px]')}>
         {head}
 
         <div className="rounded-xl border border-slate-200 bg-white px-4 py-3 flex flex-wrap items-center gap-2">
@@ -681,9 +777,12 @@ export default function PortfolioReplay({ A, defaultOpen }) {
           <span className="mx-1 text-slate-300">|</span>
           <button type="button" disabled={exp.busy} onClick={onPlay} className="px-4 py-1.5 rounded-full text-[12px] font-semibold text-white cursor-pointer disabled:opacity-50" style={{ background: NAVY }}>{playing ? 'Pause' : ii >= n - 1 ? 'Replay' : 'Play'}</button>
           {SPEEDS.map((s) => <button key={s} type="button" disabled={exp.busy} onClick={() => setSpeed(s)} className={btn(speed === s)} style={speed === s ? { background: '#2563EB' } : null}>{s + 'x'}</button>)}
+          <span className="mx-1 text-slate-300">|</span>
+          <span className="text-[11px] font-semibold text-slate-500">Length</span>
+          {[30, 60, 90].map((s) => <button key={'len' + s} type="button" disabled={exp.busy} onClick={() => setSeconds(s)} className={btn(seconds === s)} style={seconds === s ? { background: '#7C3AED' } : null}>{s + 's'}</button>)}
         </div>
 
-        <div className="rounded-xl border border-slate-200 bg-slate-50/50 px-4 py-3 flex flex-wrap items-center gap-2 text-[11px] font-semibold text-slate-600">
+        <div className={'rounded-xl border border-slate-200 bg-slate-50/50 px-4 py-3 flex flex-wrap items-center gap-2 text-[11px] font-semibold text-slate-600' + (chartOnly ? ' hidden' : '')}>
           <span>Length</span>
           <select className={sel0} value={seconds} disabled={exp.busy} onChange={(e) => setSeconds(Number(e.target.value))}>{SECS.map((s) => <option key={s} value={s}>{s + ' sec'}</option>)}</select>
           <span>Shape</span>
@@ -718,12 +817,12 @@ export default function PortfolioReplay({ A, defaultOpen }) {
         </div>
 
         {m.est ? (
-          <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] text-amber-800">
+          <div className={'rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] text-amber-800' + (chartOnly ? ' hidden' : '')}>
             {'Minute MTM was not saved for ' + (m.names ? m.names.length : 0) + ' strategy(ies) on this day. Their dotted lines are estimated from closed trades (realised only, before charges).'}
           </div>
         ) : null}
 
-        <div className="grid gap-3 lg:grid-cols-[1fr_320px]">
+        <div className={'grid gap-3 ' + (chartOnly ? '' : 'lg:grid-cols-[1fr_320px]')}>
           <div className="rounded-xl border border-slate-200 bg-white p-3">
             <div className="flex flex-wrap items-baseline justify-between gap-2 px-1 pb-2">
               <div className="text-[14px] font-semibold" style={{ color: NAVY }}>{m.times[ii] + '  |  ' + (mode === 'port' ? 'Portfolio ' : mode === 'sel' ? 'Selected combined ' : 'Portfolio ') + inr(mode === 'all' ? (m.total[ii] || 0) : cv)}</div>
@@ -757,7 +856,7 @@ export default function PortfolioReplay({ A, defaultOpen }) {
             <input type="range" min="0" max={Math.max(0, n - 1)} value={ii} disabled={exp.busy} onChange={(e) => { setPlaying(false); cancelSpeech(); spokenRef.current = -1; setIdx(Number(e.target.value)); }} className="w-full mt-1" />
             <div className="flex justify-between text-[10px] text-slate-400"><span>{m.times[0]}</span><span>{m.times[n - 1]}</span></div>
             {caps && cap ? <div className="mt-2 rounded-lg px-3 py-2 text-[12.5px] font-semibold text-white" style={{ background: NAVY }}>{cap.text}</div> : null}
-            <div className="mt-3 rounded-lg border border-slate-200">
+            <div className={'mt-3 rounded-lg border border-slate-200' + (chartOnly ? ' hidden' : '')}>
               <div className="px-3 py-2 text-[12px] font-semibold border-b border-slate-200" style={{ color: NAVY }}>{'Trades so far (' + trEvs.filter((e) => e.at <= ii && e.kind === 'ENTRY').length + ' entries, ' + trEvs.filter((e) => e.at <= ii && e.kind === 'EXIT').length + ' exits)  |  newest first'}</div>
               <div className="max-h-[220px] overflow-auto">
                 {trEvs.filter((e) => e.at <= ii).slice(-14).reverse().map((e, k) => {
@@ -778,7 +877,7 @@ export default function PortfolioReplay({ A, defaultOpen }) {
             </div>
           </div>
 
-          <div className="space-y-3">
+          <div className={chartOnly ? 'hidden' : 'space-y-3'}>
             <div className="rounded-xl border border-slate-200 bg-white p-3">
               <div className="text-[12px] font-semibold mb-1" style={{ color: NAVY }}>Right now</div>
               <div className="text-[11px] text-slate-600">{'Strategies in profit: '}<b style={{ color: GREEN }}>{winN}</b>{'   in loss: '}<b style={{ color: RED }}>{loseN}</b>{'   of ' + m.lines.length}</div>
