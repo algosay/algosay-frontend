@@ -15,7 +15,7 @@ const MAX_FOLDERS = 200; // keep equal to MAX_FOLDERS in PortfolioView
 const PORTFOLIO_CHUNK = 700000;
 const WEEKDAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri'];
 const DTE_LIST = [0, 1, 2, 3, 4];
-const SETTINGS_KEY = 'algosay_bulk_settings_v3';
+const SETTINGS_KEY = 'algosay_bulk_settings_v4'; /* PATCH_TF_V1 */
 const ACCEPT = '.txt,.md,.csv,.json,.docx,.log,.text';
 
 // PARSE-START
@@ -555,7 +555,7 @@ export default function BulkStrategyRunner({ user, isSubscribed, userCredits }) 
   const [fromDate, setFromDate] = useState(init.fromDate || '2026-11-01');
   const [toDate, setToDate] = useState(init.toDate || '2026-11-27');
   const [dateMode, setDateMode] = useState(init.dateMode || 'prompt');
-  const [timeframe, setTimeframe] = useState(init.timeframe || 'auto');
+  const [timeframe, setTimeframe] = useState(init.timeframe || '1m');
   const [conc, setConc] = useState(init.conc || 2);
   const [slippage, setSlippage] = useState(init.slippage || '');
   const [weekdays, setWeekdays] = useState(Array.isArray(init.weekdays) ? init.weekdays : []);
@@ -1207,7 +1207,7 @@ export default function BulkStrategyRunner({ user, isSubscribed, userCredits }) 
                   <div>
                     <Lbl>Timeframe</Lbl>
                     <select disabled={running} value={timeframe} onChange={(e) => setTimeframe(e.target.value)} className={fieldCls + ' w-full'}>
-                      <option value="auto">Auto (as the AI reads it)</option>
+                      <option value="auto">Auto (1m unless the prompt names one)</option>
                       <option value="1m">1m</option>
                       <option value="5m">5m</option>
                     </select>
@@ -1564,6 +1564,7 @@ export default function BulkStrategyRunner({ user, isSubscribed, userCredits }) 
                         <div className="space-y-1">
                           {lastEntry >= '15:00' ? <div>Entry {lastEntry} is after 15:00. Bulk now sends cutoff 15:29, so this is allowed. If it is still 0, the backend may block late entries.</div> : null}
                           {weekdays.length || dtes.length ? <div>Weekday / DTE filter is ON ({weekdays.length ? weekdays.join(',') : 'all days'} | DTE {dtes.length ? dtes.join(',') : 'all'}). Only matching days ran. Clear the filters in step 2 to test every day.</div> : null}
+                          {/"timeframe":\s*"(?!1m")[^"]+"/.test(String(detailRow.payloadText || '')) ? <div>Timeframe is not 1m in the request above. An exact-time entry (example 13:37 or 15:01) cannot fire on a 15m candle. Set Timeframe to 1m in step 2 and re-test.</div> : null}
                           <div>Check that the date range has trading days with the expiry this strategy needs (current week / next week).</div>
                           <div>Open "Exact request sent to the backtest engine" above and compare entry time, strike and expiry with your prompt.</div>
                         </div>

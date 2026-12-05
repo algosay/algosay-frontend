@@ -793,17 +793,29 @@ export function summarizeAi(data, st) {
   };
 }
 
+/* PATCH_TF_V1: timeframe default 1m + retry when the AI asks for confirmation */
+const hasTfInPrompt = (p) => /\b(?:1|3|5|10|15|30)\s?-?\s?(?:m|min|mins|minute|minutes)\b/i.test(String(p || '')) || /\b(?:timeframe|tf)\s*[:=]?\s*\d/i.test(String(p || ''));
+
+async function parseWithRetry(prompt, cancelRef) {
+  const data = await parseWithRetry(prompt, cancelRef);
+  if (data && data.status === 'success') return data;
+  const extra = '\n\nNote: Timeframe is 1m. The entry and exit times written above are exact and intentional (entries after 15:00 are allowed). Do not ask for confirmation, use these values as given.';
+  const d2 = await fetchParse(prompt + extra, cancelRef);
+  return d2 && d2.status === 'success' ? d2 : (d2 || data);
+}
+
 // full path used by the runner: AI parse -> same post-processing -> same mapping -> same payload
 export async function prepareRun(raw, cfg, cancelRef) {
   const prompt = promptFor(raw);
-  const data = await fetchParse(prompt, cancelRef);
+  const data = await parseWithRetry(prompt, cancelRef);
   if (!data || data.status !== 'success') throw new Error('AI needs more info: ' + ((data && data.message) || 'strategy not clear'));
   postProcessParsed(data, prompt);
   const st = mapParsedToState(data, prompt);
   if (!st.legs.length) throw new Error('AI found no legs in this strategy');
-  if (cfg.timeframe && cfg.timeframe !== 'auto') {
-    st.timeframe = cfg.timeframe;
-    st.legs.forEach((l) => { l.timeframe = cfg.timeframe; });
+  const tfUse = (cfg.timeframe && cfg.timeframe !== 'auto') ? cfg.timeframe : (hasTfInPrompt(prompt) ? '' : '1m');
+  if (tfUse) {
+    st.timeframe = tfUse;
+    st.legs.forEach((l) => { l.timeframe = tfUse; });
   }
   const dd = resolveDates(prompt, st, cfg);
   st.fromDate = dd.from;
@@ -817,7 +829,7 @@ export async function prepareRun(raw, cfg, cancelRef) {
 // parse only (no backtest, no credit): shows how the AI reads a prompt
 export async function previewReading(raw, cfg) {
   const prompt = promptFor(raw);
-  const data = await fetchParse(prompt, null);
+  const data = await parseWithRetry(prompt, null);
   if (!data || data.status !== 'success') throw new Error('AI needs more info: ' + ((data && data.message) || 'strategy not clear'));
   postProcessParsed(data, prompt);
   const st = mapParsedToState(data, prompt);
