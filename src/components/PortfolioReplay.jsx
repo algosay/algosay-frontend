@@ -1,6 +1,7 @@
-// PORTFOLIO_REPLAY_V2: Portfolio Replay Studio (full view, portfolio only / selected / all, captions, voice, video download)
+// PORTFOLIO_REPLAY_V3: Portfolio Replay Studio (minute replay + Equity replay tab, entry/exit markers and trade list, captions, voice, video download)
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { pickMime, QUALITY } from './ReplayPlayer';
+import EquityReplay from './EquityReplay';
 
 const RS = '\u20B9';
 const NAVY = '#0B1530';
@@ -23,6 +24,56 @@ const PT = 12;
 const PB = 26;
 const btn = (on) => 'px-3 py-1.5 rounded-full text-[12px] font-semibold border cursor-pointer transition disabled:opacity-50 ' + (on ? 'text-white border-transparent' : 'bg-white text-slate-600 border-slate-300 hover:bg-slate-100');
 const sel0 = 'px-2 py-1.5 rounded-lg border border-slate-300 bg-white text-[12px] font-semibold text-slate-700';
+
+// saved trade row layout (same as PortfolioView)
+const T_DATE = 0;
+const T_TICK = 1;
+const T_ET = 4;
+const T_EP = 5;
+const T_XT = 6;
+const T_XP = 7;
+const T_REASON = 8;
+const T_GROSS = 9;
+const T_NET = 11;
+const hm = (s) => {
+  const x = String(s == null ? '' : s).match(/(\d{1,2}):(\d{2})/);
+  return x ? x[1].padStart(2, '0') + ':' + x[2] : '';
+};
+// the portfolio's trades written like a normal backtest ledger, so the normal Equity replay can read them
+const buildLedger = (A) => {
+  const out = [];
+  const byDay = A.tradesByDay || {};
+  Object.keys(byDay).sort().forEach((dt) => {
+    (byDay[dt] || []).forEach((t) => {
+      out.push({
+        Entry_Time: dt + ' ' + (hm(t[T_ET]) || '09:15'),
+        Exit_Time: dt + ' ' + (hm(t[T_XT]) || '15:30'),
+        'Net Real PnL': Number(t[T_NET]) || 0,
+        'Gross PnL (No Tax)': Number(t[T_GROSS]) || 0,
+      });
+    });
+  });
+  return out;
+};
+// entry and exit events of one day (all strategies, or only the selected ones)
+const dayEvents = (A, dt, mode, sel, times) => {
+  const out = [];
+  const idxOf = (tm) => {
+    for (let k = 0; k < times.length; k += 1) if (times[k] >= tm) return k;
+    return times.length - 1;
+  };
+  (A.tbS || []).forEach((byDate, si) => {
+    if (mode === 'sel' && !sel.has(si)) return;
+    ((byDate && byDate[dt]) || []).forEach((t) => {
+      const e = hm(t[T_ET]);
+      const x = hm(t[T_XT]);
+      if (e) out.push({ at: idxOf(e), kind: 'ENTRY', si, t });
+      if (x) out.push({ at: idxOf(x), kind: 'EXIT', si, t });
+    });
+  });
+  out.sort((a, b) => a.at - b.at || (a.kind === 'ENTRY' ? -1 : 1));
+  return out;
+};
 
 // ---------- pure helpers ----------
 const viewOf = (m, mode, sel) => {
@@ -231,6 +282,28 @@ export const drawVideoFrame = (ctx, Wd, Hd, S) => {
   ctx.strokeStyle = white;
   ctx.lineWidth = 6 * s;
   trace(view.comb);
+  (S.markers || []).forEach((mk) => {
+    if (mk.at > p) return;
+    const mx = X(mk.at);
+    const my = Y(view.comb[mk.at] || 0);
+    if (mk.kind === 'ENTRY') {
+      ctx.fillStyle = '#60A5FA';
+      ctx.beginPath();
+      ctx.moveTo(mx, my - 11 * s);
+      ctx.lineTo(mx - 9 * s, my + 7 * s);
+      ctx.lineTo(mx + 9 * s, my + 7 * s);
+      ctx.closePath();
+      ctx.fill();
+    } else {
+      ctx.fillStyle = mk.pnl >= 0 ? '#34D399' : '#FB7185';
+      ctx.beginPath();
+      ctx.arc(mx, my, 7 * s, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = white;
+      ctx.lineWidth = 2 * s;
+      ctx.stroke();
+    }
+  });
   ctx.fillStyle = white;
   ctx.beginPath();
   ctx.arc(X(p), Y(cv), 10 * s, 0, Math.PI * 2);
@@ -307,7 +380,7 @@ const recordVideo = (o) => new Promise((resolve, reject) => {
   const fin = o.m.lines.map((l) => l.v[n - 1] || 0);
   const greenN = fin.filter((v) => v > 0).length;
   const redN = fin.filter((v) => v < 0).length;
-  const base = { day: o.day, modeLabel: o.modeLabel, times: o.m.times, view, lo: rg.lo, hi: rg.hi, hl: o.hl, mode: o.mode, nm: o.nm, stats, greenN, redN };
+  const base = { markers: o.markers || [], day: o.day, modeLabel: o.modeLabel, times: o.m.times, view, lo: rg.lo, hi: rg.hi, hl: o.hl, mode: o.mode, nm: o.nm, stats, greenN, redN };
 
   let actx = null;
   let dest = null;
@@ -405,6 +478,8 @@ export default function PortfolioReplay({ A, defaultOpen }) {
   const [fps, setFps] = useState(30);
   const [sound, setSound] = useState('soft');
   const [caps, setCaps] = useState(true);
+  const [showMk, setShowMk] = useState(true);
+  const [tab, setTab] = useState('min');
   const [voiceOn, setVoiceOn] = useState(false);
   const [voiceName, setVoiceName] = useState('');
   const [voices, setVoices] = useState([]);
@@ -420,6 +495,8 @@ export default function PortfolioReplay({ A, defaultOpen }) {
   const view = useMemo(() => viewOf(m, mode, sel), [m, mode, sel]);
   const rg = useMemo(() => rangeOf(view.lines, view.comb), [view]);
   const evs = useMemo(() => (m ? buildEvents(m.times, view.comb) : []), [m, view]);
+  const synth = useMemo(() => ({ Trade_Ledger: buildLedger(A), Estimated_Margin: Number(A.capital) || 0 }), [A]);
+  const trEvs = useMemo(() => (m ? dayEvents(A, d, mode, sel, m.times) : []), [A, d, mode, sel, m]);
   const modeLabel = mode === 'port' ? 'Portfolio only' : mode === 'sel' ? 'Selected strategies (' + sel.size + ')' : 'All strategies (' + (m ? m.lines.length : 0) + ')';
 
   useEffect(() => { setIdx(0); setPlaying(false); spokenRef.current = -1; cancelSpeech(); }, [d]);
@@ -456,17 +533,18 @@ export default function PortfolioReplay({ A, defaultOpen }) {
     const onKey = (e) => {
       const tag = (e.target && e.target.tagName) || '';
       if (tag === 'SELECT' || tag === 'TEXTAREA' || tag === 'INPUT') return;
-      if (e.key === 'Escape' && !exp.busy) { setPlaying(false); setStudio(false); }
+      if (e.key === 'Escape' && !exp.busy && tab === 'min') { setPlaying(false); setStudio(false); }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [studio, exp.busy]);
+  }, [studio, exp.busy, tab]);
 
   if (!dates.length) {
     return <div className="rounded-xl border border-slate-200 bg-white py-14 px-6 text-center text-[13px] text-slate-500">Replay needs trades with a time. Nothing to replay for this selection.</div>;
   }
 
   const closeStudio = () => { if (exp.busy) return; setPlaying(false); cancelSpeech(); setStudio(false); };
+  const switchTab = (k) => { if (exp.busy) return; setPlaying(false); cancelSpeech(); setTab(k); };
   const onPlay = () => {
     if (playing) { setPlaying(false); cancelSpeech(); return; }
     if (ii >= n - 1) { setIdx(0); spokenRef.current = -1; }
@@ -492,6 +570,7 @@ export default function PortfolioReplay({ A, defaultOpen }) {
     try {
       const out = await recordVideo({
         m, mode, sel, hl, nm, day: d, modeLabel, aspect, seconds, quality, fps, sound, caps,
+        markers: showMk ? trEvs.map((e) => ({ at: e.at, kind: e.kind, pnl: Number(e.t[T_GROSS]) || 0 })) : [],
         onProgress: (pct) => setExp((x) => (x.pct === pct ? x : { ...x, pct })),
         onFrame: (p) => setIdx(p),
         shouldStop: () => stopRef.current,
@@ -529,6 +608,36 @@ export default function PortfolioReplay({ A, defaultOpen }) {
   if (!studio) return card;
   if (!m) return null;
 
+  const head = (
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      <div className="flex flex-wrap items-center gap-3">
+        <div>
+          <div className="text-[16px] font-semibold" style={{ color: NAVY }}>Portfolio Replay Studio</div>
+          <div className="text-[11px] text-slate-500">{tab === 'min' ? d + '  |  ' + modeLabel : dates.length + ' trading day(s) | all strategies together'}</div>
+        </div>
+        <div className="flex gap-1 rounded-lg bg-slate-100 p-1">
+          <button type="button" onClick={() => switchTab('min')} className={'px-3.5 py-1.5 rounded-md text-[12px] font-semibold cursor-pointer ' + (tab === 'min' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500 hover:text-slate-800')}>1  Minute replay</button>
+          <button type="button" onClick={() => switchTab('eq')} className={'px-3.5 py-1.5 rounded-md text-[12px] font-semibold cursor-pointer ' + (tab === 'eq' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500 hover:text-slate-800')}>2  Equity replay</button>
+        </div>
+      </div>
+      <div className="flex gap-2">
+        <button type="button" onClick={goFull} className={btn(false)}>Fullscreen</button>
+        <button type="button" onClick={closeStudio} disabled={exp.busy} className={btn(false)}>Close{tab === 'min' ? ' (Esc)' : ''}</button>
+      </div>
+    </div>
+  );
+  if (tab === 'eq') {
+    return (
+      <div className="fixed inset-0 z-[100] overflow-auto bg-white text-slate-800">
+        <div className="h-[3px] w-full bg-gradient-to-r from-emerald-400 via-sky-500 to-indigo-500" />
+        <div className="mx-auto max-w-[1700px] space-y-3 p-4">
+          {head}
+          <EquityReplay key="eq" result={synth} />
+        </div>
+      </div>
+    );
+  }
+
   // ---------- studio view ----------
   const cv = view.comb[ii] || 0;
   let peak = 0;
@@ -557,16 +666,7 @@ export default function PortfolioReplay({ A, defaultOpen }) {
     <div className="fixed inset-0 z-[100] overflow-auto bg-white text-slate-800">
       <div className="h-[3px] w-full bg-gradient-to-r from-emerald-400 via-sky-500 to-indigo-500" />
       <div className="mx-auto max-w-[1500px] space-y-3 p-4">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div>
-            <div className="text-[16px] font-semibold" style={{ color: NAVY }}>Portfolio Replay Studio</div>
-            <div className="text-[11px] text-slate-500">{d + '  |  ' + modeLabel}</div>
-          </div>
-          <div className="flex gap-2">
-            <button type="button" onClick={goFull} className={btn(false)}>Fullscreen</button>
-            <button type="button" onClick={closeStudio} disabled={exp.busy} className={btn(false)}>Close (Esc)</button>
-          </div>
-        </div>
+        {head}
 
         <div className="rounded-xl border border-slate-200 bg-white px-4 py-3 flex flex-wrap items-center gap-2">
           <select value={d} disabled={exp.busy} onChange={(e) => setDay(e.target.value)} className={sel0}>
@@ -599,6 +699,7 @@ export default function PortfolioReplay({ A, defaultOpen }) {
           <span>Sound</span>
           <select className={sel0} value={sound} disabled={exp.busy} onChange={(e) => setSound(e.target.value)}><option value="soft">Soft beeps</option><option value="off">Off</option></select>
           <label className="flex items-center gap-1 cursor-pointer"><input type="checkbox" checked={caps} onChange={(e) => setCaps(e.target.checked)} />Captions</label>
+          <label className="flex items-center gap-1 cursor-pointer"><input type="checkbox" checked={showMk} onChange={(e) => setShowMk(e.target.checked)} />Entry / exit markers</label>
           <label className="flex items-center gap-1 cursor-pointer"><input type="checkbox" checked={voiceOn} onChange={(e) => setVoiceOn(e.target.checked)} />Voice (live replay only)</label>
           {voiceOn && voices.length ? (
             <select className={sel0 + ' max-w-[200px]'} value={voiceName} onChange={(e) => setVoiceName(e.target.value)}>
@@ -645,6 +746,9 @@ export default function PortfolioReplay({ A, defaultOpen }) {
                   {grey.map((l) => <path key={l.si} d={mk(l.v)} fill="none" stroke={GREY} strokeWidth="0.8" opacity="0.7" strokeDasharray={estSet.has(nm(l.si)) ? '3 3' : null} />)}
                   {bold.map((l) => <path key={l.si} d={mk(l.v)} fill="none" stroke={strokeOf(l.si)} strokeWidth={cls.on ? 1.8 : 1.2} strokeDasharray={estSet.has(nm(l.si)) ? '3 3' : null} />)}
                   <path d={mk(view.comb)} fill="none" stroke={NAVY} strokeWidth="3" />
+                  {showMk && trEvs.length <= 700 ? trEvs.map((e, k) => (e.kind === 'ENTRY'
+                    ? <path key={k} d={'M' + xs(e.at).toFixed(1) + ' ' + (ys(view.comb[e.at] || 0) - 6).toFixed(1) + ' l-4.5 9 h9 z'} fill="#2563EB" opacity="0.9" />
+                    : <circle key={k} cx={xs(e.at)} cy={ys(view.comb[e.at] || 0)} r="3.2" fill={(Number(e.t[T_GROSS]) || 0) >= 0 ? GREEN : RED} stroke="#fff" strokeWidth="0.8" />)) : null}
                 </g>
                 <line x1={xs(ii)} x2={xs(ii)} y1={PT} y2={H - PB} stroke={NAVY} strokeWidth="1" opacity="0.35" />
                 <circle cx={xs(ii)} cy={ys(cv)} r="4.5" fill={NAVY} />
@@ -653,6 +757,25 @@ export default function PortfolioReplay({ A, defaultOpen }) {
             <input type="range" min="0" max={Math.max(0, n - 1)} value={ii} disabled={exp.busy} onChange={(e) => { setPlaying(false); cancelSpeech(); spokenRef.current = -1; setIdx(Number(e.target.value)); }} className="w-full mt-1" />
             <div className="flex justify-between text-[10px] text-slate-400"><span>{m.times[0]}</span><span>{m.times[n - 1]}</span></div>
             {caps && cap ? <div className="mt-2 rounded-lg px-3 py-2 text-[12.5px] font-semibold text-white" style={{ background: NAVY }}>{cap.text}</div> : null}
+            <div className="mt-3 rounded-lg border border-slate-200">
+              <div className="px-3 py-2 text-[12px] font-semibold border-b border-slate-200" style={{ color: NAVY }}>{'Trades so far (' + trEvs.filter((e) => e.at <= ii && e.kind === 'ENTRY').length + ' entries, ' + trEvs.filter((e) => e.at <= ii && e.kind === 'EXIT').length + ' exits)  |  newest first'}</div>
+              <div className="max-h-[220px] overflow-auto">
+                {trEvs.filter((e) => e.at <= ii).slice(-14).reverse().map((e, k) => {
+                  const pnl = Number(e.t[T_GROSS]) || 0;
+                  return (
+                    <div key={k} className="flex items-center gap-2 px-3 py-1 text-[11px] border-b border-slate-100">
+                      <span className="w-[42px] text-slate-500">{m.times[e.at]}</span>
+                      <span className="w-[46px] font-semibold" style={{ color: e.kind === 'ENTRY' ? '#2563EB' : (pnl >= 0 ? GREEN : RED) }}>{e.kind}</span>
+                      <span className="truncate flex-1 text-slate-700" title={nm(e.si)}>{nm(e.si) + '  ' + String(e.t[T_TICK] || '')}</span>
+                      <span className="whitespace-nowrap text-slate-500">{(e.kind === 'ENTRY' ? Number(e.t[T_EP]) : Number(e.t[T_XP])).toFixed(2)}</span>
+                      {e.kind === 'EXIT' ? <span className="w-[74px] text-right font-semibold" style={{ color: pnl >= 0 ? GREEN : RED }}>{inr(pnl)}</span> : <span className="w-[74px]" />}
+                      <span className="w-[96px] truncate text-slate-400">{e.kind === 'EXIT' ? String(e.t[T_REASON] || '') : ''}</span>
+                    </div>
+                  );
+                })}
+                {!trEvs.some((e) => e.at <= ii) ? <div className="px-3 py-3 text-[11px] text-slate-400">No trade has started yet.</div> : null}
+              </div>
+            </div>
           </div>
 
           <div className="space-y-3">
