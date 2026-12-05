@@ -2288,6 +2288,23 @@ const PortfolioView = ({ user, result, onUsePrompt }) => {
     await removeRaw(id);
   };
 
+  // [bulk v6] send strategies of a folder to Bulk Check, and delete the ticked ones of one folder
+  const sendToBulk = (list, label) => {
+    const items = list.filter((r) => String(r.strategyText || '').trim()).map((r) => ({ text: String(r.strategyText).trim(), name: r.name || '' }));
+    if (!items.length) { setErr('None of these strategies has a saved prompt, so nothing can go to Bulk Check.'); return; }
+    window.dispatchEvent(new CustomEvent('algosay-bulk-load', { detail: { items, label, skipped: list.length - items.length } }));
+    setMenu('');
+    setOpen(false);
+  };
+
+  const deleteTicked = async (g) => {
+    const ids = g.all.filter((r) => selected.includes(r.id)).map((r) => r.id);
+    if (!ids.length) return;
+    if (!window.confirm('Permanently delete ' + ids.length + ' selected strateg' + (ids.length === 1 ? 'y' : 'ies') + ' from "' + g.name + '"? This cannot be undone.')) return;
+    for (const id of ids) { await removeRaw(id); }
+    setMsg(ids.length + ' strateg' + (ids.length === 1 ? 'y' : 'ies') + ' deleted.');
+  };
+
   const createFolder = async () => {
     const nm = newFolder.trim().slice(0, 40);
     if (!nm || !uid) return;
@@ -2577,6 +2594,7 @@ const PortfolioView = ({ user, result, onUsePrompt }) => {
             {picked ? <span className="shrink-0 px-1.5 py-0.5 rounded-full text-[10px] font-bold text-white" style={{ background: NAVY }}>{picked}</span> : null}
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" className={'shrink-0 text-slate-400 transition-transform ' + (isOpen ? 'rotate-180' : '')}><path d="M6 9l6 6 6-6" /></svg>
           </button>
+          {g.all.length ? <button type="button" onClick={(e) => { e.stopPropagation(); sendToBulk(g.all, g.name); }} className="px-2 py-1 rounded-md text-[11px] font-semibold border border-indigo-300 text-indigo-700 bg-white hover:bg-indigo-50 cursor-pointer whitespace-nowrap" title="Load every strategy of this folder into Bulk Check (then just change the date)">Bulk Check</button> : null}
           <button type="button" onClick={() => { setMenu(menu === key ? '' : key); setRenaming(''); }} className={'p-1 rounded-md text-slate-400 hover:text-slate-800 hover:bg-slate-200/70 cursor-pointer ' + (g.real || g.all.length ? '' : 'invisible')} title="Folder options" aria-expanded={menu === key}>{dots}</button>
         </div>
 
@@ -2598,6 +2616,13 @@ const PortfolioView = ({ user, result, onUsePrompt }) => {
           </div>
         ) : null}
 
+        {isOpen && picked ? (
+          <div className="flex flex-wrap items-center gap-2 border-t border-indigo-100 bg-indigo-50/70 px-3 py-2">
+            <span className="text-[11px] font-semibold text-indigo-900">{picked} selected</span>
+            <button type="button" onClick={() => sendToBulk(g.all.filter((r) => selected.includes(r.id)), g.name + ' (selected)')} className={smallBtn}>Send selected to Bulk Check</button>
+            <button type="button" onClick={() => deleteTicked(g)} className={dangerBtn}>{'Delete selected (' + picked + ')'}</button>
+          </div>
+        ) : null}
         {isOpen ? (
           g.list.length ? g.list.map(strategyRow) : <div className="border-t border-slate-100 px-4 py-4 text-center text-[11px] text-slate-400">Empty folder. Drag a strategy here.</div>
         ) : null}

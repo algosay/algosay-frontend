@@ -44,11 +44,35 @@ export function parseStrategies(text) {
     prevEnd = m.index + 11;
   }
 
+  // [bulk v5] a strategy written WITHOUT an "Entry Rule:" line starts right after the previous strategy's Period line
+  const perRe = /^[ \t#*]*(?:backtest[ \t]+)?(?:period|date[ \t]*range|dates?)\b[^\n]*$/gim;
+  const baseStarts = starts.slice();
+  let pm;
+  while ((pm = perRe.exec(t)) !== null) {
+    const pEnd = pm.index + pm[0].length;
+    const nx = baseStarts.find((x) => x >= pEnd);
+    const region = t.slice(pEnd, nx === undefined ? t.length : nx);
+    let off = 0;
+    const regionLines = region.split('\n');
+    for (let li = 0; li < regionLines.length; li++) {
+      const ln = regionLines[li];
+      const tl = ln.trim();
+      const noise = !tl || /^[-=_*#~\s]{3,}$/.test(tl) || /^[#*\s]*(strategy|strat|test|case|set|no\.?)\s*[#:.\-]?\s*\d+\s*[:.\-)]?\s*$/i.test(tl);
+      if (!noise) {
+        if (!/^(entry|leg|risk|exit|stop|target|square|re-?entry|re-?execute)\b/i.test(tl)) starts.push(pEnd + off);
+        break;
+      }
+      off += ln.length + 1;
+    }
+  }
+  starts.sort((a, b) => a - b);
+  for (let si = starts.length - 1; si > 0; si--) { if (starts[si] === starts[si - 1]) starts.splice(si, 1); }
+
   return starts.map((st, k) => {
     const chunk = t.slice(st, k + 1 < starts.length ? starts[k + 1] : t.length);
     const warn = [];
 
-    const em = chunk.match(/entry at\s*(\d{1,2}):(\d{2})/i) || chunk.match(/(?:starts?\s+checking\s+from|checking\s+from)\s*(\d{1,2}):(\d{2})/i);
+    const em = chunk.match(/entry at\s*(\d{1,2}):(\d{2})/i) || chunk.match(/(?:starts?\s+checking\s+from|checking\s+from)\s*(\d{1,2}):(\d{2})/i) || chunk.match(/entry\s+(?:starts?\s+)?at\s*(\d{1,2}):(\d{2})/i) || chunk.match(/from\s+(\d{1,2}):(\d{2})\s*(?:am|pm)?\s+to/i);
     const xm = chunk.match(/Square-off all open positions at\s*(\d{1,2}):(\d{2})/i) || chunk.match(/square-?\s?off[^\n]*?\bat\s*(\d{1,2}):(\d{2})/i);
     const mm = chunk.match(/Overall MTM Stop Loss\s*(?:Rs\.?|INR)\s*([\d,]+(?:\.\d+)?)/i);
     const mt = chunk.match(/Overall MTM Target\s*(?:Rs\.?|INR)\s*([\d,]+(?:\.\d+)?)/i);
@@ -97,6 +121,9 @@ export function parseStrategies(text) {
         label: 'SELL ' + off + ' ' + mk.type,
       };
     });
+    if (!legs.length && /ATM/i.test(chunk) && /\bCE\b/.test(chunk) && /\bPE\b/.test(chunk)) {
+      ['CE', 'PE'].forEach((tp) => legs.push({ type: tp, strikeType: 'ATM', steps: 0, target: 0, stopLoss: 0, slReentry: 0, tgtReexecute: 0, label: 'SELL ATM ' + tp }));
+    }
     if (!legs.length) warn.push('no legs found');
     if (!detectIndex(chunk)) warn.push('index not written in this strategy (AI will guess)');
     if (entry && exit && exit <= entry) warn.push('exit is not after entry');
@@ -499,6 +526,36 @@ export default function BulkStrategyRunner({ user, isSubscribed, userCredits }) 
 
   const flash = (type, msg) => setNotice({ type, msg });
   const setRow = (no, patch) => setRows((p) => ({ ...p, [no]: { ...(p[no] || {}), ...patch } }));
+
+  // [bulk v6] Portfolio -> Bulk Check: strategies sent from a Portfolio folder
+  const loadRef = useRef(null);
+  loadRef.current = (d) => {
+    const items = (d && d.items) || [];
+    if (!items.length) return;
+    if (running) { setOpen(true); flash('err', 'A run is in progress. Wait or press Stop, then send again.'); return; }
+    if (parsed.length > 0 && !window.confirm('Bulk Check already has ' + parsed.length + ' strategies. Replace them with ' + items.length + ' from "' + (d.label || 'Portfolio') + '"?')) return;
+    const list = items.slice(0, MAX_STRATEGIES).map((it, i) => {
+      const txt = String(it.text || '').trim();
+      const base = parseStrategies(txt)[0] || { entry: '', exit: '', mtmSL: 0, mtmTP: 0, slip: null, legs: [], warn: [], name: '' };
+      const per = extractPeriod(txt) || {};
+      return { ...base, no: i + 1, raw: txt, ticker: detectIndex(txt), pFrom: per.from || '', pTo: per.to || '' };
+    });
+    setText(list.map((s) => s.raw).join('\n\n'));
+    setParsed(list);
+    setRows({}); setSel(new Set()); setPage(0); setStatusF('all'); setIndexF('all'); setSearch(''); setScope('all'); setDetailNo(null);
+    const froms = list.map((s) => s.pFrom).filter(Boolean).sort();
+    const tos = list.map((s) => s.pTo).filter(Boolean).sort();
+    if (froms.length) setFromDate(froms[0]);
+    if (tos.length) setToDate(tos[tos.length - 1]);
+    setDateMode('settings');
+    setOpen(true);
+    flash('ok', 'Loaded ' + list.length + ' strateg' + (list.length === 1 ? 'y' : 'ies') + ' from "' + (d.label || 'Portfolio') + '". Now set the From / To dates in step 2 (they apply to every strategy), then press Run.' + (d.skipped ? ' ' + d.skipped + ' had no saved prompt and were skipped.' : ''));
+  };
+  useEffect(() => {
+    const h = (e) => { if (loadRef.current) loadRef.current(e.detail); };
+    window.addEventListener('algosay-bulk-load', h);
+    return () => window.removeEventListener('algosay-bulk-load', h);
+  }, []);
 
   // remember the run settings
   useEffect(() => {
