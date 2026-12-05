@@ -253,7 +253,7 @@ async function saveToPortfolio(uid, s, data, folderId) {
   const cur = buildRun(result);
   if (!cur) throw new Error('No trades to save');
   const sm = cur.summary;
-  const docId = 'run_' + (sm.recordId || 'x') + '_' + fpHash([sm.ticker, sm.start, sm.end, sm.tradesCount, Math.round(sm.totalPnl), sm.strategyText].join('|'));
+  const docId = 'run_' + (sm.recordId || 'x') + '_' + fpHash([sm.ticker, sm.start, sm.end, sm.tradesCount, Math.round(sm.totalPnl), sm.strategyText].join('|')) + (folderId ? '_f' + folderId : '');
   const packed = await gzip(JSON.stringify(cur.payload));
   const chunks = [];
   for (let i = 0; i < packed.length; i += PORTFOLIO_CHUNK) chunks.push(packed.slice(i, i + PORTFOLIO_CHUNK));
@@ -271,7 +271,7 @@ async function saveToPortfolio(uid, s, data, folderId) {
 async function saveCurToPortfolio(uid, no, k, folderId) {
   const cur = k.cur;
   const sm = cur.summary;
-  const docId = 'run_' + (sm.recordId || 'x') + '_' + fpHash([sm.ticker, sm.start, sm.end, sm.tradesCount, Math.round(sm.totalPnl), sm.strategyText].join('|'));
+  const docId = 'run_' + (sm.recordId || 'x') + '_' + fpHash([sm.ticker, sm.start, sm.end, sm.tradesCount, Math.round(sm.totalPnl), sm.strategyText].join('|')) + (folderId ? '_f' + folderId : '');
   const packed = await gzip(JSON.stringify(cur.payload));
   const chunks = [];
   for (let i = 0; i < packed.length; i += PORTFOLIO_CHUNK) chunks.push(packed.slice(i, i + PORTFOLIO_CHUNK));
@@ -598,6 +598,8 @@ export default function BulkStrategyRunner({ user, isSubscribed, userCredits }) 
 
   const flash = (type, msg) => setNotice({ type, msg });
   const setRow = (no, patch) => setRows((p) => ({ ...p, [no]: { ...(p[no] || {}), ...patch } }));
+  /* PATCH_BULKFOLDER_V1: remember which folders each row was saved to */
+  const markSaved = (no, fid) => setRows((p) => { const o = p[no] || {}; const a = o.savedIn || []; const f = fid || ''; return { ...p, [no]: { ...o, saved: true, saveErr: '', savedIn: a.includes(f) ? a : a.concat([f]) } }; });
 
   // [bulk v6] Portfolio -> Bulk Check: strategies sent from a Portfolio folder
   const loadRef = useRef(null);
@@ -896,7 +898,7 @@ export default function BulkStrategyRunner({ user, isSubscribed, userCredits }) 
     setNotice(null);
     setRows((p) => {
       const n = { ...p };
-      list.forEach((s) => { n[s.no] = { status: 'queued', pct: 0, msg: '', err: '', saved: false, saveErr: '', used: '' }; });
+      list.forEach((s) => { n[s.no] = { status: 'queued', pct: 0, msg: '', err: '', saved: false, savedIn: [], saveErr: '', used: '' }; });
       return n;
     });
     try { if (navigator.wakeLock) wakeRef.current = await navigator.wakeLock.request('screen'); } catch (e) { /* ignore */ }
@@ -913,7 +915,7 @@ export default function BulkStrategyRunner({ user, isSubscribed, userCredits }) 
           setRow(s.no, { stage: 'run', ai: prep.ai, used: describeCfg(cfg, prep.ai), payloadText: JSON.stringify(prep.payload, null, 1) });
           const aiName = prep.ai.entry + '-' + prep.ai.exit + ' | ' + prep.ai.legs.join(' + ');
           const onRes0 = saveP ? async (data) => {
-            try { const sm0 = summarize(data); if (!sm0.trades) { setRow(s.no, { saved: false, saveErr: '', noTrades: true }); return; } if (saveMode === 'profit' && sm0.pnl <= 0) { setRow(s.no, { saved: false, saveErr: '', skipped: true }); return; } await saveToPortfolio(uid, { ...s, name: aiName, raw: prep.prompt }, data, folderId); setRow(s.no, { saved: true, saveErr: '' }); } catch (e) { setRow(s.no, { saveErr: (e && e.message) || 'save failed' }); }
+            try { const sm0 = summarize(data); if (!sm0.trades) { setRow(s.no, { saved: false, saveErr: '', noTrades: true }); return; } if (saveMode === 'profit' && sm0.pnl <= 0) { setRow(s.no, { saved: false, saveErr: '', skipped: true }); return; } await saveToPortfolio(uid, { ...s, name: aiName, raw: prep.prompt }, data, folderId); markSaved(s.no, folderId); } catch (e) { setRow(s.no, { saveErr: (e && e.message) || 'save failed' }); }
           } : null;
           const r = await runOne(prep.payload, (pct, msg) => {
             const k = Math.floor(pct / 5);
@@ -993,20 +995,22 @@ export default function BulkStrategyRunner({ user, isSubscribed, userCredits }) 
   /* PATCH_SAVEPF_V1: save to portfolio after the run */
   const saveable = useMemo(() => parsed.filter((s) => {
     const r = rows[s.no] || {};
-    return r.status === 'done' && !r.noTrades && !r.saved && !!keepRef.current[s.no] && r.res && typeof r.res.pnl === 'number';
+    return r.status === 'done' && !r.noTrades && !!keepRef.current[s.no] && r.res && typeof r.res.pnl === 'number';
   }), [parsed, rows]);
+  const svTargetId = sv.folder === '__new__' ? ((folders.find((f) => String(f.name).toLowerCase() === (sv.newName || '').trim().toLowerCase()) || {}).id ?? null) : (sv.folder || '');
+  const svAvail = useMemo(() => saveable.filter((s) => svTargetId === null || !(((rows[s.no] || {}).savedIn) || []).includes(svTargetId)), [saveable, rows, svTargetId]);
   const svList = useMemo(() => {
-    let l = saveable;
+    let l = svAvail;
     if (sv.src === 'selected') l = l.filter((s) => sel.has(s.no));
     else if (sv.src === 'profit') l = l.filter((s) => rows[s.no].res.pnl > 0);
     else if (sv.src === 'top') l = l.slice().sort((a, b) => rows[b.no].res.pnl - rows[a.no].res.pnl).slice(0, Math.max(1, Number(sv.topN) || 1));
     return l;
-  }, [saveable, rows, sel, sv.src, sv.topN]);
+  }, [svAvail, rows, sel, sv.src, sv.topN]);
   const svCounts = useMemo(() => ({
-    selected: saveable.filter((s) => sel.has(s.no)).length,
-    profit: saveable.filter((s) => rows[s.no].res.pnl > 0).length,
-    all: saveable.length,
-  }), [saveable, rows, sel]);
+    selected: svAvail.filter((s) => sel.has(s.no)).length,
+    profit: svAvail.filter((s) => rows[s.no].res.pnl > 0).length,
+    all: svAvail.length,
+  }), [svAvail, rows, sel]);
   const svTotals = useMemo(() => {
     let t = 0; let w = 0;
     svList.forEach((s) => { const p = rows[s.no].res.pnl; t += p; if (p > 0) w += 1; });
@@ -1026,7 +1030,7 @@ export default function BulkStrategyRunner({ user, isSubscribed, userCredits }) 
   };
   const svReview = () => {
     if (!uid) { setSv((p) => ({ ...p, err: 'Please log in to save to your Portfolio.' })); return; }
-    if (!svList.length) { setSv((p) => ({ ...p, err: 'No strategy matches this choice.' })); return; }
+    if (!svList.length) { setSv((p) => ({ ...p, err: (svAvail.length === 0 && saveable.length > 0) ? 'All of these are already saved in this folder. Pick another folder.' : 'No strategy matches this choice.' })); return; }
     if (sv.folder === '__new__' && !(sv.newName || '').trim()) { setSv((p) => ({ ...p, err: 'Type a name for the new folder.' })); return; }
     if (svRoom !== null && svList.length > svRoom) { setSv((p) => ({ ...p, err: 'Your Portfolio has space for only ' + Math.max(0, svRoom) + ' more (limit ' + PORTFOLIO_MAX + '). Choose fewer strategies or delete old ones.' })); return; }
     setSv((p) => ({ ...p, step: 'confirm', err: '' }));
@@ -1059,7 +1063,7 @@ export default function BulkStrategyRunner({ user, isSubscribed, userCredits }) 
       if (svRef.current.cancel) break;
       try {
         await saveCurToPortfolio(uid, s.no, keepRef.current[s.no], fid);
-        setRow(s.no, { saved: true, saveErr: '' });
+        markSaved(s.no, fid);
         ok += 1;
       } catch (e) {
         const m = (e && e.message) || 'save failed';
