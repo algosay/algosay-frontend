@@ -267,6 +267,24 @@ async function saveToPortfolio(uid, s, data, folderId) {
   await batch.commit();
 }
 
+/* PATCH_SAVEPF_V1: save one finished backtest (kept in memory) into the Portfolio */
+async function saveCurToPortfolio(uid, no, k, folderId) {
+  const cur = k.cur;
+  const sm = cur.summary;
+  const docId = 'run_' + (sm.recordId || 'x') + '_' + fpHash([sm.ticker, sm.start, sm.end, sm.tradesCount, Math.round(sm.totalPnl), sm.strategyText].join('|'));
+  const packed = await gzip(JSON.stringify(cur.payload));
+  const chunks = [];
+  for (let i = 0; i < packed.length; i += PORTFOLIO_CHUNK) chunks.push(packed.slice(i, i + PORTFOLIO_CHUNK));
+  if (chunks.length > 12) throw new Error('Too large to save');
+  const base = ['users', uid, 'portfolio_runs', docId];
+  const rest = { ...sm };
+  delete rest.defaultName;
+  const batch = writeBatch(db);
+  batch.set(doc(db, ...base), { ...rest, name: ('#' + no + ' ' + k.name).slice(0, 80), folder: folderId || '', version: 2, chunks: chunks.length, savedAt: serverTimestamp() });
+  chunks.forEach((c, i) => batch.set(doc(db, ...base, 'parts', String(i).padStart(3, '0')), { i, data: c }));
+  await batch.commit();
+}
+
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // payload is built by bulkPipeline.prepareRun (same as the normal screen)
@@ -562,6 +580,10 @@ export default function BulkStrategyRunner({ user, isSubscribed, userCredits }) 
   const [dtes, setDtes] = useState(Array.isArray(init.dtes) ? init.dtes : []);
   const [saveP, setSaveP] = useState(false);
   const [saveMode, setSaveMode] = useState('all');
+  /* PATCH_SAVEPF_V1: save to portfolio after the run */
+  const keepRef = useRef({});
+  const svRef = useRef({ cancel: false });
+  const [sv, setSv] = useState({ open: false, step: 'setup', src: 'profit', topN: 50, folder: '', newName: '', done: 0, total: 0, ok: 0, fail: [], used: null, err: '', cancelled: false, savedTo: '' });
   const [folders, setFolders] = useState([]);
   const [folderSel, setFolderSel] = useState('');
   const [newFolderName, setNewFolderName] = useState('');
@@ -890,13 +912,20 @@ export default function BulkStrategyRunner({ user, isSubscribed, userCredits }) 
           const prep = await prepareRun(s.raw, cfg, cancelRef);
           setRow(s.no, { stage: 'run', ai: prep.ai, used: describeCfg(cfg, prep.ai), payloadText: JSON.stringify(prep.payload, null, 1) });
           const aiName = prep.ai.entry + '-' + prep.ai.exit + ' | ' + prep.ai.legs.join(' + ');
-          const onRes = saveP ? async (data) => {
+          const onRes0 = saveP ? async (data) => {
             try { const sm0 = summarize(data); if (!sm0.trades) { setRow(s.no, { saved: false, saveErr: '', noTrades: true }); return; } if (saveMode === 'profit' && sm0.pnl <= 0) { setRow(s.no, { saved: false, saveErr: '', skipped: true }); return; } await saveToPortfolio(uid, { ...s, name: aiName, raw: prep.prompt }, data, folderId); setRow(s.no, { saved: true, saveErr: '' }); } catch (e) { setRow(s.no, { saveErr: (e && e.message) || 'save failed' }); }
           } : null;
           const r = await runOne(prep.payload, (pct, msg) => {
             const k = Math.floor(pct / 5);
             if (lastPct.current[s.no] !== k) { lastPct.current[s.no] = k; setRow(s.no, { pct, msg }); }
-          }, cancelRef, onRes);
+          }, cancelRef, async (data) => {
+            try {
+              const res0 = (data && data.results) || data || {};
+              const cur0 = buildRun({ ...res0, Strategy_Meta: { ...(res0.Strategy_Meta || {}), strategy_text: prep.prompt } });
+              if (cur0) keepRef.current[s.no] = { cur: cur0, name: aiName };
+            } catch (e) { /* keeping the result for later saving is optional */ }
+            if (onRes0) await onRes0(data);
+          });
           setRow(s.no, { status: 'done', res: r, err: '', noTrades: !(r && r.trades > 0) });
           okN += 1;
         } catch (e) {
@@ -919,7 +948,7 @@ export default function BulkStrategyRunner({ user, isSubscribed, userCredits }) 
     }
     try { if (wakeRef.current) { await wakeRef.current.release(); wakeRef.current = null; } } catch (e) { /* ignore */ }
     setRunning(false);
-    flash(errN ? 'info' : 'ok', (cancelRef.current ? 'Stopped. ' : 'Finished. ') + okN + ' done, ' + errN + ' failed.');
+    flash(errN ? 'info' : 'ok', (cancelRef.current ? 'Stopped. ' : 'Finished. ') + okN + ' done, ' + errN + ' failed. Use "Save to Portfolio" to keep the ones you want.');
   };
 
   // the edited text becomes the prompt that is sent to the AI (unchanged text keeps the old result)
@@ -959,6 +988,89 @@ export default function BulkStrategyRunner({ user, isSubscribed, userCredits }) 
       flash('err', 'AI check failed: ' + ((e && e.message) || e));
     }
     setCheckBusy(false);
+  };
+
+  /* PATCH_SAVEPF_V1: save to portfolio after the run */
+  const saveable = useMemo(() => parsed.filter((s) => {
+    const r = rows[s.no] || {};
+    return r.status === 'done' && !r.noTrades && !r.saved && !!keepRef.current[s.no] && r.res && typeof r.res.pnl === 'number';
+  }), [parsed, rows]);
+  const svList = useMemo(() => {
+    let l = saveable;
+    if (sv.src === 'selected') l = l.filter((s) => sel.has(s.no));
+    else if (sv.src === 'profit') l = l.filter((s) => rows[s.no].res.pnl > 0);
+    else if (sv.src === 'top') l = l.slice().sort((a, b) => rows[b.no].res.pnl - rows[a.no].res.pnl).slice(0, Math.max(1, Number(sv.topN) || 1));
+    return l;
+  }, [saveable, rows, sel, sv.src, sv.topN]);
+  const svCounts = useMemo(() => ({
+    selected: saveable.filter((s) => sel.has(s.no)).length,
+    profit: saveable.filter((s) => rows[s.no].res.pnl > 0).length,
+    all: saveable.length,
+  }), [saveable, rows, sel]);
+  const svTotals = useMemo(() => {
+    let t = 0; let w = 0;
+    svList.forEach((s) => { const p = rows[s.no].res.pnl; t += p; if (p > 0) w += 1; });
+    return { total: t, wins: w };
+  }, [svList, rows]);
+  const svFolderName = sv.folder === '__new__' ? (sv.newName || '').trim() : sv.folder === '' ? 'Unfiled' : ((folders.find((f) => f.id === sv.folder) || {}).name || 'Unfiled');
+  const svNewExists = sv.folder === '__new__' && !!(sv.newName || '').trim() && folders.some((f) => String(f.name).toLowerCase() === (sv.newName || '').trim().toLowerCase());
+  const svRoom = sv.used === null ? null : PORTFOLIO_MAX - sv.used;
+
+  const closeSave = () => setSv((p) => ({ ...p, open: false }));
+  const openSave = async (src) => {
+    if (running) { flash('err', 'Wait for the run to finish (or press Stop), then save.'); return; }
+    if (!saveable.length) { flash('info', 'Nothing to save yet. Run strategies first. Only finished strategies with trades can be saved.'); return; }
+    const pick = src || (saveable.some((s) => sel.has(s.no)) ? 'selected' : 'profit');
+    setSv((p) => ({ ...p, open: true, step: 'setup', src: pick, err: '', done: 0, total: 0, ok: 0, fail: [], cancelled: false }));
+    if (uid) { try { const n = await countRuns(); setSv((p) => ({ ...p, used: n })); } catch (e) { /* capacity check is optional */ } }
+  };
+  const svReview = () => {
+    if (!uid) { setSv((p) => ({ ...p, err: 'Please log in to save to your Portfolio.' })); return; }
+    if (!svList.length) { setSv((p) => ({ ...p, err: 'No strategy matches this choice.' })); return; }
+    if (sv.folder === '__new__' && !(sv.newName || '').trim()) { setSv((p) => ({ ...p, err: 'Type a name for the new folder.' })); return; }
+    if (svRoom !== null && svList.length > svRoom) { setSv((p) => ({ ...p, err: 'Your Portfolio has space for only ' + Math.max(0, svRoom) + ' more (limit ' + PORTFOLIO_MAX + '). Choose fewer strategies or delete old ones.' })); return; }
+    setSv((p) => ({ ...p, step: 'confirm', err: '' }));
+  };
+  const svResolveFolder = async () => {
+    if (sv.folder === '__new__') {
+      const nm = (sv.newName || '').trim().slice(0, 40);
+      if (!nm) throw new Error('Type a name for the new folder.');
+      const exist = folders.find((f) => String(f.name).toLowerCase() === nm.toLowerCase());
+      if (exist) return exist.id;
+      if (folders.length >= MAX_FOLDERS) throw new Error('Maximum ' + MAX_FOLDERS + ' folders reached.');
+      const ref = doc(collection(db, 'users', uid, 'portfolio_folders'));
+      const b = writeBatch(db);
+      b.set(ref, { name: nm, createdAt: serverTimestamp() });
+      await b.commit();
+      setFolders((f) => f.concat([{ id: ref.id, name: nm }]));
+      return ref.id;
+    }
+    return sv.folder || '';
+  };
+  const svRun = async () => {
+    svRef.current.cancel = false;
+    let fid = '';
+    try { fid = await svResolveFolder(); } catch (e) { setSv((p) => ({ ...p, step: 'setup', err: (e && e.message) || 'Could not prepare the folder.' })); return; }
+    const list = svList.slice();
+    setSv((p) => ({ ...p, step: 'saving', done: 0, total: list.length, ok: 0, fail: [], err: '', cancelled: false, savedTo: p.folder === '__new__' ? (p.newName || '').trim() : svFolderName }));
+    let ok = 0; let done = 0;
+    const fail = [];
+    for (const s of list) {
+      if (svRef.current.cancel) break;
+      try {
+        await saveCurToPortfolio(uid, s.no, keepRef.current[s.no], fid);
+        setRow(s.no, { saved: true, saveErr: '' });
+        ok += 1;
+      } catch (e) {
+        const m = (e && e.message) || 'save failed';
+        fail.push({ no: s.no, msg: m });
+        setRow(s.no, { saveErr: m });
+      }
+      done += 1;
+      setSv((p) => ({ ...p, done, ok, fail: fail.slice() }));
+    }
+    setSv((p) => ({ ...p, step: 'done', cancelled: svRef.current.cancel, folder: fid }));
+    setSel(new Set());
   };
 
   /* PATCH_BULKPRO_V1: summary numbers, readiness, selection helpers */
@@ -1282,6 +1394,7 @@ export default function BulkStrategyRunner({ user, isSubscribed, userCredits }) 
                 sub="Pick what to run, watch progress, then review, filter and act on the results."
                 right={(
                   <>
+                    <button type="button" disabled={running || !saveable.length} onClick={() => openSave()} className={btnPrimary} style={{ background: '#059669' }} title="After the run, choose which strategies go to My Portfolio">{'Save to Portfolio (' + saveable.length + ')'}</button>
                     <button type="button" disabled={!parsed.length} onClick={downloadCsv} className={btnCls}>Download CSV</button>
                     <button type="button" disabled={running || !Object.keys(rows).length} onClick={clearResults} className={btnDanger}>Clear results</button>
                   </>
@@ -1399,6 +1512,7 @@ export default function BulkStrategyRunner({ user, isSubscribed, userCredits }) 
                         {sel.size ? (
                           <div className="ml-auto flex flex-wrap items-center gap-1.5">
                             <span className="text-[12px] font-semibold text-slate-700">{sel.size} selected</span>
+                            <button type="button" disabled={running || !saveable.some((s) => sel.has(s.no))} onClick={() => openSave('selected')} className={btnPrimary + ' !py-1'} style={{ background: '#059669' }}>Save selected to Portfolio</button>
                             <button type="button" onClick={copySel} className={btnCls + ' !py-1'}>Copy prompts</button>
                             <button type="button" onClick={downloadSel} className={btnCls + ' !py-1'}>Download prompts (.txt)</button>
                             <button type="button" disabled={running} onClick={() => deleteNos(Array.from(sel))} className={btnDanger + ' !py-1'}>Delete selected</button>
@@ -1486,6 +1600,179 @@ export default function BulkStrategyRunner({ user, isSubscribed, userCredits }) 
               </Section>
             </div>
           </div>
+
+          {sv.open ? (
+            <div className="fixed inset-0 z-[10001] flex items-center justify-center bg-black/55 p-4" onClick={() => { if (sv.step !== 'saving') closeSave(); }}>
+              <div className="flex max-h-[92vh] w-full max-w-2xl flex-col overflow-hidden rounded-xl bg-white shadow-2xl" onClick={(e) => e.stopPropagation()}>
+                <div className="text-white" style={{ background: 'linear-gradient(100deg,#070D1F 0%,#0B1530 50%,#0F2547 100%)' }}>
+                  <div className="flex items-center gap-3 px-5 py-3">
+                    <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-white/10">
+                      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z" /><path d="M17 21v-8H7v8M7 3v5h8" /></svg>
+                    </div>
+                    <div className="leading-tight">
+                      <div className="text-[15px] font-bold">Save to My Portfolio</div>
+                      <div className="text-[11px] text-slate-400">Keep the strategies you want, in the folder you want</div>
+                    </div>
+                    {sv.step !== 'saving' ? <button type="button" onClick={closeSave} aria-label="Close" className="ml-auto cursor-pointer rounded-lg border border-white/20 p-1.5 text-white hover:bg-white/10"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.25" strokeLinecap="round" strokeLinejoin="round"><path d="M18 6L6 18M6 6l12 12" /></svg></button> : null}
+                  </div>
+                  <div className="flex items-center gap-2 bg-black/25 px-5 py-2">
+                    {[['setup', 'Choose'], ['confirm', 'Confirm'], ['saving', 'Save']].map((o, i) => {
+                      const order = { setup: 0, confirm: 1, saving: 2, done: 2 };
+                      const on = order[sv.step] >= i;
+                      return (
+                        <React.Fragment key={o[0]}>
+                          <div className="flex items-center gap-1.5 whitespace-nowrap">
+                            <span className={'flex h-5 w-5 items-center justify-center rounded-full text-[10px] font-bold ' + (on ? 'bg-emerald-400 text-slate-900' : 'bg-white/15 text-white')}>{sv.step === 'done' && i === 2 ? '\u2713' : i + 1}</span>
+                            <span className={'text-[11px] font-semibold ' + (on ? 'text-white' : 'text-slate-400')}>{o[1]}</span>
+                          </div>
+                          {i < 2 ? <span className="h-px w-8 bg-white/20" /> : null}
+                        </React.Fragment>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div className="flex-1 space-y-4 overflow-y-auto p-5">
+                  {sv.err ? <div className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-[12px] font-medium text-rose-700">{sv.err}</div> : null}
+
+                  {sv.step === 'setup' ? (
+                    <>
+                      <div>
+                        <Lbl>1. Which strategies?</Lbl>
+                        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                          {[
+                            ['selected', 'Selected rows', svCounts.selected + ' of your ticked rows can be saved'],
+                            ['profit', 'All profitable', svCounts.profit + ' strategies with P&L above 0'],
+                            ['all', 'All with trades', svCounts.all + ' finished strategies not saved yet'],
+                            ['top', 'Top N by P&L', 'The best N strategies by P&L'],
+                          ].map((o) => (
+                            <button key={o[0]} type="button" onClick={() => setSv((p) => ({ ...p, src: o[0], err: '' }))} className={'rounded-lg border px-3 py-2 text-left transition ' + (sv.src === o[0] ? 'border-indigo-500 bg-indigo-50 ring-1 ring-indigo-300' : 'border-slate-200 bg-white hover:border-slate-400')}>
+                              <div className="text-[12px] font-bold text-slate-800">{o[1]}</div>
+                              <div className="mt-0.5 text-[11px] text-slate-500">{o[2]}</div>
+                            </button>
+                          ))}
+                        </div>
+                        {sv.src === 'top' ? (
+                          <label className="mt-2 flex items-center gap-2 text-[12px] text-slate-600">How many (N)
+                            <input type="number" min={1} value={sv.topN} onChange={(e) => setSv((p) => ({ ...p, topN: Math.max(1, Number(e.target.value) || 1) }))} className={fieldCls + ' w-24'} />
+                          </label>
+                        ) : null}
+                        {sv.src === 'selected' && !svCounts.selected ? <div className="mt-2 text-[11px] text-amber-700">No saveable rows are ticked. Tick rows in the table first, or pick another option.</div> : null}
+                      </div>
+
+                      <div>
+                        <Lbl>2. Save into which folder?</Lbl>
+                        <select value={sv.folder} onChange={(e) => setSv((p) => ({ ...p, folder: e.target.value, err: '' }))} className={fieldCls + ' w-full'}>
+                          <option value="">Unfiled (no folder)</option>
+                          {folders.map((f) => <option key={f.id} value={f.id}>{f.name}</option>)}
+                          <option value="__new__">+ Create a new folder...</option>
+                        </select>
+                        {sv.folder === '__new__' ? (
+                          <div className="mt-2">
+                            <input autoFocus value={sv.newName} maxLength={40} onChange={(e) => setSv((p) => ({ ...p, newName: e.target.value, err: '' }))} placeholder="New folder name, example: Sensex 1337 CE" className={fieldCls + ' w-full'} />
+                            <div className="mt-1 text-[11px] text-slate-500">{svNewExists ? 'A folder with this name already exists, so it will be used (no duplicate folder).' : 'This folder will be created when you confirm. A folder can hold any number of strategies.'}</div>
+                          </div>
+                        ) : null}
+                      </div>
+
+                      <div className="grid grid-cols-2 gap-2 md:grid-cols-4">
+                        <Tile label="To save" value={svList.length} tone={svList.length ? 'good' : 'warn'} />
+                        <Tile label="Net P&L" value={inr(Math.round(svTotals.total))} tone={svTotals.total >= 0 ? 'good' : 'bad'} />
+                        <Tile label="Profitable" value={svTotals.wins + ' / ' + svList.length} />
+                        <Tile label="Portfolio space" value={svRoom === null ? '...' : (sv.used + ' / ' + PORTFOLIO_MAX)} tone={svRoom !== null && svList.length > svRoom ? 'bad' : 'neutral'} hint={svRoom === null ? 'checking' : svRoom + ' free'} />
+                      </div>
+
+                      {svList.length ? (
+                        <div>
+                          <Lbl>Preview</Lbl>
+                          <div className="max-h-44 overflow-auto rounded-lg border border-slate-200">
+                            <table className="min-w-full text-[11px]">
+                              <thead className="sticky top-0 bg-slate-50 text-left text-slate-600"><tr><th className="px-2 py-1.5">#</th><th className="px-2 py-1.5">Strategy</th><th className="px-2 py-1.5">Trades</th><th className="px-2 py-1.5">P&L</th></tr></thead>
+                              <tbody>
+                                {svList.slice(0, 8).map((s) => {
+                                  const r = rows[s.no]; const f = fieldsOf(s, r);
+                                  return <tr key={s.no} className="border-t border-slate-100"><td className="px-2 py-1 font-semibold">{s.no}</td><td className="max-w-[300px] truncate px-2 py-1" title={f.legsTxt}>{f.entry} - {f.exit} | {f.legsTxt}</td><td className="px-2 py-1">{r.res.trades}</td><td className={'px-2 py-1 font-semibold ' + pnlColor(r.res.pnl)}>{inr(r.res.pnl)}</td></tr>;
+                                })}
+                              </tbody>
+                            </table>
+                            {svList.length > 8 ? <div className="border-t border-slate-100 px-2 py-1 text-[11px] text-slate-500">+ {svList.length - 8} more</div> : null}
+                          </div>
+                        </div>
+                      ) : null}
+                    </>
+                  ) : null}
+
+                  {sv.step === 'confirm' ? (
+                    <>
+                      <div className="rounded-lg border border-indigo-200 bg-indigo-50/60 p-4 text-[13px] text-indigo-950">
+                        You are about to save <b>{svList.length}</b> strateg{svList.length === 1 ? 'y' : 'ies'} into <b>{svFolderName || 'Unfiled'}</b>{sv.folder === '__new__' && !svNewExists ? ' (new folder)' : ''}.
+                      </div>
+                      <div className="grid grid-cols-2 gap-2 md:grid-cols-4">
+                        <Tile label="Strategies" value={svList.length} />
+                        <Tile label="Net P&L" value={inr(Math.round(svTotals.total))} tone={svTotals.total >= 0 ? 'good' : 'bad'} />
+                        <Tile label="Profitable" value={svTotals.wins + ' / ' + svList.length} />
+                        <Tile label="After saving" value={svRoom === null ? '-' : ((sv.used + svList.length) + ' / ' + PORTFOLIO_MAX)} />
+                      </div>
+                      <ul className="list-disc space-y-1 pl-5 text-[12px] text-slate-600">
+                        <li>Trades, minute MTM and the prompt are saved, same as the Portfolio screen.</li>
+                        <li>The same result saved twice replaces itself, so no duplicates.</li>
+                        <li>Strategies with 0 trades or failed runs are never saved.</li>
+                        <li>You can move, rename or delete them later in My Portfolio.</li>
+                      </ul>
+                    </>
+                  ) : null}
+
+                  {sv.step === 'saving' ? (
+                    <div className="py-4">
+                      <div className="flex items-baseline gap-3">
+                        <span className="text-[26px] font-bold" style={{ color: NAVY }}>{sv.total ? Math.round((sv.done / sv.total) * 100) : 0}%</span>
+                        <span className="text-[12px] text-slate-600">{sv.done} of {sv.total} saved to <b>{sv.savedTo || 'Unfiled'}</b></span>
+                      </div>
+                      <div className="mt-2 h-3 overflow-hidden rounded-full bg-slate-100"><div className="h-full rounded-full bg-emerald-500 transition-all" style={{ width: (sv.total ? (sv.done / sv.total) * 100 : 0) + '%' }} /></div>
+                      <div className="mt-2 text-[11px] text-slate-500">{sv.fail.length ? sv.fail.length + ' failed so far. ' : ''}Keep this tab open until it finishes.</div>
+                    </div>
+                  ) : null}
+
+                  {sv.step === 'done' ? (
+                    <div>
+                      <div className={'rounded-lg border p-4 text-[13px] ' + (sv.fail.length ? 'border-amber-200 bg-amber-50 text-amber-900' : 'border-emerald-200 bg-emerald-50 text-emerald-900')}>
+                        <div className="text-[15px] font-bold">{sv.cancelled ? 'Stopped' : sv.fail.length ? 'Saved with some errors' : 'Saved successfully'}</div>
+                        <div className="mt-1"><b>{sv.ok}</b> saved to <b>{sv.savedTo || 'Unfiled'}</b>{sv.fail.length ? ', ' : ''}{sv.fail.length ? <b>{sv.fail.length}</b> : null}{sv.fail.length ? ' failed' : ''}{sv.cancelled ? ', the rest were not saved' : ''}. Open My Portfolio to see them.</div>
+                      </div>
+                      {sv.fail.length ? (
+                        <div className="mt-3 max-h-40 space-y-1 overflow-auto">
+                          {sv.fail.map((f) => <div key={f.no} className="rounded border border-rose-200 bg-rose-50 px-2 py-1 text-[11px] text-rose-700">#{f.no}: {f.msg}</div>)}
+                        </div>
+                      ) : null}
+                      {sv.fail.length || sv.cancelled ? <div className="mt-2 text-[11px] text-slate-500">Press Save more to try the unsaved ones again. Saved ones are skipped automatically.</div> : null}
+                    </div>
+                  ) : null}
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2 border-t border-slate-200 bg-slate-50 px-5 py-3">
+                  {sv.step === 'setup' ? (
+                    <>
+                      <button type="button" onClick={closeSave} className={btnCls}>Cancel</button>
+                      <button type="button" disabled={!svList.length} onClick={svReview} className={btnPrimary + ' ml-auto'} style={{ background: '#4F46E5' }}>Review and confirm</button>
+                    </>
+                  ) : null}
+                  {sv.step === 'confirm' ? (
+                    <>
+                      <button type="button" onClick={() => setSv((p) => ({ ...p, step: 'setup' }))} className={btnCls}>Back</button>
+                      <button type="button" onClick={svRun} className={btnPrimary + ' ml-auto'} style={{ background: '#059669' }}>{'Confirm and save ' + svList.length}</button>
+                    </>
+                  ) : null}
+                  {sv.step === 'saving' ? <button type="button" onClick={() => { svRef.current.cancel = true; }} className={btnDanger + ' ml-auto'}>Stop saving</button> : null}
+                  {sv.step === 'done' ? (
+                    <>
+                      <button type="button" disabled={!saveable.length} onClick={() => setSv((p) => ({ ...p, step: 'setup', src: 'all', err: '' }))} className={btnCls}>Save more</button>
+                      <button type="button" onClick={closeSave} className={btnPrimary + ' ml-auto'} style={{ background: NAVY }}>Done</button>
+                    </>
+                  ) : null}
+                </div>
+              </div>
+            </div>
+          ) : null}
 
           {detail ? (
             <div className="fixed inset-0 z-[10000] flex justify-end bg-black/30" onClick={() => setDetailNo(null)}>
