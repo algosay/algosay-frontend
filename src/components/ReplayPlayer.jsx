@@ -1085,7 +1085,8 @@ const recordReplayVideo = async ({ pts, trades, narr, day, dow, start, end, aspe
   if (actx && dest && wantMusic) music = startMusic(actx, dest, voice ? 0.014 : 0.028);
 
   return new Promise((resolve, reject) => {
-    const stream = canvas.captureStream(fps);
+    const stream = canvas.captureStream(__csArg(fps));
+    const __tick = __mkTicker(fps, stream);
     if (dest) dest.stream.getAudioTracks().forEach((t) => stream.addTrack(t));
     let cancelled = false;
     let rec;
@@ -1168,11 +1169,11 @@ const recordReplayVideo = async ({ pts, trades, narr, day, dow, start, end, aspe
       const pct = Math.min(99, Math.round(((introEl + pv + outroEl) / total) * 100));
       if (pct !== lastPct) { lastPct = pct; if ((pct % 5 === 0 || pct >= 99) && onProgress) onProgress(pct); }
       if (outroEl >= outroMs && (!(voice && isSpeaking()) || outroEl >= outroMs + 6000)) { stopAll(); return; }
-      requestAnimationFrame(frame);
+      __tick(frame);
     };
     drawFrame(ctx, dim.w, dim.h, o, start, -1, 0);
     rec.start(250);
-    requestAnimationFrame(frame);
+    __tick(frame);
   });
 };
 
@@ -2013,4 +2014,34 @@ export default ReplayPlayer;
 export {
   speakText, stopSpeech, isSpeaking, voicesFor, startMusic, playSfx, pickMime,
   SLOW_FACTOR, TPL, RES_N, RES_S, RUP, amtSay, fill, absInr, VNAME, videoCount, QUALITY,
+};
+
+// PATCH_STEP_V1: frame-stepped recording (fixed time step, worker timer, never freezes)
+const __csArg = (f) => (typeof window !== 'undefined' && window.CanvasCaptureMediaStreamTrack && window.CanvasCaptureMediaStreamTrack.prototype && window.CanvasCaptureMediaStreamTrack.prototype.requestFrame ? 0 : f);
+const __mkTicker = (fps, stream) => {
+  const step = 1000 / (Number(fps) || 30);
+  let n = 0;
+  let t0 = 0;
+  let wk = null;
+  let pend = null;
+  try {
+    const src = 'var t;onmessage=function(e){clearTimeout(t);setTimeout(function(){postMessage(1);t=setTimeout(function(){close()},15000)},e.data)}';
+    wk = new Worker(URL.createObjectURL(new Blob([src], { type: 'text/javascript' })));
+    wk.onmessage = () => { const f = pend; pend = null; if (f) f(); };
+    wk.onerror = () => { wk = null; if (pend) { const f = pend; pend = null; setTimeout(f, 0); } };
+  } catch (e) { wk = null; }
+  const vt = stream.getVideoTracks()[0];
+  return (fn) => {
+    try { if (vt && vt.requestFrame) vt.requestFrame(); } catch (e) { /* ignore */ }
+    const now = performance.now();
+    if (!t0) t0 = now;
+    n += 1;
+    if (now - (t0 + n * step) > 200) t0 = now - n * step;
+    const wait = Math.max(0, t0 + n * step - now);
+    const go = () => fn(n * step);
+    if (wk) {
+      pend = go;
+      try { wk.postMessage(wait); } catch (e) { pend = null; setTimeout(go, wait); }
+    } else setTimeout(go, wait);
+  };
 };
