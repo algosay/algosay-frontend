@@ -4,13 +4,13 @@ import { deductUserCredit } from '../firebase';
 import { collection, doc, getDocs, getCountFromServer, writeBatch, serverTimestamp } from 'firebase/firestore';
 import { db } from '../firebase';
 import { buildRun, gzip, fpHash } from './PortfolioView';
-import { API, promptFor, prepareRun, previewReading, detectIndex, extractPeriod } from './bulkPipeline'; // [bulk v4]
+import { API, promptFor, prepareRun, previewReading, detectIndex, extractPeriod, extractTimes } from './bulkPipeline'; /* PATCH_BULKPRO_V1 */ // [bulk v4]
 
 const STRIKE_STEP = 100; // Sensex strike gap in points (quick preview reader only)
 const PNL_KEYS = ['Net Real PnL', 'Net_Real_PnL', 'Net P&L', 'Net PnL', 'Net_PnL'];
 const NAVY = '#0B1530';
-const MAX_STRATEGIES = 1000;
-const PORTFOLIO_MAX = 1000; // keep equal to MAX_SAVED in PortfolioView
+const MAX_STRATEGIES = 2000;
+const PORTFOLIO_MAX = 2000; // keep equal to MAX_SAVED in PortfolioView
 const MAX_FOLDERS = 200; // keep equal to MAX_FOLDERS in PortfolioView
 const PORTFOLIO_CHUNK = 700000;
 const WEEKDAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri'];
@@ -103,8 +103,8 @@ export function parseStrategies(text) {
     const mm = chunk.match(/Overall MTM Stop Loss\s*(?:Rs\.?|INR)\s*([\d,]+(?:\.\d+)?)/i) || chunk.match(/(?:total|overall)\s+mtm\s+stop\s*loss\s*(?:of|:|=)?\s*(?:Rs\.?|INR)?\s*([\d,]+(?:\.\d+)?)/i);
     const mt = chunk.match(/Overall MTM Target\s*(?:Rs\.?|INR)\s*([\d,]+(?:\.\d+)?)/i) || chunk.match(/(?:total|overall)\s+mtm\s+target\s*(?:of|:|=)?\s*(?:Rs\.?|INR)?\s*([\d,]+(?:\.\d+)?)/i);
     const sp = chunk.match(/slippage\s*(?:of|:|=)?\s*(\d+(?:\.\d+)?)\s*%?/i);
-    const entry = em ? pad2(em[1]) + ':' + em[2] : '';
-    const exit = xm ? pad2(xm[1]) + ':' + xm[2] : '';
+    const entry = em ? pad2(em[1]) + ':' + em[2] : extractTimes(chunk).entry;
+    const exit = xm ? pad2(xm[1]) + ':' + xm[2] : extractTimes(chunk).exit;
     if (!entry) warn.push('entry time missing');
     if (!exit) warn.push('exit time missing');
 
@@ -443,13 +443,13 @@ const statusOf = (s, r) => {
   if (!st) return 'Ready';
   if (st === 'queued') return 'Queued';
   if (st === 'running') return 'Running';
-  if (st === 'done') return 'Done';
+  if (st === 'done') return r.noTrades ? 'No trades' : 'Done';
   if (st === 'error') return 'Failed';
   if (st === 'stopped') return 'Stopped';
   if (st === 'edited') return 'Edited';
   return st;
 };
-const GROUPS = { ready: ['Ready', 'Edited'], active: ['Queued', 'Running'], done: ['Done'], failed: ['Failed', 'Stopped'] };
+const GROUPS = { ready: ['Ready', 'Edited'], active: ['Queued', 'Running'], done: ['Done', 'No trades'], failed: ['Failed', 'Stopped'] };
 const BADGE = {
   Ready: 'bg-slate-50 text-slate-600 border-slate-200',
   Queued: 'bg-sky-50 text-sky-700 border-sky-200',
@@ -458,13 +458,14 @@ const BADGE = {
   Failed: 'bg-rose-50 text-rose-700 border-rose-200',
   Stopped: 'bg-slate-100 text-slate-600 border-slate-300',
   Edited: 'bg-violet-50 text-violet-700 border-violet-200',
+  'No trades': 'bg-amber-50 text-amber-800 border-amber-200',
 };
 
 // before a run: quick preview from the text. after a run (or "Check AI reading"): what the AI really read
 const fieldsOf = (s, r) => {
   const ai = r && r.ai;
-  if (ai) return { entry: ai.entry || '-', exit: ai.exit || '-', legsTxt: ai.legs.join(' + '), legCount: ai.legs.length, mtmSL: ai.mtmSL ? Number(ai.mtmSL) : 0, ticker: ai.ticker || '?', period: ai.from ? (ai.from === ai.to ? ai.from : ai.from + ' to ' + ai.to) : '-' };
-  return { entry: s.entry || '-', exit: s.exit || '-', legsTxt: s.legs.map((l) => l.label).join(' + '), legCount: s.legs.length, mtmSL: s.mtmSL || 0, ticker: s.ticker || '?', period: s.pFrom ? (s.pFrom === s.pTo ? s.pFrom : s.pFrom + ' to ' + s.pTo) : 'from settings' };
+  if (ai) return { entry: ai.entry || s.entry || '-', exit: ai.exit || s.exit || '-', legTimes: ai.legTimes || [], legsTxt: ai.legs.join(' + '), legCount: ai.legs.length, mtmSL: ai.mtmSL ? Number(ai.mtmSL) : 0, ticker: ai.ticker || '?', period: ai.from ? (ai.from === ai.to ? ai.from : ai.from + ' to ' + ai.to) : '-' };
+  return { entry: s.entry || '-', exit: s.exit || '-', legTimes: [], legsTxt: s.legs.map((l) => l.label).join(' + '), legCount: s.legs.length, mtmSL: s.mtmSL || 0, ticker: s.ticker || '?', period: s.pFrom ? (s.pFrom === s.pTo ? s.pFrom : s.pFrom + ' to ' + s.pTo) : 'from settings' };
 };
 
 const sortVal = (s, r, key) => {
@@ -495,16 +496,31 @@ const btnCls = 'px-3 py-1.5 text-[12px] font-semibold rounded-lg bg-white border
 const btnPrimary = 'px-3.5 py-1.5 text-[12px] font-semibold rounded-lg text-white cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed';
 const btnDanger = 'px-3 py-1.5 text-[12px] font-semibold rounded-lg bg-white border border-rose-300 text-rose-600 hover:bg-rose-50 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed';
 
-const Section = ({ n, title, right, children }) => (
+const Section = ({ n, title, sub, right, children }) => (
   <section className="rounded-xl border border-slate-200 bg-white">
     <div className="flex items-center gap-2 border-b border-slate-100 px-4 py-2.5">
       <span className="flex h-5 w-5 items-center justify-center rounded-full text-[11px] font-bold text-white" style={{ background: NAVY }}>{n}</span>
-      <h3 className="text-[13px] font-semibold" style={{ color: NAVY }}>{title}</h3>
+      <div><h3 className="text-[13px] font-semibold" style={{ color: NAVY }}>{title}</h3>{sub ? <div className="text-[11px] font-normal text-slate-500">{sub}</div> : null}</div>
       <div className="ml-auto flex items-center gap-2">{right}</div>
     </div>
     <div className="p-4">{children}</div>
   </section>
 );
+const TimeChip = ({ v, kind }) => {
+  if (!v || v === '-') return <span className="inline-block rounded border border-rose-200 bg-rose-50 px-1.5 py-0.5 text-[10px] font-semibold text-rose-600" title="Time not found in the prompt or in the AI reading">not found</span>;
+  const cls = kind === 'entry' ? 'border-emerald-200 bg-emerald-50 text-emerald-800' : 'border-amber-200 bg-amber-50 text-amber-800';
+  return <span className="inline-flex flex-wrap gap-1">{String(v).split(' / ').map((p, i) => <span key={i} className={'inline-block whitespace-nowrap rounded border px-1.5 py-0.5 text-[11px] font-bold tabular-nums ' + cls}>{p}</span>)}</span>;
+};
+const Tile = ({ label, value, tone, hint }) => {
+  const c = tone === 'bad' ? 'border-rose-200 bg-rose-50 text-rose-700' : tone === 'warn' ? 'border-amber-200 bg-amber-50 text-amber-800' : tone === 'good' ? 'border-emerald-200 bg-emerald-50 text-emerald-800' : 'border-slate-200 bg-white text-slate-800';
+  return (
+    <div className={'rounded-lg border px-3 py-2 ' + c} title={hint || ''}>
+      <div className="text-[10px] font-semibold uppercase tracking-wider opacity-70">{label}</div>
+      <div className="mt-0.5 text-[16px] font-bold">{value}</div>
+      {hint ? <div className="mt-0.5 text-[10px] opacity-80">{hint}</div> : null}
+    </div>
+  );
+};
 const Lbl = ({ children }) => <div className="mb-1 text-[10px] font-semibold uppercase tracking-wider text-slate-500">{children}</div>;
 const Stat = ({ label, value, cls }) => (
   <div className="min-w-0 rounded-lg border border-slate-200 bg-white px-3 py-2">
@@ -532,6 +548,7 @@ export default function BulkStrategyRunner({ user, isSubscribed, userCredits }) 
   const [search, setSearch] = useState('');
   const [scope, setScope] = useState('all');
   const [indexF, setIndexF] = useState('all');
+  const [resultF, setResultF] = useState('all');
   const [scopeIndex, setScopeIndex] = useState('');
   const [startNo, setStartNo] = useState(1);
   const [count, setCount] = useState(10);
@@ -544,6 +561,7 @@ export default function BulkStrategyRunner({ user, isSubscribed, userCredits }) 
   const [weekdays, setWeekdays] = useState(Array.isArray(init.weekdays) ? init.weekdays : []);
   const [dtes, setDtes] = useState(Array.isArray(init.dtes) ? init.dtes : []);
   const [saveP, setSaveP] = useState(false);
+  const [saveMode, setSaveMode] = useState('all');
   const [folders, setFolders] = useState([]);
   const [folderSel, setFolderSel] = useState('');
   const [newFolderName, setNewFolderName] = useState('');
@@ -698,6 +716,16 @@ export default function BulkStrategyRunner({ user, isSubscribed, userCredits }) 
       const lab = statusOf(s, r);
       if (statusF !== 'all' && (GROUPS[statusF] || []).indexOf(lab) < 0) return false;
       if (indexF !== 'all' && idxOfRow(s, r) !== indexF) return false;
+      if (resultF !== 'all') {
+        const rr = r || {};
+        if (rr.status !== 'done') return false;
+        if (resultF === 'notrades') { if (!rr.noTrades) return false; }
+        else {
+          if (rr.noTrades || !rr.res) return false;
+          if (resultF === 'profit' && !(rr.res.pnl > 0)) return false;
+          if (resultF === 'loss' && !(rr.res.pnl < 0)) return false;
+        }
+      }
       if (qq && (String(s.no) + ' ' + fieldsOf(s, r).legsTxt).toLowerCase().indexOf(qq) < 0) return false;
       return true;
     });
@@ -706,7 +734,7 @@ export default function BulkStrategyRunner({ user, isSubscribed, userCredits }) 
       const y = sortVal(b, rows[b.no], sort.key);
       return (x < y ? -1 : x > y ? 1 : 0) * sort.dir;
     });
-  }, [parsed, rows, statusF, search, sort, indexF]);
+  }, [parsed, rows, statusF, search, sort, indexF, resultF]);
 
   const pages = Math.max(1, Math.ceil(view.length / pageSize));
   const pg = Math.min(page, pages - 1);
@@ -863,13 +891,13 @@ export default function BulkStrategyRunner({ user, isSubscribed, userCredits }) 
           setRow(s.no, { stage: 'run', ai: prep.ai, used: describeCfg(cfg, prep.ai), payloadText: JSON.stringify(prep.payload, null, 1) });
           const aiName = prep.ai.entry + '-' + prep.ai.exit + ' | ' + prep.ai.legs.join(' + ');
           const onRes = saveP ? async (data) => {
-            try { await saveToPortfolio(uid, { ...s, name: aiName, raw: prep.prompt }, data, folderId); setRow(s.no, { saved: true, saveErr: '' }); } catch (e) { setRow(s.no, { saveErr: (e && e.message) || 'save failed' }); }
+            try { const sm0 = summarize(data); if (!sm0.trades) { setRow(s.no, { saved: false, saveErr: '', noTrades: true }); return; } if (saveMode === 'profit' && sm0.pnl <= 0) { setRow(s.no, { saved: false, saveErr: '', skipped: true }); return; } await saveToPortfolio(uid, { ...s, name: aiName, raw: prep.prompt }, data, folderId); setRow(s.no, { saved: true, saveErr: '' }); } catch (e) { setRow(s.no, { saveErr: (e && e.message) || 'save failed' }); }
           } : null;
           const r = await runOne(prep.payload, (pct, msg) => {
             const k = Math.floor(pct / 5);
             if (lastPct.current[s.no] !== k) { lastPct.current[s.no] = k; setRow(s.no, { pct, msg }); }
           }, cancelRef, onRes);
-          setRow(s.no, { status: 'done', res: r, err: '' });
+          setRow(s.no, { status: 'done', res: r, err: '', noTrades: !(r && r.trades > 0) });
           okN += 1;
         } catch (e) {
           setRow(s.no, { status: 'error', err: (e && e.message) || 'Failed' });
@@ -933,6 +961,81 @@ export default function BulkStrategyRunner({ user, isSubscribed, userCredits }) 
     setCheckBusy(false);
   };
 
+  /* PATCH_BULKPRO_V1: summary numbers, readiness, selection helpers */
+  const agg = useMemo(() => {
+    const a = { ran: 0, profit: 0, loss: 0, flat: 0, noTrades: 0, total: 0, saved: 0, bestNo: null, bestPnl: -Infinity, worstNo: null, worstPnl: Infinity };
+    parsed.forEach((s) => {
+      const r = rows[s.no];
+      if (!r || r.status !== 'done') return;
+      a.ran += 1;
+      if (r.saved) a.saved += 1;
+      if (r.noTrades) { a.noTrades += 1; return; }
+      const p = r.res && r.res.pnl;
+      if (typeof p !== 'number') return;
+      a.total += p;
+      if (p > 0) a.profit += 1; else if (p < 0) a.loss += 1; else a.flat += 1;
+      if (p > a.bestPnl) { a.bestPnl = p; a.bestNo = s.no; }
+      if (p < a.worstPnl) { a.worstPnl = p; a.worstNo = s.no; }
+    });
+    a.withTrades = a.profit + a.loss + a.flat;
+    a.avg = a.withTrades ? a.total / a.withTrades : 0;
+    a.hit = a.withTrades ? Math.round((a.profit / a.withTrades) * 100) : null;
+    return a;
+  }, [parsed, rows]);
+
+  const idxTable = useMemo(() => {
+    const m = {};
+    parsed.forEach((s) => {
+      const r = rows[s.no];
+      const k = idxOfRow(s, r);
+      const o = m[k] || (m[k] = { name: k, n: 0, done: 0, failed: 0, noTrades: 0, profit: 0, pnl: 0 });
+      o.n += 1;
+      if (r && r.status === 'done') {
+        if (r.noTrades) o.noTrades += 1;
+        else { o.done += 1; const p = (r.res && r.res.pnl) || 0; o.pnl += p; if (p > 0) o.profit += 1; }
+      } else if (r && r.status === 'error') o.failed += 1;
+    });
+    return Object.values(m).sort((a, b) => b.n - a.n);
+  }, [parsed, rows]);
+
+  const readiness = useMemo(() => {
+    const o = { noEntry: 0, noExit: 0, noIndex: 0, noDate: 0, late: 0 };
+    parsed.forEach((s) => {
+      if (!s.entry) o.noEntry += 1;
+      if (!s.exit) o.noExit += 1;
+      if (!s.ticker) o.noIndex += 1;
+      if (!s.pFrom) o.noDate += 1;
+      if (s.entry && s.entry >= '15:00') o.late += 1;
+    });
+    return o;
+  }, [parsed]);
+
+  const selectBy = (kind, n) => {
+    const okRow = (s) => { const r = rows[s.no] || {}; return r.status === 'done' && !r.noTrades && r.res && typeof r.res.pnl === 'number'; };
+    let list = [];
+    if (kind === 'profit') list = parsed.filter((s) => okRow(s) && rows[s.no].res.pnl > 0);
+    else if (kind === 'loss') list = parsed.filter((s) => okRow(s) && rows[s.no].res.pnl < 0);
+    else if (kind === 'notrades') list = parsed.filter((s) => (rows[s.no] || {}).noTrades);
+    else if (kind === 'failed') list = parsed.filter((s) => { const st = (rows[s.no] || {}).status; return st === 'error' || st === 'stopped'; });
+    else if (kind === 'top') list = parsed.filter(okRow).sort((a, b) => rows[b.no].res.pnl - rows[a.no].res.pnl).slice(0, n || 10);
+    else list = view;
+    setSel(new Set(list.map((s) => s.no)));
+    flash('info', list.length + ' strateg' + (list.length === 1 ? 'y' : 'ies') + ' selected.');
+  };
+
+  const selPrompts = () => parsed.filter((s) => sel.has(s.no)).map((s) => s.raw).join('\n\n');
+  const copySel = () => {
+    try { navigator.clipboard.writeText(selPrompts()); flash('ok', sel.size + ' prompts copied.'); } catch (e) { flash('err', 'Could not copy.'); }
+  };
+  const downloadSel = () => {
+    const blob = new Blob([selPrompts()], { type: 'text/plain;charset=utf-8' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = 'algosay_selected_strategies.txt';
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+  };
+
   const downloadCsv = () => {
     const head = ['No', 'Index', 'Date', 'Entry', 'Exit', 'Legs', 'MTM SL', 'Trades', 'P&L', 'After charges', 'Trade win %', 'Day win %', 'Max DD', 'Status', 'Error', 'Ran with'];
     const lines = [head.map(q).join(',')];
@@ -964,6 +1067,17 @@ export default function BulkStrategyRunner({ user, isSubscribed, userCredits }) 
   const noticeCls = notice ? (notice.type === 'err' ? 'bg-rose-50 border-rose-200 text-rose-700' : notice.type === 'ok' ? 'bg-emerald-50 border-emerald-200 text-emerald-700' : 'bg-sky-50 border-sky-200 text-sky-700') : '';
   const aiLines = detailRow.ai && detailRow.ai.explanation ? String(detailRow.ai.explanation).split('\n').filter((l) => l.trim()).map((l) => l.replace(/^[\s*\-\d.]+\s*/, '')) : [];
 
+  const warnList = parsed.filter((s) => s.warn && s.warn.length);
+  const pageMax = Math.max(1, ...pageRows.map((s) => Math.abs((((rows[s.no] || {}).res || {}).pnl) || 0)));
+  const stepOn = [parsed.length > 0, parsed.length > 0, running || stats.done + stats.error > 0, stats.done > 0 && !running];
+  const stepNames = ['Load', 'Settings', 'Run', 'Review'];
+  const cntBy = (g) => parsed.filter((s) => (GROUPS[g] || []).indexOf(statusOf(s, rows[s.no])) >= 0).length;
+  const folderLabel = folderSel === '' ? 'Unfiled' : folderSel === '__new__' ? 'New folder "' + (newFolderName.trim() || 'Bulk date') + '"' : ((folders.find((f) => f.id === folderSel) || {}).name || 'Unfiled');
+  const example = ['SENSEX', 'Entry at 09:20, sell ATM CE and sell ATM PE', 'Stop loss 30% on each leg, Overall MTM Stop Loss Rs 1500', 'Square-off all open positions at 15:15', 'Period: 01.11.2026 to 27.11.2026'].join('\n');
+  const resChip = (k, lbl, n) => (
+    <button key={k} type="button" onClick={() => { setResultF(k); setPage(0); }} className={chip(resultF === k, 'bg-slate-800 text-white border-slate-800')}>{lbl}{n !== undefined ? ' ' + n : ''}</button>
+  );
+
   return (
     <>
       <button
@@ -980,12 +1094,15 @@ export default function BulkStrategyRunner({ user, isSubscribed, userCredits }) 
 
       {open ? (
         <div className={'fixed inset-0 z-[9999] flex items-center justify-center bg-black/50 ' + (full ? '' : 'p-3 sm:p-6')}>
-          <div className={'flex flex-col overflow-hidden bg-[#EEF1F6] shadow-2xl ' + (full ? 'h-full w-full rounded-none' : 'h-[90vh] w-full max-w-6xl rounded-xl')}>
+          <div className={'flex flex-col overflow-hidden bg-[#EEF1F6] shadow-2xl ' + (full ? 'h-full w-full rounded-none' : 'h-[92vh] w-full max-w-7xl rounded-xl')}>
             <div className="shrink-0 text-white" style={{ background: 'linear-gradient(100deg,#070D1F 0%,#0B1530 50%,#0F2547 100%)' }}>
               <div className="flex h-14 items-center gap-3 px-4 md:px-6">
+                <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-white/10">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01" /></svg>
+                </div>
                 <div className="leading-tight">
                   <div className="text-[16px] font-bold tracking-tight">Bulk Strategy Check</div>
-                  <div className="hidden text-[11px] text-slate-400 sm:block">Same AI reading and same run as the normal screen, for up to {MAX_STRATEGIES} strategies</div>
+                  <div className="hidden text-[11px] text-slate-400 sm:block">Same AI reading and same run as the normal screen | up to {MAX_STRATEGIES} strategies</div>
                 </div>
                 <div className="ml-auto flex items-center gap-2">
                   {running ? <span className="rounded-full bg-indigo-500/30 px-3 py-1 text-[11px] font-semibold text-indigo-100">Running {prog.finished}/{prog.total}</span> : null}
@@ -1003,6 +1120,17 @@ export default function BulkStrategyRunner({ user, isSubscribed, userCredits }) 
                 </div>
               </div>
               <div className="h-[3px]" style={{ background: 'linear-gradient(90deg,#2563EB,#38BDF8,#22C55E)' }} />
+              <div className="flex items-center gap-2 overflow-x-auto bg-black/25 px-4 py-2 md:px-6">
+                {stepNames.map((nm, i) => (
+                  <React.Fragment key={nm}>
+                    <div className="flex items-center gap-1.5 whitespace-nowrap">
+                      <span className={'flex h-5 w-5 items-center justify-center rounded-full text-[10px] font-bold ' + (stepOn[i] ? 'bg-emerald-400 text-slate-900' : 'bg-white/15 text-white')}>{stepOn[i] ? '\u2713' : i + 1}</span>
+                      <span className={'text-[11px] font-semibold ' + (stepOn[i] ? 'text-white' : 'text-slate-400')}>{nm}</span>
+                    </div>
+                    {i < 3 ? <span className="h-px w-8 bg-white/20" /> : null}
+                  </React.Fragment>
+                ))}
+              </div>
             </div>
 
             <div className="flex-1 space-y-4 overflow-y-auto p-4 md:p-5">
@@ -1013,7 +1141,7 @@ export default function BulkStrategyRunner({ user, isSubscribed, userCredits }) 
                 </div>
               ) : null}
 
-              <Section n="1" title="Load strategies" right={<span className="text-[11px] text-slate-500">{detected} strategy block(s) found in the text</span>}>
+              <Section n="1" title="Load strategies" sub="Paste text or drop a file. One strategy per paragraph, blank line between strategies." right={<span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-[11px] font-semibold text-slate-600">{detected} block(s) detected</span>}>
                 <div onDragOver={(e) => e.preventDefault()} onDrop={(e) => { e.preventDefault(); handleFiles(e.dataTransfer.files); }}>
                   <textarea
                     value={text}
@@ -1028,34 +1156,54 @@ export default function BulkStrategyRunner({ user, isSubscribed, userCredits }) 
                     Choose file(s)
                     <input type="file" multiple accept={ACCEPT} className="hidden" onChange={(e) => { handleFiles(e.target.files); e.target.value = ''; }} />
                   </label>
-                  <span className="text-[11px] text-slate-500">Accepted: .txt .md .csv .json .docx .log (or drag and drop on the box)</span>
+                  <span className="text-[11px] text-slate-500">.txt .md .csv .json .docx .log or drag and drop</span>
                   <div className="ml-auto flex gap-2">
                     <button type="button" disabled={running || !text.trim()} onClick={() => readText(text)} className={btnPrimary} style={{ background: NAVY }}>Read strategies</button>
                     <button type="button" disabled={running || (!text && !parsed.length)} onClick={clearAll} className={btnDanger}>Clear all</button>
                   </div>
                 </div>
+                <details className="mt-3 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-[12px] text-slate-600">
+                  <summary className="cursor-pointer font-semibold text-slate-700">How to write a strategy (example)</summary>
+                  <pre className="mt-2 whitespace-pre-wrap rounded border border-slate-200 bg-white p-2 font-mono text-[11px] text-slate-700">{example}</pre>
+                  <p className="mt-1 text-[11px] text-slate-500">Entry time can be written many ways (Entry at 09:20, start 9:20 am, 09:20 to 15:15). Entries after 15:00 are allowed now.</p>
+                </details>
                 {parsed.length > 0 ? (
-                  <div className="mt-3 rounded-lg border border-slate-200 bg-slate-50 p-3 text-[12px] text-slate-700">
-                    Found <b>{parsed.length}</b> strategies. Each one is read by the AI when you run it, exactly like pressing Analyze on the normal screen. Open any row to see how the AI read it.
-                  </div>
+                  <>
+                    <div className="mt-3 text-[12px] font-semibold text-slate-700">Quick check of what was read</div>
+                    <div className="mt-1.5 grid grid-cols-2 gap-2 md:grid-cols-3 xl:grid-cols-6">
+                      <Tile label="Strategies" value={parsed.length} tone="good" hint="read from the text" />
+                      <Tile label="Index found" value={(parsed.length - readiness.noIndex) + ' / ' + parsed.length} tone={readiness.noIndex ? 'warn' : 'good'} hint={readiness.noIndex ? 'AI will guess the rest' : 'all detected'} />
+                      <Tile label="Entry time" value={(parsed.length - readiness.noEntry) + ' / ' + parsed.length} tone={readiness.noEntry ? 'warn' : 'good'} hint={readiness.noEntry ? 'AI reads the rest at run' : 'all detected'} />
+                      <Tile label="Exit time" value={(parsed.length - readiness.noExit) + ' / ' + parsed.length} tone={readiness.noExit ? 'warn' : 'good'} hint={readiness.noExit ? 'AI reads the rest at run' : 'all detected'} />
+                      <Tile label="Date in prompt" value={(parsed.length - readiness.noDate) + ' / ' + parsed.length} tone={readiness.noDate ? 'warn' : 'good'} hint={readiness.noDate ? 'From / To of step 2 is used' : 'all have a Period'} />
+                      <Tile label="Entry after 15:00" value={readiness.late} tone="neutral" hint="allowed, cutoff moves to 15:29" />
+                    </div>
+                    {warnList.length ? (
+                      <details className="mt-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[12px] text-amber-900">
+                        <summary className="cursor-pointer font-semibold">{warnList.length} strateg{warnList.length === 1 ? 'y has' : 'ies have'} warnings (click a line to open it)</summary>
+                        <div className="mt-2 max-h-40 space-y-1 overflow-auto">
+                          {warnList.slice(0, 100).map((s) => (
+                            <div key={s.no} onClick={() => setDetailNo(s.no)} className="cursor-pointer rounded border border-amber-200 bg-white px-2 py-1 text-[11px] hover:bg-amber-100">#{s.no}: {s.warn.join('; ')}</div>
+                          ))}
+                        </div>
+                      </details>
+                    ) : null}
+                  </>
                 ) : null}
               </Section>
 
-              <Section n="2" title="Run settings" right={<span className="text-[11px] text-slate-500">Same options as the normal Run</span>}>
-                <div className="mb-3 rounded-lg border border-slate-200 bg-slate-50 p-3 text-[12px] text-slate-700">
-                  <div className="mb-1.5 text-[10px] font-semibold uppercase tracking-wider text-slate-500">Which dates to test?</div>
-                  <label className="flex cursor-pointer items-start gap-2">
-                    <input type="radio" name="bulkDateMode" disabled={running} checked={dateMode === 'prompt'} onChange={() => setDateMode('prompt')} className="mt-0.5" />
-                    <span><b>Use the date written in each strategy</b> (the Period line). If a strategy has no date, the From / To below are used. Same as the normal screen.</span>
-                  </label>
-                  <label className="mt-1.5 flex cursor-pointer items-start gap-2">
-                    <input type="radio" name="bulkDateMode" disabled={running} checked={dateMode === 'settings'} onChange={() => setDateMode('settings')} className="mt-0.5" />
-                    <span><b>Use the From / To below for every strategy</b> (the date written in the prompt is ignored).</span>
-                  </label>
+              <Section n="2" title="Run settings" sub="Dates, timeframe, filters, slippage and where results are saved." right={<span className="text-[11px] text-slate-500">Same options as the normal Run</span>}>
+                <div className="grid grid-cols-1 gap-2 md:grid-cols-2">
+                  {[['prompt', 'Use the date written in each strategy', 'Reads the Period line (or a date range inside the sentence). If a strategy has no date, From / To below are used.'], ['settings', 'Use From / To below for every strategy', 'Ignores dates written in the prompts. Best to test all strategies on the same days.']].map((o) => (
+                    <button key={o[0]} type="button" disabled={running} onClick={() => setDateMode(o[0])} className={'rounded-lg border px-3 py-2 text-left transition ' + (dateMode === o[0] ? 'border-indigo-500 bg-indigo-50 ring-1 ring-indigo-300' : 'border-slate-200 bg-white hover:border-slate-400')}>
+                      <div className="text-[12px] font-bold text-slate-800">{o[1]}</div>
+                      <div className="mt-0.5 text-[11px] text-slate-500">{o[2]}</div>
+                    </button>
+                  ))}
                 </div>
-                <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-5">
-                  <div><Lbl>{dateMode === 'prompt' ? 'From (only if prompt has no date)' : 'From'}</Lbl><input type="date" disabled={running} value={fromDate} onChange={(e) => { setFromDate(e.target.value); setDateMode('settings'); }} className={fieldCls + ' w-full'} /></div>
-                  <div><Lbl>{dateMode === 'prompt' ? 'To (only if prompt has no date)' : 'To'}</Lbl><input type="date" disabled={running} value={toDate} onChange={(e) => { setToDate(e.target.value); setDateMode('settings'); }} className={fieldCls + ' w-full'} /></div>
+                <div className="mt-3 grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-5">
+                  <div><Lbl>{dateMode === 'prompt' ? 'From (if prompt has no date)' : 'From'}</Lbl><input type="date" disabled={running} value={fromDate} onChange={(e) => { setFromDate(e.target.value); setDateMode('settings'); }} className={fieldCls + ' w-full'} /></div>
+                  <div><Lbl>{dateMode === 'prompt' ? 'To (if prompt has no date)' : 'To'}</Lbl><input type="date" disabled={running} value={toDate} onChange={(e) => { setToDate(e.target.value); setDateMode('settings'); }} className={fieldCls + ' w-full'} /></div>
                   <div>
                     <Lbl>Timeframe</Lbl>
                     <select disabled={running} value={timeframe} onChange={(e) => setTimeframe(e.target.value)} className={fieldCls + ' w-full'}>
@@ -1091,31 +1239,47 @@ export default function BulkStrategyRunner({ user, isSubscribed, userCredits }) 
                   </div>
                   {weekdays.length || dtes.length ? <button type="button" disabled={running} onClick={() => { setWeekdays([]); setDtes([]); }} className="cursor-pointer text-[11px] font-semibold text-indigo-600 hover:text-indigo-800">Clear filters</button> : null}
                 </div>
-                <p className="mt-1.5 text-[11px] text-slate-500">
-                  {weekdays.length === 0 && dtes.length === 0 ? 'No filter: every trading day in the date range runs.' : 'Only days matching the selected weekday AND DTE run (faster).'}
-                  {slippage === '' ? ' Slippage empty: the AI uses slippage written inside the strategy, otherwise none.' : ' Slippage is % of price, against you on every entry and exit.'}
-                </p>
                 <div className="mt-3 flex flex-wrap items-center gap-3 border-t border-slate-100 pt-3">
                   <label className="flex cursor-pointer items-center gap-2 text-[12px] font-semibold text-slate-700">
                     <input type="checkbox" checked={saveP} disabled={running} onChange={(e) => setSaveP(e.target.checked)} />
-                    Save each result to My Portfolio
+                    Save results to My Portfolio
                   </label>
                   {saveP ? (
-                    <select disabled={running} value={folderSel} onChange={(e) => setFolderSel(e.target.value)} className={fieldCls}>
-                      <option value="">Unfiled</option>
-                      {folders.map((f) => <option key={f.id} value={f.id}>{f.name}</option>)}
-                      <option value="__new__">+ New folder...</option>
-                    </select>
+                    <>
+                      <div className="inline-flex overflow-hidden rounded-lg border border-slate-300 text-[12px]">
+                        {[['all', 'All with trades'], ['profit', 'Only profitable']].map((o) => (
+                          <button key={o[0]} type="button" disabled={running} onClick={() => setSaveMode(o[0])} className={'px-3 py-1.5 font-semibold cursor-pointer ' + (saveMode === o[0] ? 'bg-slate-800 text-white' : 'bg-white text-slate-600 hover:bg-slate-100')}>{o[1]}</button>
+                        ))}
+                      </div>
+                      <select disabled={running} value={folderSel} onChange={(e) => setFolderSel(e.target.value)} className={fieldCls}>
+                        <option value="">Unfiled</option>
+                        {folders.map((f) => <option key={f.id} value={f.id}>{f.name}</option>)}
+                        <option value="__new__">+ New folder...</option>
+                      </select>
+                    </>
                   ) : null}
                   {saveP && folderSel === '__new__' ? <input disabled={running} value={newFolderName} maxLength={40} onChange={(e) => setNewFolderName(e.target.value)} placeholder="New folder name (blank = Bulk date)" className={fieldCls + ' w-56'} /> : null}
-                  <span className="text-[11px] text-slate-400">Portfolio holds up to {PORTFOLIO_MAX} strategies.</span>
+                  <span className="text-[11px] text-slate-400">Portfolio holds up to {PORTFOLIO_MAX} strategies, any number per folder. Strategies with 0 trades are never saved.</span>
                 </div>
-                <p className="mt-2 text-[11px] text-slate-400">Index, legs, strikes, expiry, quantity, SL / target and every other detail come from the AI reading, exactly as on the normal screen. Dates (only when you choose so, or when a strategy has none), filters and slippage come from here.</p>
+                <div className="mt-3 rounded-lg border border-indigo-200 bg-indigo-50/60 p-3 text-[12px] text-indigo-950">
+                  <div className="mb-1.5 text-[10px] font-semibold uppercase tracking-wider text-indigo-700">Run plan (what will happen when you press Run)</div>
+                  <div className="grid grid-cols-1 gap-x-6 gap-y-1 md:grid-cols-2">
+                    <div><b>Strategies:</b> {scopeList.length} in scope</div>
+                    <div><b>Dates:</b> {dateMode === 'prompt' ? 'Period in each strategy (fallback ' + fromDate + ' to ' + toDate + ')' : fromDate + ' to ' + toDate + ' for every strategy'}</div>
+                    <div><b>Timeframe:</b> {timeframe === 'auto' ? 'as the AI reads it' : timeframe}</div>
+                    <div><b>Slippage:</b> {slippage === '' ? 'from prompt, else none' : slippage + '%'}</div>
+                    <div><b>Days:</b> {weekdays.length ? weekdays.join(', ') : 'all weekdays'} | DTE {dtes.length ? dtes.join(', ') : 'all'}</div>
+                    <div><b>Parallel:</b> {conc} at a time</div>
+                    <div><b>Save:</b> {saveP ? folderLabel + (saveMode === 'profit' ? ' (only profitable)' : ' (all with trades)') : 'not saved'}</div>
+                    <div><b>Cost:</b> {isSubscribed ? 'no credit (subscribed)' : '1 credit for the whole run'}</div>
+                  </div>
+                </div>
               </Section>
 
               <Section
                 n="3"
                 title="Run and results"
+                sub="Pick what to run, watch progress, then review, filter and act on the results."
                 right={(
                   <>
                     <button type="button" disabled={!parsed.length} onClick={downloadCsv} className={btnCls}>Download CSV</button>
@@ -1123,7 +1287,8 @@ export default function BulkStrategyRunner({ user, isSubscribed, userCredits }) 
                   </>
                 )}
               >
-                <div className="flex flex-wrap items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 p-2.5">
+                  <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">Run</span>
                   <select disabled={running || !parsed.length} value={scope} onChange={(e) => setScope(e.target.value)} className={fieldCls}>
                     <option value="all">All strategies</option>
                     <option value="selected">Selected rows ({sel.size})</option>
@@ -1144,59 +1309,103 @@ export default function BulkStrategyRunner({ user, isSubscribed, userCredits }) 
                       <label className="flex items-center gap-1 text-[12px] text-slate-600">How many <input type="number" min={1} value={count} onChange={(e) => setCount(Math.max(1, Number(e.target.value) || 1))} className={fieldCls + ' w-20'} /></label>
                     </>
                   ) : null}
-                  <button type="button" disabled={running || !scopeList.length} onClick={() => run(scopeList, false)} className={btnPrimary} style={{ background: '#4F46E5' }}>
+                  <button type="button" disabled={running || !scopeList.length} onClick={() => run(scopeList, false)} className={btnPrimary + ' !px-5 !py-2 !text-[13px]'} style={{ background: '#4F46E5' }}>
                     Run {scopeList.length} {scopeList.length === 1 ? 'strategy' : 'strategies'}
                   </button>
-                  {running ? <button type="button" onClick={() => { cancelRef.current = true; }} className={btnDanger}>Stop</button> : null}
-                  <span className="text-[11px] text-slate-500">{isSubscribed ? 'Subscribed: no credit used.' : 'Uses 1 credit for the whole run.'}</span>
+                  {running ? <button type="button" onClick={() => { cancelRef.current = true; }} className={btnDanger + ' !py-2'}>Stop</button> : null}
+                  <span className="ml-auto text-[11px] text-slate-500">{isSubscribed ? 'Subscribed: no credit used.' : 'Uses 1 credit for the whole run.'}</span>
                 </div>
 
                 {running || prog.total ? (
-                  <div className="mt-3">
-                    <div className="h-2 overflow-hidden rounded-full bg-slate-100"><div className="h-full rounded-full bg-indigo-500 transition-all" style={{ width: pct + '%' }} /></div>
-                    <div className="mt-1 text-[11px] text-slate-500">{prog.finished} of {prog.total} finished{running ? ' | time left about ' + fmtEta(eta) : ''}</div>
-                  </div>
-                ) : null}
-
-                {parsed.length ? (
-                  <div className="mt-3 grid grid-cols-2 gap-2 md:grid-cols-3 xl:grid-cols-6">
-                    <Stat label="Strategies" value={parsed.length} />
-                    <Stat label="Done" value={stats.done} cls="text-emerald-700" />
-                    <Stat label="Failed" value={stats.error + stats.stopped} cls={stats.error + stats.stopped ? 'text-rose-700' : ''} />
-                    <Stat label="Running / queued" value={stats.active} />
-                    <Stat label="Best P&L" value={stats.bestNo !== null ? '#' + stats.bestNo + '  ' + inr(stats.bestPnl) : '-'} cls="text-emerald-700" />
-                    <Stat label="Worst P&L" value={stats.worstNo !== null ? '#' + stats.worstNo + '  ' + inr(stats.worstPnl) : '-'} cls="text-rose-700" />
+                  <div className="mt-3 rounded-lg border border-slate-200 bg-white p-3">
+                    <div className="flex flex-wrap items-baseline gap-3">
+                      <span className="text-[22px] font-bold" style={{ color: NAVY }}>{pct}%</span>
+                      <span className="text-[12px] text-slate-600">{prog.finished} of {prog.total} finished</span>
+                      {running ? <span className="text-[12px] text-slate-500">time left about {fmtEta(eta)}</span> : <span className="text-[12px] font-semibold text-emerald-700">Run finished</span>}
+                      <span className="ml-auto text-[11px] text-slate-500">{stats.active} running / queued | {stats.error + stats.stopped} failed</span>
+                    </div>
+                    <div className="mt-2 h-2.5 overflow-hidden rounded-full bg-slate-100"><div className="h-full rounded-full bg-indigo-500 transition-all" style={{ width: pct + '%' }} /></div>
                   </div>
                 ) : null}
 
                 {parsed.length ? (
                   <>
-                    <div className="mt-3 flex flex-wrap items-center gap-2">
-                      <div className="flex w-full flex-wrap items-center gap-1.5">
-                        <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">Index wise</span>
+                    <div className="mt-3 grid grid-cols-2 gap-2 md:grid-cols-3 xl:grid-cols-5">
+                      <Stat label="Strategies" value={parsed.length} />
+                      <Stat label="Done with trades" value={agg.withTrades} cls="text-emerald-700" />
+                      <Stat label="No trades" value={agg.noTrades} cls={agg.noTrades ? 'text-amber-700' : ''} />
+                      <Stat label="Failed" value={stats.error + stats.stopped} cls={stats.error + stats.stopped ? 'text-rose-700' : ''} />
+                      <Stat label="Saved to portfolio" value={saveP || agg.saved ? agg.saved : '-'} />
+                      <Stat label="Profitable" value={agg.withTrades ? agg.profit + ' (' + agg.hit + '%)' : '-'} cls="text-emerald-700" />
+                      <Stat label="Losing" value={agg.withTrades ? agg.loss : '-'} cls={agg.loss ? 'text-rose-700' : ''} />
+                      <Stat label="Total P&L" value={agg.withTrades ? inr(Math.round(agg.total)) : '-'} cls={pnlColor(agg.total)} />
+                      <Stat label="Best" value={agg.bestNo !== null ? '#' + agg.bestNo + '  ' + inr(agg.bestPnl) : '-'} cls="text-emerald-700" />
+                      <Stat label="Worst" value={agg.worstNo !== null ? '#' + agg.worstNo + '  ' + inr(agg.worstPnl) : '-'} cls="text-rose-700" />
+                    </div>
+
+                    {idxTable.length ? (
+                      <details className="mt-3 rounded-lg border border-slate-200" open>
+                        <summary className="cursor-pointer bg-slate-50 px-3 py-2 text-[12px] font-semibold text-slate-700">Index-wise summary (click a row to filter the table)</summary>
+                        <div className="overflow-auto">
+                          <table className="min-w-full text-[11px]">
+                            <thead className="bg-slate-50 text-left text-slate-600">
+                              <tr><th className="px-2 py-1.5">Index</th><th className="px-2 py-1.5">Strategies</th><th className="px-2 py-1.5">Done</th><th className="px-2 py-1.5">No trades</th><th className="px-2 py-1.5">Failed</th><th className="px-2 py-1.5">Profitable</th><th className="px-2 py-1.5">P&L</th></tr>
+                            </thead>
+                            <tbody>
+                              {idxTable.map((o) => (
+                                <tr key={o.name} onClick={() => { setIndexF(indexF === o.name ? 'all' : o.name); setPage(0); }} className={'cursor-pointer border-t border-slate-100 hover:bg-indigo-50/50 ' + (indexF === o.name ? 'bg-indigo-50' : '')}>
+                                  <td className="px-2 py-1.5 font-semibold">{o.name}</td><td className="px-2 py-1.5">{o.n}</td><td className="px-2 py-1.5">{o.done}</td>
+                                  <td className="px-2 py-1.5 text-amber-700">{o.noTrades || '-'}</td><td className="px-2 py-1.5 text-rose-700">{o.failed || '-'}</td>
+                                  <td className="px-2 py-1.5">{o.done ? o.profit + ' / ' + o.done : '-'}</td>
+                                  <td className={'px-2 py-1.5 font-semibold ' + pnlColor(o.pnl)}>{o.done ? inr(Math.round(o.pnl)) : '-'}</td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
+                      </details>
+                    ) : null}
+
+                    <div className="mt-3 space-y-2">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">Status</span>
+                        {[['all', 'All', parsed.length], ['ready', 'Ready', cntBy('ready')], ['active', 'Running', cntBy('active')], ['done', 'Done', cntBy('done')], ['failed', 'Failed', cntBy('failed')]].map((o) => (
+                          <button key={o[0]} type="button" onClick={() => { setStatusF(o[0]); setPage(0); }} className={chip(statusF === o[0], 'bg-slate-800 text-white border-slate-800')}>{o[1]} {o[2]}</button>
+                        ))}
+                        <span className="ml-3 text-[10px] font-semibold uppercase tracking-wider text-slate-500">Result</span>
+                        {resChip('all', 'Any')}
+                        {resChip('profit', 'Profitable', agg.profit)}
+                        {resChip('loss', 'Losing', agg.loss)}
+                        {resChip('notrades', 'No trades', agg.noTrades)}
+                      </div>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">Index</span>
                         <button type="button" onClick={() => { setIndexF('all'); setPage(0); }} className={chip(indexF === 'all', 'bg-slate-800 text-white border-slate-800')}>All {parsed.length}</button>
                         {indexStats.map((o) => (
-                          <button key={o.name} type="button" onClick={() => { setIndexF(o.name); setPage(0); }} className={chip(indexF === o.name, 'bg-indigo-50 text-indigo-700 border-indigo-300')} title={o.name + ': ' + o.n + ' strategies, ' + o.done + ' done, ' + o.failed + ' failed'}>
-                            {o.name} {o.n}{o.done ? ' | done ' + o.done + ' | P&L ' + inr(Math.round(o.pnl)) : ''}
-                          </button>
+                          <button key={o.name} type="button" onClick={() => { setIndexF(o.name); setPage(0); }} className={chip(indexF === o.name, 'bg-indigo-50 text-indigo-700 border-indigo-300')} title={o.name + ': ' + o.n + ' strategies'}>{o.name} {o.n}</button>
                         ))}
+                        <input value={search} onChange={(e) => { setSearch(e.target.value); setPage(0); }} placeholder="Search # or legs (example: OTM 2 CE)" className={fieldCls + ' ml-auto w-64'} />
+                        <span className="text-[11px] text-slate-500">{view.length} shown</span>
                       </div>
-                      <select value={statusF} onChange={(e) => { setStatusF(e.target.value); setPage(0); }} className={fieldCls}>
-                        <option value="all">All status</option>
-                        <option value="ready">Ready</option>
-                        <option value="active">Queued / running</option>
-                        <option value="done">Done</option>
-                        <option value="failed">Failed / stopped</option>
-                      </select>
-                      <input value={search} onChange={(e) => { setSearch(e.target.value); setPage(0); }} placeholder="Search # or legs (example: OTM 2 CE)" className={fieldCls + ' w-64'} />
-                      <span className="text-[11px] text-slate-500">{view.length} shown</span>
-                      {sel.size ? (
-                        <div className="ml-auto flex items-center gap-2">
-                          <span className="text-[12px] font-semibold text-slate-700">{sel.size} selected</span>
-                          <button type="button" disabled={running} onClick={() => deleteNos(Array.from(sel))} className={btnDanger}>Delete selected</button>
-                          <button type="button" onClick={() => setSel(new Set())} className={btnCls}>Unselect</button>
-                        </div>
-                      ) : null}
+                      <div className="flex flex-wrap items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-2">
+                        <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">Select</span>
+                        <button type="button" onClick={() => selectBy('all')} className={btnCls + ' !py-1'}>All shown</button>
+                        <button type="button" disabled={!agg.profit} onClick={() => selectBy('profit')} className={btnCls + ' !py-1'}>Profitable</button>
+                        <button type="button" disabled={!agg.loss} onClick={() => selectBy('loss')} className={btnCls + ' !py-1'}>Losing</button>
+                        <button type="button" disabled={!agg.noTrades} onClick={() => selectBy('notrades')} className={btnCls + ' !py-1'}>No trades</button>
+                        <button type="button" disabled={!stats.error && !stats.stopped} onClick={() => selectBy('failed')} className={btnCls + ' !py-1'}>Failed</button>
+                        <button type="button" disabled={!agg.withTrades} onClick={() => selectBy('top', 10)} className={btnCls + ' !py-1'}>Top 10 P&L</button>
+                        <button type="button" disabled={!agg.withTrades} onClick={() => selectBy('top', 50)} className={btnCls + ' !py-1'}>Top 50 P&L</button>
+                        {sel.size ? (
+                          <div className="ml-auto flex flex-wrap items-center gap-1.5">
+                            <span className="text-[12px] font-semibold text-slate-700">{sel.size} selected</span>
+                            <button type="button" onClick={copySel} className={btnCls + ' !py-1'}>Copy prompts</button>
+                            <button type="button" onClick={downloadSel} className={btnCls + ' !py-1'}>Download prompts (.txt)</button>
+                            <button type="button" disabled={running} onClick={() => deleteNos(Array.from(sel))} className={btnDanger + ' !py-1'}>Delete selected</button>
+                            <button type="button" onClick={() => setSel(new Set())} className={btnCls + ' !py-1'}>Unselect</button>
+                          </div>
+                        ) : null}
+                      </div>
                     </div>
 
                     <div className={'mt-2 overflow-auto rounded-lg border border-slate-200 ' + (full ? 'max-h-[58vh]' : 'max-h-[46vh]')}>
@@ -1219,25 +1428,29 @@ export default function BulkStrategyRunner({ user, isSubscribed, userCredits }) 
                             const f = fieldsOf(s, r);
                             const lab = statusOf(s, r);
                             return (
-                              <tr key={s.no} onClick={() => setDetailNo(s.no)} className={'cursor-pointer border-t border-slate-100 hover:bg-indigo-50/50 ' + (lab === 'Failed' ? 'bg-rose-50/40' : sel.has(s.no) ? 'bg-indigo-50/60' : '')}>
+                              <tr key={s.no} onClick={() => setDetailNo(s.no)} className={'cursor-pointer border-t border-slate-100 hover:bg-indigo-50/50 ' + (lab === 'Failed' ? 'bg-rose-50/40' : lab === 'No trades' ? 'bg-amber-50/40' : sel.has(s.no) ? 'bg-indigo-50/60' : '')}>
                                 <td className="px-2 py-1.5" onClick={(e) => e.stopPropagation()}><input type="checkbox" checked={sel.has(s.no)} onChange={() => toggleOne(s.no)} /></td>
                                 <td className="px-2 py-1.5 font-semibold">{s.no}</td>
                                 <td className={'px-2 py-1.5 font-semibold ' + (f.ticker === '?' ? 'text-rose-600' : 'text-slate-800')} title={f.ticker === '?' ? 'Index not written in this strategy. The AI will guess.' : ''}>{f.ticker}</td>
                                 <td className="whitespace-nowrap px-2 py-1.5" title={r.ai ? 'Date this strategy was read / run with' : dateMode === 'settings' ? 'From / To of run settings' : 'Date written in the strategy'}>{periodOf(s, r)}</td>
-                                <td className="px-2 py-1.5">{f.entry}</td>
-                                <td className="px-2 py-1.5">{f.exit}</td>
+                                <td className="whitespace-nowrap px-2 py-1.5"><TimeChip v={f.entry} kind="entry" /></td>
+                                <td className="whitespace-nowrap px-2 py-1.5"><TimeChip v={f.exit} kind="exit" /></td>
                                 <td className="max-w-[300px] truncate whitespace-nowrap px-2 py-1.5" title={f.legsTxt}>{f.legsTxt || '-'}</td>
                                 <td className="px-2 py-1.5">{f.mtmSL || '-'}</td>
                                 <td className="px-2 py-1.5">{x.trades ?? '-'}</td>
-                                <td className={'px-2 py-1.5 font-semibold ' + pnlColor(x.pnl)}>{inr(x.pnl)}</td>
+                                <td className="px-2 py-1.5">
+                                  <div className={'font-semibold ' + pnlColor(x.pnl)}>{inr(x.pnl)}</div>
+                                  {typeof x.pnl === 'number' && x.trades ? <div className="mt-0.5 h-1 w-20 overflow-hidden rounded bg-slate-100"><div className={'h-full ' + (x.pnl >= 0 ? 'bg-emerald-500' : 'bg-rose-500')} style={{ width: Math.min(100, (Math.abs(x.pnl) / pageMax) * 100) + '%' }} /></div> : null}
+                                </td>
                                 <td className={'px-2 py-1.5 ' + pnlColor(x.afterCharges)}>{inr(x.afterCharges)}</td>
                                 <td className="px-2 py-1.5">{x.tradeWin ?? '-'}</td>
                                 <td className="px-2 py-1.5">{x.dayWin ?? '-'}</td>
                                 <td className="px-2 py-1.5 text-rose-700">{inr(x.maxDD)}</td>
                                 <td className="whitespace-nowrap px-2 py-1.5">
-                                  <span className={'inline-block rounded-full border px-2 py-0.5 text-[10px] font-semibold ' + (BADGE[lab] || '')} title={r.err || ''}>{lab === 'Running' ? (r.stage === 'ai' ? 'AI reading' : 'Running ' + (r.pct || 0) + '%') : lab}</span>
-                                  {lab === 'Done' && r.saved ? <span className="ml-1 text-[10px] font-semibold text-emerald-700">saved</span> : null}
-                                  {lab === 'Done' && r.saveErr ? <span className="ml-1 text-[10px] font-semibold text-rose-700" title={r.saveErr}>not saved</span> : null}
+                                  <span className={'inline-block rounded-full border px-2 py-0.5 text-[10px] font-semibold ' + (BADGE[lab] || '')} title={r.err || (lab === 'No trades' ? 'No trade fired on these dates, nothing to save' : '')}>{lab === 'Running' ? (r.stage === 'ai' ? 'AI reading' : 'Running ' + (r.pct || 0) + '%') : lab}</span>
+                                  {r.status === 'done' && r.saved ? <span className="ml-1 text-[10px] font-semibold text-emerald-700">saved</span> : null}
+                                  {r.status === 'done' && r.skipped ? <span className="ml-1 text-[10px] font-semibold text-slate-500" title="Only profitable results are saved">not saved (loss)</span> : null}
+                                  {r.status === 'done' && r.saveErr && !r.noTrades ? <span className="ml-1 text-[10px] font-semibold text-rose-700" title={r.saveErr}>save failed</span> : null}
                                   {lab === 'Failed' ? <span className="ml-1 text-[10px] text-rose-700">{String(r.err || '').slice(0, 40)}</span> : null}
                                 </td>
                                 <td className="whitespace-nowrap px-2 py-1.5 text-right" onClick={(e) => e.stopPropagation()}>
@@ -1265,7 +1478,7 @@ export default function BulkStrategyRunner({ user, isSubscribed, userCredits }) 
                         </select>
                       </label>
                     </div>
-                    <p className="mt-1 text-[11px] text-slate-500">Entry, Exit, Legs and MTM SL are a quick preview from the text until the AI has read the strategy; after that they show what the AI read. P&L is the sum of the trade ledger. Click a row to see and edit its prompt. Results stay here until you refresh the page.</p>
+                    <p className="mt-1 text-[11px] text-slate-500">Entry (green) and Exit (amber) are a quick preview from the text until the AI has read the strategy; after that they show what the AI read. Strategies with different times per leg show every time (09:20 / 09:30). P&L is the sum of the trade ledger. Click a row to see and edit its prompt. Results stay here until you refresh the page.</p>
                   </>
                 ) : (
                   <p className="mt-3 text-[12px] text-slate-500">Load strategies in step 1 and press Read strategies. They will appear here.</p>
@@ -1276,11 +1489,11 @@ export default function BulkStrategyRunner({ user, isSubscribed, userCredits }) 
 
           {detail ? (
             <div className="fixed inset-0 z-[10000] flex justify-end bg-black/30" onClick={() => setDetailNo(null)}>
-              <div className="flex h-full w-full max-w-[600px] flex-col bg-white shadow-2xl" onClick={(e) => e.stopPropagation()}>
+              <div className="flex h-full w-full max-w-[620px] flex-col bg-white shadow-2xl" onClick={(e) => e.stopPropagation()}>
                 <div className="flex items-center gap-2 border-b border-slate-200 px-4 py-3">
                   <div className="min-w-0 flex-1">
                     <div className="truncate text-[14px] font-bold" style={{ color: NAVY }}>Strategy #{detail.no}</div>
-                    <div className="truncate text-[11px] text-slate-500">{fieldsOf(detail, detailRow).entry} - {fieldsOf(detail, detailRow).exit} | {fieldsOf(detail, detailRow).legsTxt || '-'}</div>
+                    <div className="truncate text-[11px] text-slate-500">{fieldsOf(detail, detailRow).legsTxt || '-'}</div>
                   </div>
                   <button type="button" disabled={!prevS} onClick={() => setDetailNo(prevS.no)} className={btnCls}>Prev</button>
                   <button type="button" disabled={!nextS} onClick={() => setDetailNo(nextS.no)} className={btnCls}>Next</button>
@@ -1302,6 +1515,35 @@ export default function BulkStrategyRunner({ user, isSubscribed, userCredits }) 
                     ) : null}
                   </div>
 
+                  {(() => {
+                    const ff = fieldsOf(detail, detailRow);
+                    const lt = ff.legTimes || [];
+                    const lg = (detailRow.ai && detailRow.ai.legs) || detail.legs.map((l) => l.label);
+                    return (
+                      <div className="rounded-lg border border-slate-200 bg-slate-50 p-3">
+                        <Lbl>{'Trade timing ' + (detailRow.ai ? '(as the AI read it)' : '(quick preview from the prompt text)')}</Lbl>
+                        <div className="flex flex-wrap items-center gap-3">
+                          <div><div className="mb-0.5 text-[10px] font-semibold uppercase text-slate-500">Entry</div><TimeChip v={ff.entry} kind="entry" /></div>
+                          <span className="text-slate-400">to</span>
+                          <div><div className="mb-0.5 text-[10px] font-semibold uppercase text-slate-500">Exit</div><TimeChip v={ff.exit} kind="exit" /></div>
+                          <div className="ml-auto text-right"><div className="mb-0.5 text-[10px] font-semibold uppercase text-slate-500">Date</div><div className="text-[12px] font-semibold text-slate-700">{periodOf(detail, detailRow)}</div></div>
+                        </div>
+                        {lt.length > 0 ? (
+                          <div className="mt-2 space-y-1">
+                            {lg.map((l, i) => (
+                              <div key={i} className="flex items-center gap-2 text-[11px] text-slate-600">
+                                <span className="w-44 truncate font-semibold" title={l}>{'Leg ' + (i + 1) + ' ' + l}</span>
+                                <TimeChip v={(lt[i] || [])[0] || ff.entry} kind="entry" />
+                                <span>to</span>
+                                <TimeChip v={(lt[i] || [])[1] || ff.exit} kind="exit" />
+                              </div>
+                            ))}
+                          </div>
+                        ) : null}
+                      </div>
+                    );
+                  })()}
+
                   {detailRow.res ? (
                     <div className="grid grid-cols-3 gap-2">
                       <Stat label="Trades" value={detailRow.res.trades} />
@@ -1312,6 +1554,22 @@ export default function BulkStrategyRunner({ user, isSubscribed, userCredits }) 
                       <Stat label="Max DD" value={inr(detailRow.res.maxDD)} cls="text-rose-700" />
                     </div>
                   ) : null}
+
+                  {detailRow.noTrades ? (() => {
+                    const ff = fieldsOf(detail, detailRow);
+                    const lastEntry = String(ff.entry || '').split(' / ').pop();
+                    return (
+                      <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-[12px] text-amber-900">
+                        <div className="mb-1 font-bold">Why 0 trades? Things to check</div>
+                        <div className="space-y-1">
+                          {lastEntry >= '15:00' ? <div>Entry {lastEntry} is after 15:00. Bulk now sends cutoff 15:29, so this is allowed. If it is still 0, the backend may block late entries.</div> : null}
+                          {weekdays.length || dtes.length ? <div>Weekday / DTE filter is ON ({weekdays.length ? weekdays.join(',') : 'all days'} | DTE {dtes.length ? dtes.join(',') : 'all'}). Only matching days ran. Clear the filters in step 2 to test every day.</div> : null}
+                          <div>Check that the date range has trading days with the expiry this strategy needs (current week / next week).</div>
+                          <div>Open "Exact request sent to the backtest engine" above and compare entry time, strike and expiry with your prompt.</div>
+                        </div>
+                      </div>
+                    );
+                  })() : null}
 
                   <div>
                     <div className="mb-1 flex items-center justify-between">

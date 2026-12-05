@@ -496,7 +496,7 @@ export function mapParsedToState(data, promptText) {
         condition: leg.condition || leg.trigger_condition || '',
         trigger_condition: leg.trigger_condition || leg.condition || '',
         is_recurring: leg.is_recurring !== undefined ? leg.is_recurring : (Boolean(leg.condition || leg.trigger_condition)),
-        cutoff_time: leg.cutoff_time || '15:00',
+        cutoff_time: cutoffFor(leg.cutoff_time, leg.entryTime || leg.entry_time || entry.entryTime),
         entry_on_open: leg.entry_on_open !== undefined ? leg.entry_on_open : (Boolean(leg.condition || leg.trigger_condition))
       };
     });
@@ -504,6 +504,7 @@ export function mapParsedToState(data, promptText) {
 
   return {
     isDynamic: isDynamicFlag,
+    promptText: String(promptText || ''),
     ticker: finalTicker,
     timeframe: inst.timeframe || '',
     underlyingFrom: inst.underlyingFrom || inst.segment || '',
@@ -604,7 +605,7 @@ export function buildRunPayload(st, promptText, cfg) {
     condition: leg.condition || leg.trigger_condition || '',
     trigger_condition: leg.trigger_condition || leg.condition || '',
     is_recurring: leg.is_recurring !== undefined ? leg.is_recurring : (Boolean(leg.condition || leg.trigger_condition)),
-    cutoff_time: leg.cutoff_time || '15:00',
+    cutoff_time: cutoffFor(leg.cutoff_time, leg.entryTime),
     entry_on_open: leg.entry_on_open !== undefined ? leg.entry_on_open : (Boolean(leg.condition || leg.trigger_condition))
   }));
 
@@ -693,6 +694,60 @@ export function buildRunPayload(st, promptText, cfg) {
   };
 }
 
+/* PATCH_BULKPRO_V1: entry / exit time reader + cutoff fix */
+export function normTime(h, m, ap) {
+  let H = Number(h);
+  const M = Number(m);
+  const a = String(ap || '').toLowerCase();
+  if (a === 'pm' && H < 12) H += 12;
+  if (a === 'am' && H === 12) H = 0;
+  if (!(H >= 0 && H <= 23 && M >= 0 && M <= 59)) return '';
+  return String(H).padStart(2, '0') + ':' + String(M).padStart(2, '0');
+}
+
+export function extractTimes(raw) {
+  const t = String(raw || '').replace(/[\u00a0\u2007\u202f]/g, ' ');
+  let entry = '';
+  let exit = '';
+  let m = t.match(/(?:entry|enter|start|begin|checking)[^\n]{0,60}?(\d{1,2}):(\d{2})(?:[ \t]*([ap]m))?/i);
+  if (m) entry = normTime(m[1], m[2], m[3]);
+  m = t.match(/(?:square[- ]?off|sq[- ]?off|exit)[^\n]{0,60}?(\d{1,2}):(\d{2})(?:[ \t]*([ap]m))?/i);
+  if (m) exit = normTime(m[1], m[2], m[3]);
+  if (!entry || !exit) {
+    const r = t.match(/(\d{1,2}):(\d{2})(?:[ \t]*([ap]m))?[ \t]*(?:to|till|until|-|\u2013)[ \t]*(\d{1,2}):(\d{2})(?:[ \t]*([ap]m))?/i);
+    if (r) {
+      if (!entry) entry = normTime(r[1], r[2], r[3]);
+      if (!exit) exit = normTime(r[4], r[5], r[6]);
+    }
+  }
+  return { entry, exit };
+}
+
+function fixT(s) {
+  const x = String(s || '').trim();
+  const m = x.match(/^(\d{1,2}):(\d{2})$/);
+  return m ? normTime(m[1], m[2], '') || x : x;
+}
+
+// 15:00 cutoff fix: an entry at or after the cutoff used to be blocked (0 trades). Now the cutoff moves to 15:29.
+export function cutoffFor(cut, entryT) {
+  const c = String(cut || '15:00');
+  const e = fixT(entryT);
+  if (/^\d{2}:\d{2}$/.test(e) && /^\d{2}:\d{2}$/.test(c) && c <= e) return '15:29';
+  return c;
+}
+
+// global time of the strategy, else the legs' own times (shown as 09:20 / 09:30), else the prompt text
+function pickTime(st, which) {
+  const key = which === 'entry' ? 'entryTime' : 'exitTime';
+  const g = fixT(st[key]);
+  const legs = Array.from(new Set((st.legs || []).map((l) => fixT(l[key])).filter(Boolean)));
+  if (legs.length > 1) return legs.join(' / ');
+  if (g) return g;
+  if (legs.length === 1) return legs[0];
+  return extractTimes(st.promptText)[which] || '';
+}
+
 /* ---------- what the AI understood, for the table and the editor ---------- */
 export function summarizeAi(data, st) {
   const ex = typeof data.explanation === 'string' ? data.explanation : (Array.isArray(data.explanation) ? data.explanation.join('\n') : '');
@@ -704,9 +759,10 @@ export function summarizeAi(data, st) {
   ].filter(Boolean).join(' ');
   return {
     explanation: ex,
-    entry: String(st.entryTime || ''),
-    exit: String(st.exitTime || ''),
+    entry: pickTime(st, 'entry'),
+    exit: pickTime(st, 'exit'),
     legs: st.legs.map(label),
+    legTimes: st.legs.map((l) => [fixT(l.entryTime) || pickTime(st, 'entry'), fixT(l.exitTime) || pickTime(st, 'exit')]),
     mtmSL: st.overallStrategySL || '',
     mtmTP: st.overallStrategyTarget || '',
     slip: st.slippage,
@@ -716,7 +772,7 @@ export function summarizeAi(data, st) {
     general: [
       pair('Index', st.ticker), pair('Timeframe', st.timeframe), pair('Segment', st.underlyingFrom), pair('Quantity', st.qty),
       pair('Transaction', st.transactionType), pair('Strategy type', st.strategyType), pair('Dynamic loop', st.isDynamic ? 'yes' : ''),
-      pair('Entry', st.entryTime), pair('Exit', st.exitTime), pair('From', st.fromDate), pair('To', st.toDate),
+      pair('Entry', pickTime(st, 'entry')), pair('Exit', pickTime(st, 'exit')), pair('From', st.fromDate), pair('To', st.toDate),
       pair('Overall SL', st.overallStrategySL, st.overallStrategySLUnit), pair('Overall target', st.overallStrategyTarget, st.overallStrategyTargetUnit),
       pair('Combined SL', st.combinedPremiumSL, st.combinedPremiumSLUnit), pair('Combined target', st.combinedPremiumTarget, st.combinedPremiumTargetUnit),
       pair('Slippage in prompt', st.slippage ? st.slippage + '%' : '')

@@ -12,8 +12,8 @@ import { collection, doc, getDocs, writeBatch, serverTimestamp } from 'firebase/
 import { db } from '../firebase';
 
 const MIN_S = 2;
-const MAX_S = 100;
-const MAX_SAVED = 1000; // [portfolio_1000 v1]
+const MAX_S = 2000; // PATCH_BULKPRO_V1
+const MAX_SAVED = 2000; // [portfolio_2000]
 const MAX_FOLDERS = 200;
 const CHUNK = 700000;
 const NAVY = '#0B1530';
@@ -397,7 +397,8 @@ export const analyze = (strats, common, capOverride) => {
     };
   });
   const sumDd = sum(sStats.map((s) => s.dd));
-  const corr = arrs.map((a) => arrs.map((b) => pearson(a, b)));
+  const corr = arrs.map(() => new Array(arrs.length).fill(0));
+  for (let ci = 0; ci < arrs.length; ci++) { corr[ci][ci] = 1; for (let cj = ci + 1; cj < arrs.length; cj++) { const cv = pearson(arrs[ci], arrs[cj]); corr[ci][cj] = cv; corr[cj][ci] = cv; } }
   const offd = [];
   corr.forEach((row, i) => row.forEach((v, j) => { if (j > i) offd.push(v); }));
   const avgCorr = offd.length ? sum(offd) / offd.length : 0;
@@ -2410,6 +2411,7 @@ const PortfolioView = ({ user, result, onUsePrompt }) => {
   const toggleMany = (ids) => setSelected((s) => (ids.every((id) => s.includes(id)) ? s.filter((x) => !ids.includes(x)) : s.concat(ids.filter((id) => !s.includes(id))).slice(0, MAX_S)));
 
   const [dragId, setDragId] = useState('');
+  const [lim, setLim] = useState({});
   const [overId, setOverId] = useState('');
   const [renaming, setRenaming] = useState('');
   const [renameVal, setRenameVal] = useState('');
@@ -2624,7 +2626,7 @@ const PortfolioView = ({ user, result, onUsePrompt }) => {
           </div>
         ) : null}
         {isOpen ? (
-          g.list.length ? g.list.map(strategyRow) : <div className="border-t border-slate-100 px-4 py-4 text-center text-[11px] text-slate-400">Empty folder. Drag a strategy here.</div>
+          g.list.length ? <>{g.list.slice(0, lim[g.id] || 200).map(strategyRow)}{g.list.length > (lim[g.id] || 200) ? <button type="button" onClick={() => setLim((p) => ({ ...p, [g.id]: (p[g.id] || 200) + 300 }))} className="w-full cursor-pointer border-t border-slate-100 px-4 py-2 text-[11px] font-semibold text-indigo-600 hover:bg-slate-50">{'Show more (' + (g.list.length - (lim[g.id] || 200)) + ' hidden)'}</button> : null}</> : <div className="border-t border-slate-100 px-4 py-4 text-center text-[11px] text-slate-400">Empty folder. Drag a strategy here.</div>
         ) : null}
       </div>
     );
