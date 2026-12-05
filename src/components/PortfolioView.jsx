@@ -10,6 +10,7 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { collection, doc, getDocs, writeBatch, serverTimestamp } from 'firebase/firestore';
 import { db } from '../firebase';
+import PortfolioReplay from './PortfolioReplay'; // PORTFOLIO_REPLAY_V1
 
 const MIN_S = 2;
 const MAX_S = 2000; // PATCH_BULKPRO_V1
@@ -1129,7 +1130,7 @@ const downloadCsv = (fileName, header, rows) => {
   saveBlob(fileName, new Blob([body], { type: 'text/csv' }));
 };
 
-const TABS = ['Overview', 'Insights', 'Day-wise', 'Calendar', 'Monthly', 'Breakdown', 'Strategies', 'All Trades', 'Day MTM', 'Simulator'];
+const TABS = ['Overview', 'Insights', 'Day-wise', 'Calendar', 'Monthly', 'Breakdown', 'Strategies', 'All Trades', 'Day MTM', 'Replay', 'Simulator'];
 const INS_STYLE = { GOOD: 'bg-emerald-50 text-emerald-700 border-emerald-200', WATCH: 'bg-amber-50 text-amber-700 border-amber-200', INFO: 'bg-sky-50 text-sky-700 border-sky-200' };
 
 /* ---------- overall MTM SL / Target simulator tab ---------- */
@@ -2146,6 +2147,7 @@ export const ReportBody = ({ A, strats }) => {
       ) : null}
 
       {tab === 'Simulator' ? <SimTab A={A} sl={slIn} tp={tpIn} setSl={setSlIn} setTp={setTpIn} /> : null}
+                    {tab === 'Replay' ? <PortfolioReplay A={A} /> : null}
 
       <p className="text-[11px] text-slate-400">Simulated backtest results. Past performance does not guarantee future results; slippage and liquidity limits are not included. Capital = sum of strategy margins unless you change it.</p>
     </div>
