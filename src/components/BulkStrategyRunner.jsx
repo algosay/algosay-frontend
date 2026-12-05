@@ -1,12 +1,12 @@
-// [bulk_runner v3 ai] Bulk strategy checker: paste or upload up to 1000 strategies, run them, compare, edit and re-test one by one.
+// [bulk_runner v3] Bulk strategy checker. Every strategy is read by the SAME AI parser and run with the SAME payload logic as the normal screen (see bulkPipeline.js).
 import React, { useState, useRef, useMemo, useEffect } from 'react';
 import { deductUserCredit } from '../firebase';
 import { collection, doc, getDocs, getCountFromServer, writeBatch, serverTimestamp } from 'firebase/firestore';
 import { db } from '../firebase';
 import { buildRun, gzip, fpHash } from './PortfolioView';
+import { API, promptFor, prepareRun, previewReading } from './bulkPipeline';
 
-const API = process.env.REACT_APP_API_URL || 'https://algosay-backend.onrender.com';
-const STRIKE_STEP = 100; // Sensex strike gap in points
+const STRIKE_STEP = 100; // Sensex strike gap in points (quick preview reader only)
 const PNL_KEYS = ['Net Real PnL', 'Net_Real_PnL', 'Net P&L', 'Net PnL', 'Net_PnL'];
 const NAVY = '#0B1530';
 const MAX_STRATEGIES = 1000;
@@ -15,7 +15,7 @@ const MAX_FOLDERS = 200; // keep equal to MAX_FOLDERS in PortfolioView
 const PORTFOLIO_CHUNK = 700000;
 const WEEKDAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri'];
 const DTE_LIST = [0, 1, 2, 3, 4];
-const SETTINGS_KEY = 'algosay_bulk_settings_v2';
+const SETTINGS_KEY = 'algosay_bulk_settings_v3';
 const ACCEPT = '.txt,.md,.csv,.json,.docx,.log,.text';
 
 // PARSE-START
@@ -162,456 +162,9 @@ function summarize(data) {
   };
 }
 
-// slippage: the box on this screen wins; if it is empty, a "slippage 0.5%" written inside the strategy is used
-function slipFor(s, cfg) {
-  if (cfg.slippage !== '' && cfg.slippage !== null && cfg.slippage !== undefined) return Number(cfg.slippage);
-  return s.slip !== null && s.slip !== undefined ? s.slip : null;
-}
-
-function describeCfg(cfg, s) {
-  const sl = slipFor(s, cfg);
-  return cfg.fromDate + ' to ' + cfg.toDate + ' | ' + cfg.timeframe + ' | lots ' + (cfg.lots || 'from strategy') + ' | slippage ' + (sl ? sl + '%' : 'none') + ' | days ' + (cfg.weekdays.length ? cfg.weekdays.join(',') : 'all') + ' | DTE ' + (cfg.dtes.length ? cfg.dtes.join(',') : 'all');
-}
-
-// eslint-disable-next-line no-unused-vars
-function buildLeg(l, s, cfg, idx) {
-  const strikeN = l.steps;
-  return {
-    id: Date.now() + idx + s.no * 1000,
-    ticker: 'SENSEX',
-    timeframe: cfg.timeframe,
-    entry_time: s.entry,
-    exit_time: s.exit,
-    segment: 'Options',
-    position: 'SELL',
-    option_type: l.type,
-    strike_type: l.strikeType,
-    strike_criteria: 'Strike Type',
-    strikeCriteria: 'Strike Type',
-    spotPercent: 0,
-    targetPremium: 0,
-    lowerPremium: 0,
-    upperPremium: 0,
-    straddleMultiplier: 1,
-    expiry: 'CURRENT_WEEK',
-    expiry_type: 'CURRENT_WEEK',
-    lots: cfg.lots,
-    strike_distance: strikeN,
-    strike_offset: strikeN,
-    target: l.target,
-    target_unit: '%',
-    stop_loss: l.stopLoss,
-    sl_unit: '%',
-    spot_sl: 0, spot_sl_unit: 'Pts', spot_target: 0, spot_target_unit: 'Pts',
-    lock_trigger: 0, lock_profit: 0, lock_trail_x: 0, lock_trail_y: 0, lock_unit: 'Pts',
-    sl_to_cost_trigger: 0, sl_to_cost_unit: 'Pts',
-    trail_sl: { x: 0, y: 0, unit_x: 'Pts', unit_y: 'Pts' },
-    sl_reentry_count: l.slReentry,
-    sl_reexecute: 0,
-    target_reexecute: l.tgtReexecute,
-    target_reentry: 0,
-    wait_for_candle_close: false,
-    wait_and_trade: false,
-    cost_to_cost: false,
-    move_to_stoploss: false,
-    sl_on_close: false,
-    no_profit_exit_time: '',
-    no_profit_min: 0,
-    no_profit_unit: 'Pts',
-    move_other_to_cost: false,
-    exit_after_minutes: 0,
-    phase_risk: [],
-    leg_mtm_sl: 0,
-    leg_mtm_sl_unit: 'Rs',
-    condition: '',
-    trigger_condition: '',
-    is_recurring: false,
-    cutoff_time: '15:00',
-    entry_on_open: false,
-  };
-}
-
-// eslint-disable-next-line no-unused-vars
-function buildPayload(s, cfg) {
-  return {
-    user_id: cfg.uid || 'guest_123',
-    data_source: 's3',
-    fyers_access_token: null,
-    strategy_text: 'Bulk check ' + s.name,
-    day_filters: { weekdays: cfg.weekdays.slice(), dtes: cfg.dtes.slice() },
-    slippage: slipFor(s, cfg),
-    is_dynamic: false,
-    timeframe: cfg.timeframe,
-    instrument_settings: {
-      ticker: 'SENSEX',
-      timeframe: cfg.timeframe,
-      underlyingFrom: cfg.defaults.underlyingFrom || 'Spot',
-      qty: cfg.defaults.qty || 1,
-      transactionType: cfg.defaults.transactionType || 'Intraday',
-    },
-    date_settings: { fromDate: cfg.fromDate, toDate: cfg.toDate },
-    entry_settings: {
-      strategyType: cfg.defaults.strategyType || 'Time Based',
-      timeframe: cfg.timeframe,
-      entryTime: s.entry,
-      exitTime: s.exit,
-    },
-    risk_management: {
-      trailMoveX: 0,
-      trailPointY: 0,
-      time_loop_limit: 1,
-      overall_strategy_target: s.mtmTP > 0 ? s.mtmTP : null,
-      overall_strategy_target_unit: 'Rs',
-      overall_strategy_sl: s.mtmSL > 0 ? s.mtmSL : null,
-      overall_strategy_sl_unit: 'Rs',
-      combined_premium_target: null,
-      combined_premium_target_unit: 'Pts',
-      combined_premium_sl: null,
-      combined_premium_sl_unit: 'Pts',
-      overall_lock_trigger: 0, overall_lock_profit: 0, overall_lock_trail_x: 0, overall_lock_trail_y: 0,
-      overall_lock_unit: 'Rs',
-      overall_intrabar: false,
-      combined_lock_trigger: 0, combined_lock_profit: 0, combined_lock_trail_x: 0, combined_lock_trail_y: 0,
-      combined_trail_x: 0, combined_trail_y: 0,
-      combined_lock_unit: 'Pts',
-    },
-    indicators: [],
-    legs: s.legs.map((l, i) => buildLeg(l, s, cfg, i)),
-  };
-}
-
-// [bulk_ai v1] Each strategy is read by the SAME AI endpoint as "Describe your strategy" (/parse_strategy),
-// then turned into the run payload exactly like the main screen (handleParsedDataSuccess + runBacktest).
-const AI_STEP = { NIFTY: 50, FINNIFTY: 50, BANKNIFTY: 100, BANKEX: 100, SENSEX: 100, MIDCPNIFTY: 25 };
-const AI_CRITERIA = ['Strike Type', '% of Spot', 'Closest Premium', 'Premium Range', 'Straddle Width'];
-const aiCriteria = (c) => {
-  const t = String(c || '').trim();
-  return AI_CRITERIA.find((x) => x.toLowerCase() === t.toLowerCase()) || 'Strike Type';
-};
-const aiFilled = (v) => {
-  if (v === null || v === undefined) return false;
-  const t = String(v).trim();
-  if (t === '') return false;
-  const n = parseFloat(t);
-  if (!isNaN(n)) return n !== 0;
-  return true;
-};
-const aiToNum = (v) => {
-  if (typeof v !== 'string') return v;
-  const n = parseFloat(v);
-  return isNaN(n) ? v : n;
-};
-const aiValUnit = (rawValue, rawUnit, defUnit) => {
-  let value = rawValue ?? '';
-  let unit = rawUnit || '';
-  if (typeof value === 'string') {
-    const lower = value.toLowerCase();
-    if (lower.includes('%')) unit = '%';
-    else if (lower.includes('pt') || lower.includes('point')) unit = 'Pts';
-    else if (lower.includes('rs') || lower.includes('rupee') || lower.includes('\u20b9')) unit = 'Rs';
-    value = aiToNum(value);
-  }
-  return { value, unit: unit || defUnit };
-};
-const aiUnitOf = (val, d) => {
-  if (val === null || val === undefined || val === '') return d;
-  const t = String(val).toLowerCase();
-  if (t.includes('%') || t.includes('percent')) return '%';
-  if (t.includes('rs') || t.includes('rupee') || t.includes('inr')) return 'Rs';
-  if (t.includes('pt') || t.includes('point')) return 'Pts';
-  return d;
-};
-const aiDigits = (val) => (val === null || val === undefined || val === '' ? '' : String(val).replace(/[^0-9.]/g, ''));
-const aiPos = (...vals) => { for (const v of vals) { const n = parseFloat(v); if (!isNaN(n) && n > 0) return String(n); } return ''; };
-
-// same unit fixing the Describe box does before handing data to the main screen
-function aiFixRisk(data, promptRaw) {
-  const P = String(promptRaw || '').toUpperCase();
-  const r = data.risk_management && typeof data.risk_management === 'object' ? data.risk_management : {};
-  data.risk_management = r;
-  const cT = aiValUnit(
-    data.combinedPremiumTarget ?? data.combined_premium_target ?? r.combinedPremiumTarget ?? r.combined_premium_target ?? '',
-    data.combinedPremiumTargetUnit ?? data.combined_premium_target_unit ?? r.combinedPremiumTargetUnit ?? r.combined_premium_target_unit ?? '', '');
-  const cS = aiValUnit(
-    data.combinedPremiumSL ?? data.combined_premium_sl ?? r.combinedPremiumSL ?? r.combined_premium_sl ?? '',
-    data.combinedPremiumSLUnit ?? data.combined_premium_sl_unit ?? r.combinedPremiumSLUnit ?? r.combined_premium_sl_unit ?? '', '');
-  let cTU = cT.unit;
-  let cSU = cS.unit;
-  const hasPts = /\b(PT|PTS|POINT|POINTS)\b/.test(P);
-  const hasRs = /\b(RS|RUPEE|RUPEES)\b/.test(P);
-  const hasPct = /(%|\bPERCENT\b)/.test(P);
-  if (hasPts && !hasPct) {
-    if (aiFilled(cT.value)) cTU = 'Pts';
-    if (aiFilled(cS.value)) cSU = 'Pts';
-  } else if (hasRs && !hasPct) {
-    if (aiFilled(cT.value)) cTU = 'Rs';
-    if (aiFilled(cS.value)) cSU = 'Rs';
-  }
-  cTU = cTU || 'Pts';
-  cSU = cSU || 'Pts';
-  const oT = aiValUnit(
-    data.overallStrategyTarget ?? data.overall_strategy_target ?? data.overallTarget ?? data.overall_target ?? r.overallTarget ?? r.overallStrategyTarget ?? r.overall_strategy_target ?? r.overall_target ?? '',
-    data.overallStrategyTargetUnit ?? data.overall_strategy_target_unit ?? data.overallTargetUnit ?? data.overall_target_unit ?? r.overallTargetUnit ?? r.overallStrategyTargetUnit ?? r.overall_strategy_target_unit ?? r.overall_target_unit ?? '', 'Rs');
-  const oS = aiValUnit(
-    data.overallStrategySL ?? data.overall_strategy_sl ?? data.overallSL ?? data.overall_sl ?? r.overallSL ?? r.overallStrategySL ?? r.overall_strategy_sl ?? r.overall_sl ?? '',
-    data.overallStrategySLUnit ?? data.overall_strategy_sl_unit ?? data.overallSLUnit ?? data.overall_sl_unit ?? r.overallSLUnit ?? r.overallStrategySLUnit ?? r.overall_strategy_sl_unit ?? r.overall_sl_unit ?? '', 'Rs');
-  data.combinedPremiumTarget = cT.value; data.combined_premium_target = cT.value;
-  data.combinedPremiumTargetUnit = cTU; data.combined_premium_target_unit = cTU;
-  data.combinedPremiumSL = cS.value; data.combined_premium_sl = cS.value;
-  data.combinedPremiumSLUnit = cSU; data.combined_premium_sl_unit = cSU;
-  r.overallTarget = oT.value; r.overallTargetUnit = oT.unit;
-  r.overallSL = oS.value; r.overallSLUnit = oS.unit;
-}
-
-function aiIndicators(list) {
-  if (!Array.isArray(list)) return [];
-  return list.map((ind) => {
-    let str = '';
-    if (ind.settings) str = typeof ind.settings === 'object' ? JSON.stringify(ind.settings).replace(/["{}]/g, '').replace(/:/g, ': ') : ind.settings;
-    else {
-      const rest = { ...ind };
-      delete rest.name; delete rest.indicator;
-      str = Object.entries(rest).map(([k, v]) => k + ': ' + v).join(', ');
-    }
-    const parsed = {};
-    if (typeof str === 'string' && str.trim() !== '') {
-      str.split(',').forEach((pair) => {
-        const [key, val] = pair.split(':').map((x) => x.trim());
-        if (key && val !== undefined && val !== '') {
-          const kl = key.toLowerCase();
-          let fv = val;
-          if (['period', 'window', 'fast', 'slow', 'signal', 'length'].some((k) => kl.includes(k))) fv = parseInt(val, 10);
-          else if (['multiplier', 'std', 'deviation'].some((k) => kl.includes(k))) fv = parseFloat(val);
-          else if (!isNaN(val)) fv = Number(val);
-          parsed[key] = fv;
-        }
-      });
-    }
-    return { name: ind.name || ind.indicator || 'Unknown', settings: Object.keys(parsed).length > 0 ? parsed : str };
-  });
-}
-
-function aiLeg(leg, idx, s, cfg, c) {
-  let rawSl = leg.stopLoss ?? leg.stop_loss ?? '';
-  let slU = leg.slUnit || leg.sl_unit || leg.stopLossUnit || leg.stop_loss_unit || '';
-  if (typeof rawSl === 'string') {
-    const t = rawSl.toLowerCase();
-    if (t.includes('pt') || t.includes('point')) slU = 'Pts'; else if (rawSl.includes('%')) slU = '%';
-    rawSl = parseFloat(rawSl) || '';
-  }
-  let rawTg = leg.target ?? '';
-  let tgU = leg.targetUnit || leg.target_unit || '';
-  if (typeof rawTg === 'string') {
-    const t = rawTg.toLowerCase();
-    if (t.includes('pt') || t.includes('point')) tgU = 'Pts'; else if (rawTg.includes('%')) tgU = '%';
-    rawTg = parseFloat(rawTg) || '';
-  }
-  const tr = leg.trail_sl || {};
-  let tX = leg.trailX ?? leg.trailMoveX ?? tr.x ?? tr.trailMoveX ?? leg.trail_x ?? leg.trailMove ?? leg.trail_move ?? leg.move ?? leg.trail_points ?? c.gX ?? '';
-  let tUX = leg.trailUnitX ?? leg.trail_unit_x ?? leg.trailUnit ?? '';
-  if (typeof tX === 'string') {
-    if (tX.includes('%')) tUX = '%'; else if (tX.toLowerCase().includes('pt') || tX.toLowerCase().includes('point')) tUX = 'Pts';
-    tX = parseFloat(tX) || '';
-  }
-  let tY = leg.trailY ?? leg.trailMoveY ?? leg.trailPointY ?? tr.y ?? tr.trailMoveY ?? tr.trailPointY ?? leg.trail_y ?? leg.stopLossMove ?? leg.stop_loss_move ?? leg.slMove ?? leg.sl_move ?? c.gY ?? '';
-  let tUY = leg.trailUnitY ?? leg.trail_unit_y ?? leg.trailUnit ?? '';
-  if (typeof tY === 'string') {
-    if (tY.includes('%')) tUY = '%'; else if (tY.toLowerCase().includes('pt') || tY.toLowerCase().includes('point')) tUY = 'Pts';
-    tY = parseFloat(tY) || '';
-  }
-  const seg = leg.segment || c.inst.underlyingFrom || c.inst.segment || '';
-  const opt = String(seg).toUpperCase() === 'OPTIONS';
-  let exp = leg.expiryType || leg.expiry_type || leg.expiry || '';
-  if (exp) {
-    const e = exp.toString().toUpperCase();
-    if (e.includes('NEXT') || e.includes('MONTH') || e.includes('FAR')) exp = 'NEXT_WEEK';
-    else if (e.includes('CURRENT')) exp = 'CURRENT_WEEK';
-  }
-  const tk = c.finalTicker || leg.ticker || leg.asset || '';
-  const step = AI_STEP[c.finalTicker || leg.ticker || leg.asset || 'NIFTY'] || 50;
-  const crit = opt ? aiCriteria(leg.strikeCriteria || leg.strike_criteria) : '';
-  let dist = leg.distance !== undefined ? leg.distance : (leg.strikeDistance !== undefined ? leg.strikeDistance : (leg.strike_distance !== undefined ? leg.strike_distance : ''));
-  if ((leg.strike_offset || leg.strikeOffset) && (dist === '' || dist === null)) dist = Math.max(1, Math.round(Math.abs(leg.strike_offset || leg.strikeOffset) / step));
-  else if (dist !== '' && dist > 30) dist = Math.max(1, Math.round(dist / step));
-  const distN = opt ? (parseInt(dist, 10) || 0) : 0;
-  const cond = leg.condition || leg.trigger_condition || '';
-  const eT = leg.entryTime || leg.entry_time || c.entry.entryTime || '';
-  const n0 = (v) => Number(v) || 0;
-  const reTgtExec = leg.target_reexecute ?? leg.targetReexecute ?? 0;
-  const reTgtEnt = leg.target_reentry ?? leg.targetReentry ?? 0;
-  return {
-    id: Date.now() + idx + s.no * 1000,
-    ticker: tk || c.finalTicker,
-    timeframe: leg.timeframe || c.inst.timeframe || '',
-    entry_time: String(eT).toLowerCase() === 'dynamic' ? 'dynamic' : eT,
-    exit_time: leg.exitTime || leg.exit_time || c.entry.exitTime || '',
-    segment: seg,
-    position: String(leg.position || leg.action || '').toUpperCase(),
-    option_type: opt ? String(leg.optionType || leg.option_type || '').toUpperCase() : '',
-    strike_type: opt ? String(leg.strikeType || leg.strike_type || (crit === '% of Spot' || crit === 'Straddle Width' ? 'OTM' : '')).toUpperCase() : '',
-    strike_criteria: opt ? (crit || 'Strike Type') : '',
-    strikeCriteria: opt ? (crit || 'Strike Type') : '',
-    spotPercent: n0(opt ? (leg.spotPercent ?? leg.spot_percent ?? '') : ''),
-    targetPremium: n0(opt ? (leg.targetPremium || leg.target_premium || leg.premium || '') : ''),
-    lowerPremium: n0(opt ? (leg.lowerPremium || leg.lower_premium || '') : ''),
-    upperPremium: n0(opt ? (leg.upperPremium || leg.upper_premium || '') : ''),
-    straddleMultiplier: Number(opt ? (leg.straddleMultiplier ?? leg.straddle_multiplier ?? 1) : '') || 1,
-    expiry: opt ? exp : '',
-    expiry_type: opt ? exp : '',
-    lots: cfg.lots ? cfg.lots : (parseInt(leg.lots, 10) || 1),
-    strike_distance: distN,
-    strike_offset: distN,
-    target: c.hasCombined ? 0 : (rawTg || 0),
-    target_unit: tgU || '%',
-    stop_loss: c.hasCombined ? 0 : (rawSl || 0),
-    sl_unit: slU || '%',
-    spot_sl: n0(leg.spotSL ?? leg.spot_sl ?? leg.spotSl ?? 0),
-    spot_sl_unit: leg.spotSLUnit || leg.spot_sl_unit || 'Pts',
-    spot_target: n0(leg.spotTarget ?? leg.spot_target ?? 0),
-    spot_target_unit: leg.spotTargetUnit || leg.spot_target_unit || 'Pts',
-    lock_trigger: n0(leg.lockTrigger ?? leg.lock_trigger),
-    lock_profit: n0(leg.lockProfit ?? leg.lock_profit),
-    lock_trail_x: n0(leg.lockTrailX ?? leg.lock_trail_x),
-    lock_trail_y: n0(leg.lockTrailY ?? leg.lock_trail_y),
-    lock_unit: leg.lockUnit || leg.lock_unit || 'Pts',
-    sl_to_cost_trigger: n0(leg.slToCostTrigger ?? leg.sl_to_cost_trigger),
-    sl_to_cost_unit: leg.slToCostUnit || leg.sl_to_cost_unit || 'Pts',
-    trail_sl: { x: tX || 0, y: tY || 0, unit_x: tUX || 'Pts', unit_y: tUY || 'Pts' },
-    sl_reentry_count: parseInt(leg.sl_reentry_count ?? leg.sl_reentry ?? leg.slReentry ?? 0, 10) || 0,
-    sl_reexecute: parseInt(leg.sl_reexecute ?? leg.sl_reexecute_count ?? leg.slReexecute ?? 0, 10) || 0,
-    target_reexecute: parseInt(reTgtExec || 0, 10) || 0,
-    target_reentry: parseInt(reTgtExec ? 0 : (reTgtEnt || 0), 10) || 0,
-    wait_for_candle_close: leg.wait_for_candle_close || leg.waitForCandleClose || false,
-    wait_and_trade: leg.wait_and_trade || leg.waitAndTrade || false,
-    cost_to_cost: leg.cost_to_cost || leg.costToCost || false,
-    move_to_stoploss: leg.move_to_stoploss || leg.moveToStoploss || false,
-    sl_on_close: !!(leg.slOnClose ?? leg.sl_on_close ?? false),
-    no_profit_exit_time: leg.noProfitExitTime ?? leg.no_profit_exit_time ?? '',
-    no_profit_min: n0(leg.noProfitMin ?? leg.no_profit_min ?? 0),
-    no_profit_unit: leg.noProfitUnit || leg.no_profit_unit || 'Pts',
-    move_other_to_cost: !!(leg.moveOtherToCost ?? leg.move_other_to_cost ?? false),
-    exit_after_minutes: n0(leg.exit_after_minutes ?? leg.exitAfterMinutes),
-    phase_risk: Array.isArray(leg.phase_risk) ? leg.phase_risk : (Array.isArray(leg.phaseRisk) ? leg.phaseRisk : []),
-    leg_mtm_sl: n0(leg.leg_mtm_sl ?? leg.legMtmSl),
-    leg_mtm_sl_unit: leg.leg_mtm_sl_unit || 'Rs',
-    condition: cond,
-    trigger_condition: leg.trigger_condition || leg.condition || '',
-    is_recurring: leg.is_recurring !== undefined ? leg.is_recurring : Boolean(cond),
-    cutoff_time: leg.cutoff_time || '15:00',
-    entry_on_open: leg.entry_on_open !== undefined ? leg.entry_on_open : Boolean(cond),
-  };
-}
-
-async function aiParse(text) {
-  const r = await fetch(API + '/parse_strategy', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ prompt: text }) });
-  let j = null;
-  try { j = await r.json(); } catch (e) { j = null; }
-  if (!r.ok) throw new Error((j && (j.detail || j.error)) || 'AI parse failed (' + r.status + ')');
-  return j || {};
-}
-
-async function buildPayloadAI(s, cfg) {
-  let data = await aiParse(s.raw);
-  if (data.status !== 'success') {
-    // period missing is the usual reason: give the Step 2 dates and try once more
-    data = await aiParse(s.raw + '\nBacktest period: from ' + cfg.fromDate + ' to ' + cfg.toDate);
-  }
-  if (data.status !== 'success') throw new Error('AI needs more info: ' + String(data.message || 'unknown').replace(/\s+/g, ' ').slice(0, 300));
-  if (!Array.isArray(data.legs) || !data.legs.length) throw new Error('AI returned no legs');
-  aiFixRisk(data, s.raw);
-
-  const P = String(s.raw).toUpperCase();
-  let ext = '';
-  if (P.includes('MIDCPNIFTY') || P.includes('MIDCAP')) ext = 'MIDCPNIFTY';
-  else if (P.includes('FINNIFTY') || P.includes('FIN NIFTY')) ext = 'FINNIFTY';
-  else if (P.includes('BANKNIFTY') || P.includes('BANK NIFTY')) ext = 'BANKNIFTY';
-  else if (P.includes('BANKEX')) ext = 'BANKEX';
-  else if (P.includes('SENSEX')) ext = 'SENSEX';
-  else if (P.includes('NIFTY')) ext = 'NIFTY';
-
-  const inst = data.instrument_settings || {};
-  const entry = data.entry_settings || {};
-  const risk = data.risk_management || {};
-  const dates = data.date_settings || {};
-  const finalTicker = ext || inst.ticker || '';
-  const isDyn = !!(data.is_dynamic || entry.is_dynamic || (entry.strategyType && String(entry.strategyType).toLowerCase() === 'dynamic') || (entry.entryTime && String(entry.entryTime).toLowerCase() === 'dynamic') || data.strategy_function);
-  const loop = isDyn || String(entry.entryTime || '').toLowerCase() === 'dynamic' || String(entry.strategyType || '').toLowerCase() === 'dynamic';
-
-  const gX = risk.trailMoveX ?? risk.trail_x ?? risk.trailX ?? data.trailMoveX ?? data.trailX ?? data.trail_x ?? '';
-  const gY = risk.trailPointY ?? risk.trailMoveY ?? risk.trail_y ?? risk.trailY ?? data.trailMoveY ?? data.trailPointY ?? data.trailY ?? data.trail_y ?? '';
-  const tll = risk.timeLoopLimit ?? risk.time_loop_limit ?? data.timeLoopLimit ?? data.time_loop_limit ?? 1;
-
-  const rawOT = risk.overallTarget ?? risk.overallStrategyTarget ?? risk.overall_strategy_target ?? risk.overall_target ?? data.overallTarget ?? data.overallStrategyTarget ?? data.overall_strategy_target ?? data.overall_target ?? '';
-  const rawOS = risk.overallSL ?? risk.overallStrategySL ?? risk.overall_strategy_sl ?? risk.overall_sl ?? data.overallSL ?? data.overallStrategySL ?? data.overall_strategy_sl ?? data.overall_sl ?? '';
-  const rawCT = data.combinedPremiumTarget ?? data.combined_premium_target ?? risk.combinedPremiumTarget ?? risk.combined_premium_target ?? risk.combinedTarget ?? data.combinedTarget ?? risk.combined_target ?? data.combined_target ?? '';
-  const rawCS = data.combinedPremiumSL ?? data.combined_premium_sl ?? risk.combinedPremiumSL ?? risk.combined_premium_sl ?? risk.combinedSL ?? data.combinedSL ?? risk.combined_sl ?? data.combined_sl ?? risk.combinedPremiumStopLoss ?? risk.combined_premium_stop_loss ?? risk.combinedStopLoss ?? risk.combined_stop_loss ?? data.combinedStopLoss ?? data.combined_stop_loss ?? '';
-  const oTU = risk.overallTargetUnit ?? risk.overallStrategyTargetUnit ?? risk.overall_strategy_target_unit ?? risk.overall_target_unit ?? aiUnitOf(rawOT, 'Rs');
-  const oSU = risk.overallSLUnit ?? risk.overallStrategySLUnit ?? risk.overall_strategy_sl_unit ?? risk.overall_sl_unit ?? aiUnitOf(rawOS, 'Rs');
-  const cTU = data.combinedPremiumTargetUnit || data.combined_premium_target_unit || risk.combinedPremiumTargetUnit || risk.combined_premium_target_unit || aiUnitOf(rawCT, 'Pts');
-  const cSU = data.combinedPremiumSLUnit || data.combined_premium_sl_unit || risk.combinedPremiumSLUnit || risk.combined_premium_sl_unit || aiUnitOf(rawCS, 'Pts');
-  const vCT = aiDigits(rawCT);
-  const vCS = aiDigits(rawCS);
-  const hasCombined = (vCT !== '' && parseFloat(vCT) > 0) || (vCS !== '' && parseFloat(vCS) > 0);
-  const cOT = aiDigits(rawOT);
-  const cOS = aiDigits(rawOS);
-  const vOT = parseFloat(cOT) > 0 ? cOT : '';
-  const vOS = parseFloat(cOS) > 0 ? cOS : '';
-
-  const c = { finalTicker, inst, entry, gX, gY, hasCombined };
-  const legs = data.legs.map((l, i) => aiLeg(l, i, s, cfg, c));
-
-  const sl = Number(data.slippage);
-  const aiSlip = data.slippage !== null && data.slippage !== undefined && data.slippage !== '' && !isNaN(sl) && sl > 0 ? sl : null;
-  const slip = cfg.slippage !== '' && cfg.slippage !== null && cfg.slippage !== undefined ? Number(cfg.slippage) : aiSlip;
-  const useAiDates = !!(dates.fromDate && dates.toDate);
-  const fromD = useAiDates ? dates.fromDate : cfg.fromDate;
-  const toD = useAiDates ? dates.toDate : cfg.toDate;
-  const tf = inst.timeframe || '';
-  const rxU = (v, d) => aiUnitOf(v, d);
-
-  const payload = {
-    user_id: cfg.uid || 'guest_123',
-    data_source: 's3',
-    fyers_access_token: null,
-    strategy_text: s.raw,
-    day_filters: { weekdays: cfg.weekdays.slice(), dtes: cfg.dtes.slice() },
-    slippage: slip,
-    is_dynamic: loop,
-    timeframe: tf,
-    instrument_settings: { ticker: finalTicker, timeframe: tf, underlyingFrom: inst.underlyingFrom || inst.segment || '', qty: inst.qty !== undefined ? inst.qty : '', transactionType: inst.transactionType || '' },
-    date_settings: { fromDate: fromD, toDate: toD },
-    entry_settings: { strategyType: entry.strategyType || '', timeframe: tf, entryTime: entry.entryTime || '', exitTime: entry.exitTime || '' },
-    risk_management: {
-      trailMoveX: gX,
-      trailPointY: gY,
-      time_loop_limit: tll ? Number(tll) : 1,
-      overall_strategy_target: vOT ? parseFloat(vOT) : null,
-      overall_strategy_target_unit: oTU,
-      overall_strategy_sl: vOS ? parseFloat(vOS) : null,
-      overall_strategy_sl_unit: oSU,
-      combined_premium_target: vCT ? parseFloat(vCT) : null,
-      combined_premium_target_unit: cTU,
-      combined_premium_sl: vCS ? parseFloat(vCS) : null,
-      combined_premium_sl_unit: cSU,
-      overall_lock_trigger: parseFloat(aiPos(risk.overallLockTrigger, risk.overall_lock_trigger)) || 0,
-      overall_lock_profit: parseFloat(aiPos(risk.overallLockProfit, risk.overall_lock_profit)) || 0,
-      overall_lock_trail_x: parseFloat(aiPos(risk.overallLockTrailX, risk.overall_lock_trail_x)) || 0,
-      overall_lock_trail_y: parseFloat(aiPos(risk.overallLockTrailY, risk.overall_lock_trail_y)) || 0,
-      overall_lock_unit: rxU(risk.overallLockUnit ?? risk.overall_lock_unit, 'Rs'),
-      overall_intrabar: !!(risk.overallIntrabar ?? risk.overall_intrabar ?? false),
-      combined_lock_trigger: parseFloat(aiPos(risk.combinedLockTrigger, risk.combined_lock_trigger)) || 0,
-      combined_lock_profit: parseFloat(aiPos(risk.combinedLockProfit, risk.combined_lock_profit)) || 0,
-      combined_lock_trail_x: parseFloat(aiPos(risk.combinedLockTrailX, risk.combined_lock_trail_x)) || 0,
-      combined_lock_trail_y: parseFloat(aiPos(risk.combinedLockTrailY, risk.combined_lock_trail_y)) || 0,
-      combined_trail_x: parseFloat(aiPos(risk.combinedTrailX, risk.combined_trail_x)) || 0,
-      combined_trail_y: parseFloat(aiPos(risk.combinedTrailY, risk.combined_trail_y)) || 0,
-      combined_lock_unit: rxU(risk.combinedLockUnit ?? risk.combined_lock_unit, 'Pts'),
-    },
-    indicators: aiIndicators(data.indicators),
-    legs,
-  };
-  const used = fromD + ' to ' + toD + (useAiDates ? ' (dates from AI)' : ' (Step 2 dates)') + ' | ' + (legs[0].timeframe || '-') + ' | lots ' + (cfg.lots || 'from strategy') + ' | slippage ' + (slip ? slip + '%' : 'none') + ' | days ' + (cfg.weekdays.length ? cfg.weekdays.join(',') : 'all') + ' | DTE ' + (cfg.dtes.length ? cfg.dtes.join(',') : 'all') + ' | AI parsed';
-  return { payload, used };
+function describeCfg(cfg, ai) {
+  const slip = cfg.slippage !== '' ? Number(cfg.slippage) : (ai && ai.slip !== '' && ai.slip !== undefined ? Number(ai.slip) : 0);
+  return cfg.fromDate + ' to ' + cfg.toDate + ' | timeframe ' + (cfg.timeframe === 'auto' ? 'from AI' : cfg.timeframe) + ' | slippage ' + (slip ? slip + '%' : 'none') + ' | days ' + (cfg.weekdays.length ? cfg.weekdays.join(',') : 'all') + ' | DTE ' + (cfg.dtes.length ? cfg.dtes.join(',') : 'all');
 }
 
 // saves one finished backtest into the user's Portfolio, same format the Portfolio screen uses
@@ -637,12 +190,9 @@ async function saveToPortfolio(uid, s, data, folderId) {
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-async function runOne(s, cfg, onProgress, cancelRef, onResult, onInfo) {
-  onProgress(0, 'AI is reading the strategy');
-  const built = await buildPayloadAI(s, cfg);
-  if (cancelRef.current) throw new Error('Cancelled');
-  if (onInfo) onInfo(built.used);
-  const body = JSON.stringify(built.payload);
+// payload is built by bulkPipeline.prepareRun (same as the normal screen)
+async function runOne(payload, onProgress, cancelRef, onResult) {
+  const body = JSON.stringify(payload);
   const opts = { method: 'POST', headers: { 'Content-Type': 'application/json' }, body };
   const start = await fetch(API + '/run_strategy_async', opts);
 
@@ -795,7 +345,7 @@ async function readAnyFile(file) {
 }
 
 /* ---------- small helpers ---------- */
-const inr = (v) => (v === null || v === undefined ? '-' : Number(v).toLocaleString('en-IN'));
+const inr = (v) => (v === null || v === undefined || v === '' ? '-' : Number(v).toLocaleString('en-IN'));
 const pnlColor = (v) => (v > 0 ? 'text-emerald-700' : v < 0 ? 'text-rose-700' : 'text-slate-600');
 const q = (v) => '"' + String(v === null || v === undefined ? '' : v).replace(/"/g, '""') + '"';
 const fmtEta = (sec) => (sec === null || sec === undefined ? '-' : sec >= 3600 ? Math.floor(sec / 3600) + 'h ' + Math.round((sec % 3600) / 60) + 'm' : sec >= 60 ? Math.round(sec / 60) + ' min' : sec + ' s');
@@ -820,10 +370,9 @@ const statusOf = (s, r) => {
   if (st === 'edited') return 'Edited';
   return st;
 };
-const GROUPS = { ready: ['Ready', 'Edited'], active: ['Queued', 'Running'], done: ['Done'], failed: ['Failed', 'Stopped'], fix: ['Needs fix'] };
+const GROUPS = { ready: ['Ready', 'Edited'], active: ['Queued', 'Running'], done: ['Done'], failed: ['Failed', 'Stopped'] };
 const BADGE = {
   Ready: 'bg-slate-50 text-slate-600 border-slate-200',
-  'Needs fix': 'bg-amber-50 text-amber-700 border-amber-200',
   Queued: 'bg-sky-50 text-sky-700 border-sky-200',
   Running: 'bg-indigo-50 text-indigo-700 border-indigo-200',
   Done: 'bg-emerald-50 text-emerald-700 border-emerald-200',
@@ -831,18 +380,27 @@ const BADGE = {
   Stopped: 'bg-slate-100 text-slate-600 border-slate-300',
   Edited: 'bg-violet-50 text-violet-700 border-violet-200',
 };
+
+// before a run: quick preview from the text. after a run (or "Check AI reading"): what the AI really read
+const fieldsOf = (s, r) => {
+  const ai = r && r.ai;
+  if (ai) return { entry: ai.entry || '-', exit: ai.exit || '-', legsTxt: ai.legs.join(' + '), legCount: ai.legs.length, mtmSL: ai.mtmSL ? Number(ai.mtmSL) : 0 };
+  return { entry: s.entry || '-', exit: s.exit || '-', legsTxt: s.legs.map((l) => l.label).join(' + '), legCount: s.legs.length, mtmSL: s.mtmSL || 0 };
+};
+
 const sortVal = (s, r, key) => {
   const x = (r && r.res) || {};
+  const f = fieldsOf(s, r);
   if (key === 'no') return s.no;
-  if (key === 'entry') return s.entry;
-  if (key === 'exit') return s.exit;
-  if (key === 'legs') return s.legs.length;
-  if (key === 'mtmSL') return s.mtmSL;
+  if (key === 'entry') return f.entry;
+  if (key === 'exit') return f.exit;
+  if (key === 'legs') return f.legCount;
+  if (key === 'mtmSL') return f.mtmSL;
   if (key === 'status') return statusOf(s, r);
   const v = x[key];
   return v === null || v === undefined ? -Infinity : v;
 };
-const isOk = (s) => !!(s && s.raw && s.raw.trim());
+const isOk = (s) => !!s.raw && s.raw.length > 10;
 
 const COLS = [
   ['no', '#'], ['entry', 'Entry'], ['exit', 'Exit'], ['legs', 'Legs'], ['mtmSL', 'MTM SL'],
@@ -873,9 +431,8 @@ const Stat = ({ label, value, cls }) => (
   </div>
 );
 
-export default function BulkStrategyRunner({ user, isSubscribed, userCredits, defaults }) {
+export default function BulkStrategyRunner({ user, isSubscribed, userCredits }) {
   const init = useRef(loadSettings()).current;
-  const d = defaults || {};
   const uid = user && user.uid;
 
   const [open, setOpen] = useState(false);
@@ -896,12 +453,11 @@ export default function BulkStrategyRunner({ user, isSubscribed, userCredits, de
   const [count, setCount] = useState(10);
   const [fromDate, setFromDate] = useState(init.fromDate || '2026-11-01');
   const [toDate, setToDate] = useState(init.toDate || '2026-11-27');
-  const [timeframe, setTimeframe] = useState(init.timeframe || '1m');
+  const [timeframe, setTimeframe] = useState(init.timeframe || 'auto');
   const [conc, setConc] = useState(init.conc || 2);
   const [slippage, setSlippage] = useState(init.slippage || '');
   const [weekdays, setWeekdays] = useState(Array.isArray(init.weekdays) ? init.weekdays : []);
   const [dtes, setDtes] = useState(Array.isArray(init.dtes) ? init.dtes : []);
-  const [lots, setLots] = useState('');
   const [saveP, setSaveP] = useState(false);
   const [folders, setFolders] = useState([]);
   const [folderSel, setFolderSel] = useState('');
@@ -909,6 +465,7 @@ export default function BulkStrategyRunner({ user, isSubscribed, userCredits, de
   const [notice, setNotice] = useState(null);
   const [detailNo, setDetailNo] = useState(null);
   const [draft, setDraft] = useState('');
+  const [checkBusy, setCheckBusy] = useState(false);
   const cancelRef = useRef(false);
   const lastPct = useRef({});
   const startedAt = useRef(0);
@@ -919,8 +476,8 @@ export default function BulkStrategyRunner({ user, isSubscribed, userCredits, de
 
   // remember the run settings
   useEffect(() => {
-    try { localStorage.setItem(SETTINGS_KEY, JSON.stringify({ fromDate, toDate, timeframe, conc, slippage, weekdays, dtes, lots })); } catch (e) { /* ignore */ }
-  }, [fromDate, toDate, timeframe, conc, slippage, weekdays, dtes, lots]);
+    try { localStorage.setItem(SETTINGS_KEY, JSON.stringify({ fromDate, toDate, timeframe, conc, slippage, weekdays, dtes })); } catch (e) { /* ignore */ }
+  }, [fromDate, toDate, timeframe, conc, slippage, weekdays, dtes]);
 
   // lock the page behind the panel
   useEffect(() => {
@@ -974,8 +531,6 @@ export default function BulkStrategyRunner({ user, isSubscribed, userCredits, de
   }, [detailNo]);
 
   const detected = useMemo(() => (text.match(/Entry Rule:/gi) || []).length, [text]);
-  const fixList = useMemo(() => parsed.filter(() => false), [parsed]);
-  const okCount = parsed.length - fixList.length;
 
   const stats = useMemo(() => {
     const c = { done: 0, error: 0, active: 0, stopped: 0, bestNo: null, bestPnl: -Infinity, worstNo: null, worstPnl: Infinity };
@@ -1010,9 +565,10 @@ export default function BulkStrategyRunner({ user, isSubscribed, userCredits, de
   const view = useMemo(() => {
     const qq = search.trim().toLowerCase();
     const list = parsed.filter((s) => {
-      const lab = statusOf(s, rows[s.no]);
+      const r = rows[s.no];
+      const lab = statusOf(s, r);
       if (statusF !== 'all' && (GROUPS[statusF] || []).indexOf(lab) < 0) return false;
-      if (qq && (String(s.no) + ' ' + s.name).toLowerCase().indexOf(qq) < 0) return false;
+      if (qq && (String(s.no) + ' ' + fieldsOf(s, r).legsTxt).toLowerCase().indexOf(qq) < 0) return false;
       return true;
     });
     return list.sort((a, b) => {
@@ -1029,7 +585,6 @@ export default function BulkStrategyRunner({ user, isSubscribed, userCredits, de
 
   const detail = detailNo !== null ? parsed.find((s) => s.no === detailNo) || null : null;
   const detailRow = detail ? rows[detail.no] || {} : {};
-  const draftParsed = useMemo(() => (detailNo !== null ? parseStrategies(draft) : []), [detailNo, draft]);
   const dIdx = detail ? view.findIndex((s) => s.no === detail.no) : -1;
   const prevS = dIdx > 0 ? view[dIdx - 1] : null;
   const nextS = dIdx >= 0 && dIdx < view.length - 1 ? view[dIdx + 1] : null;
@@ -1042,12 +597,12 @@ export default function BulkStrategyRunner({ user, isSubscribed, userCredits, de
     setRows({}); setSel(new Set()); setPage(0); setStatusF('all'); setSearch(''); setScope('all'); setDetailNo(null);
     if (!list.length) {
       setParsed([]);
-      flash('err', 'No "Entry Rule:" found, so nothing could be read. Each strategy must start with Entry Rule:');
+      flash('err', 'No "Entry Rule:" found, so nothing could be split. Each strategy must start with Entry Rule:');
       return;
     }
     const cut = list.length > MAX_STRATEGIES;
     setParsed(cut ? list.slice(0, MAX_STRATEGIES) : list);
-    flash(cut ? 'info' : 'ok', cut ? 'Found ' + list.length + ' strategies. Only the first ' + MAX_STRATEGIES + ' are kept.' : 'Read ' + list.length + ' strategies. Check the settings below and press Run.');
+    flash(cut ? 'info' : 'ok', cut ? 'Found ' + list.length + ' strategies. Only the first ' + MAX_STRATEGIES + ' are kept.' : 'Found ' + list.length + ' strategies. The AI reads each one when you press Run, same as Analyze on the normal screen.');
   };
 
   const handleFiles = async (fl) => {
@@ -1058,13 +613,12 @@ export default function BulkStrategyRunner({ user, isSubscribed, userCredits, de
     for (const f of files) {
       try { out.push(await readAnyFile(f)); } catch (e) { bad.push(f.name + ': ' + ((e && e.message) || e)); }
     }
-    if (bad.length) flash('err', 'Could not read: ' + bad.join(' | '));
     if (out.length) {
       const joined = out.join('\n\n');
       setText(joined);
       readText(joined);
-      if (bad.length) flash('err', 'Could not read: ' + bad.join(' | '));
     }
+    if (bad.length) flash('err', 'Could not read: ' + bad.join(' | '));
   };
 
   const clearAll = () => {
@@ -1129,7 +683,6 @@ export default function BulkStrategyRunner({ user, isSubscribed, userCredits, de
     if (!isSubscribed && userCredits <= 0) { flash('err', 'Insufficient credits and no active subscription. Please recharge first.'); return; }
     if (!fromDate || !toDate || fromDate > toDate) { flash('err', 'Check the dates: From must be on or before To.'); return; }
     if (slippage !== '' && (!Number.isFinite(Number(slippage)) || Number(slippage) < 0)) { flash('err', 'Slippage must be a number, 0 or more.'); return; }
-    const lotsN = String(lots).trim() === '' ? null : Math.max(1, Math.floor(Number(lots) || 1));
     if (saveP) {
       if (!uid) { flash('err', 'Please log in to save results to your Portfolio.'); return; }
       let used = 0;
@@ -1142,8 +695,8 @@ export default function BulkStrategyRunner({ user, isSubscribed, userCredits, de
     }
     const cost = isSubscribed ? 'no credit (subscribed)' : '1 credit';
     const ask = single
-      ? 'Re-test strategy #' + list[0].no + '? This uses ' + cost + '.'
-      : 'Run ' + list.length + ' strategies? This uses ' + cost + ' for the whole run. Keep this tab open until it finishes (you can close this panel, the run continues).';
+      ? 'Re-test strategy #' + list[0].no + '? The AI reads it again and runs it. This uses ' + cost + '.'
+      : 'Run ' + list.length + ' strategies? The AI reads each one first, same as Analyze on the normal screen. This uses ' + cost + ' for the whole run. Keep this tab open until it finishes (you can close this panel, the run continues).';
     if (!window.confirm(ask)) return;
     let folderId = '';
     if (saveP) {
@@ -1154,7 +707,7 @@ export default function BulkStrategyRunner({ user, isSubscribed, userCredits, de
       if (!done) { flash('err', 'Could not deduct the credit. Check your connection and try again.'); return; }
     }
 
-    const cfg = { uid, fromDate, toDate, timeframe, defaults: d, slippage, weekdays, dtes, lots: lotsN };
+    const cfg = { uid, fromDate, toDate, timeframe, slippage, weekdays, dtes };
     cancelRef.current = false;
     lastPct.current = {};
     startedAt.current = Date.now();
@@ -1163,7 +716,7 @@ export default function BulkStrategyRunner({ user, isSubscribed, userCredits, de
     setNotice(null);
     setRows((p) => {
       const n = { ...p };
-      list.forEach((s) => { n[s.no] = { status: 'queued', pct: 0, msg: '', err: '', saved: false, saveErr: '', used: describeCfg(cfg, s) }; });
+      list.forEach((s) => { n[s.no] = { status: 'queued', pct: 0, msg: '', err: '', saved: false, saveErr: '', used: '' }; });
       return n;
     });
     try { if (navigator.wakeLock) wakeRef.current = await navigator.wakeLock.request('screen'); } catch (e) { /* ignore */ }
@@ -1174,15 +727,18 @@ export default function BulkStrategyRunner({ user, isSubscribed, userCredits, de
     const worker = async () => {
       while (queue.length && !cancelRef.current) {
         const s = queue.shift();
-        setRow(s.no, { status: 'running', pct: 0 });
+        setRow(s.no, { status: 'running', pct: 0, stage: 'ai' });
         try {
+          const prep = await prepareRun(s.raw, cfg, cancelRef);
+          setRow(s.no, { stage: 'run', ai: prep.ai, used: describeCfg(cfg, prep.ai) });
+          const aiName = prep.ai.entry + '-' + prep.ai.exit + ' | ' + prep.ai.legs.join(' + ');
           const onRes = saveP ? async (data) => {
-            try { await saveToPortfolio(uid, s, data, folderId); setRow(s.no, { saved: true, saveErr: '' }); } catch (e) { setRow(s.no, { saveErr: (e && e.message) || 'save failed' }); }
+            try { await saveToPortfolio(uid, { ...s, name: aiName, raw: prep.prompt }, data, folderId); setRow(s.no, { saved: true, saveErr: '' }); } catch (e) { setRow(s.no, { saveErr: (e && e.message) || 'save failed' }); }
           } : null;
-          const r = await runOne(s, cfg, (pct, msg) => {
+          const r = await runOne(prep.payload, (pct, msg) => {
             const k = Math.floor(pct / 5);
             if (lastPct.current[s.no] !== k) { lastPct.current[s.no] = k; setRow(s.no, { pct, msg }); }
-          }, cancelRef, onRes, (u) => setRow(s.no, { used: u }));
+          }, cancelRef, onRes);
           setRow(s.no, { status: 'done', res: r, err: '' });
           okN += 1;
         } catch (e) {
@@ -1208,12 +764,17 @@ export default function BulkStrategyRunner({ user, isSubscribed, userCredits, de
     flash(errN ? 'info' : 'ok', (cancelRef.current ? 'Stopped. ' : 'Finished. ') + okN + ' done, ' + errN + ' failed.');
   };
 
+  // the edited text becomes the prompt that is sent to the AI (unchanged text keeps the old result)
   const applyEdit = (no, val) => {
-    const list = parseStrategies(val);
-    if (!list.length) { flash('err', 'The edited prompt has no "Entry Rule:" so it cannot be read.'); return null; }
-    if (list.length > 1) flash('info', 'The edit has ' + list.length + ' strategies. Only the first one is used here.');
+    const txt = String(val || '').trim();
+    if (!txt) { flash('err', 'The prompt is empty.'); return null; }
     const old = parsed.find((s) => s.no === no);
-    const ns = { ...list[0], no, orig: (old && (old.orig || old.raw)) || list[0].raw };
+    if (!old) return null;
+    if (txt === String(old.raw || '').trim()) return old;
+    const list = parseStrategies(txt);
+    if (list.length > 1) flash('info', 'The edit has ' + list.length + ' strategies. Only the first one is used here.');
+    const base = list[0] || old;
+    const ns = { ...base, no, raw: list.length > 1 ? list[0].raw : txt, orig: old.orig || old.raw, warn: [] };
     setParsed((p) => p.map((s) => (s.no === no ? ns : s)));
     setRows((p) => { const n = { ...p }; if (n[no]) n[no] = { status: 'edited' }; return n; });
     return ns;
@@ -1223,17 +784,33 @@ export default function BulkStrategyRunner({ user, isSubscribed, userCredits, de
     if (running) { flash('err', 'A run is in progress. Wait or press Stop first.'); return; }
     const ns = applyEdit(detailNo, draft);
     if (!ns) return;
-    if (!isOk(ns)) { flash('err', 'Fix this first: ' + (ns.warn.join(', ') || 'strategy incomplete')); return; }
     run([ns], true);
   };
 
+  // parse only: free, no backtest
+  const checkReading = async () => {
+    if (detailNo === null || checkBusy) return;
+    const no = detailNo;
+    const ns = applyEdit(no, draft);
+    if (!ns) return;
+    setCheckBusy(true);
+    try {
+      const ai = await previewReading(ns.raw);
+      setRow(no, { ai });
+    } catch (e) {
+      flash('err', 'AI check failed: ' + ((e && e.message) || e));
+    }
+    setCheckBusy(false);
+  };
+
   const downloadCsv = () => {
-    const head = ['No', 'Entry', 'Exit', 'Legs', 'MTM SL', 'MTM Target', 'Trades', 'P&L', 'After charges', 'Trade win %', 'Day win %', 'Max DD', 'Status', 'Error', 'Ran with'];
+    const head = ['No', 'Entry', 'Exit', 'Legs', 'MTM SL', 'Trades', 'P&L', 'After charges', 'Trade win %', 'Day win %', 'Max DD', 'Status', 'Error', 'Ran with'];
     const lines = [head.map(q).join(',')];
     view.forEach((s) => {
       const r = rows[s.no] || {};
       const x = r.res || {};
-      lines.push([s.no, s.entry, s.exit, s.legs.map((l) => l.label).join(' + '), s.mtmSL, s.mtmTP, x.trades, x.pnl, x.afterCharges, x.tradeWin, x.dayWin, x.maxDD, statusOf(s, r), r.err || '', r.used || ''].map(q).join(','));
+      const f = fieldsOf(s, r);
+      lines.push([s.no, f.entry, f.exit, f.legsTxt, f.mtmSL, x.trades, x.pnl, x.afterCharges, x.tradeWin, x.dayWin, x.maxDD, statusOf(s, r), r.err || '', r.used || ''].map(q).join(','));
     });
     const blob = new Blob(['\uFEFF' + lines.join('\n')], { type: 'text/csv;charset=utf-8' });
     const a = document.createElement('a');
@@ -1248,6 +825,7 @@ export default function BulkStrategyRunner({ user, isSubscribed, userCredits, de
   const pct = prog.total ? Math.round((prog.finished / prog.total) * 100) : 0;
   const chip = (on, tone) => 'px-2.5 py-0.5 text-[11px] font-semibold rounded-full border cursor-pointer disabled:cursor-not-allowed ' + (on ? tone : 'bg-white text-slate-500 border-slate-200 hover:border-slate-400');
   const noticeCls = notice ? (notice.type === 'err' ? 'bg-rose-50 border-rose-200 text-rose-700' : notice.type === 'ok' ? 'bg-emerald-50 border-emerald-200 text-emerald-700' : 'bg-sky-50 border-sky-200 text-sky-700') : '';
+  const aiLines = detailRow.ai && detailRow.ai.explanation ? String(detailRow.ai.explanation).split('\n').filter((l) => l.trim()).map((l) => l.replace(/^[\s*\-\d.]+\s*/, '')) : [];
 
   return (
     <>
@@ -1270,7 +848,7 @@ export default function BulkStrategyRunner({ user, isSubscribed, userCredits, de
               <div className="flex h-14 items-center gap-3 px-4 md:px-6">
                 <div className="leading-tight">
                   <div className="text-[16px] font-bold tracking-tight">Bulk Strategy Check</div>
-                  <div className="hidden text-[11px] text-slate-400 sm:block">Paste or upload up to {MAX_STRATEGIES} strategies, run them together, compare, edit and re-test</div>
+                  <div className="hidden text-[11px] text-slate-400 sm:block">Same AI reading and same run as the normal screen, for up to {MAX_STRATEGIES} strategies</div>
                 </div>
                 <div className="ml-auto flex items-center gap-2">
                   {running ? <span className="rounded-full bg-indigo-500/30 px-3 py-1 text-[11px] font-semibold text-indigo-100">Running {prog.finished}/{prog.total}</span> : null}
@@ -1321,32 +899,19 @@ export default function BulkStrategyRunner({ user, isSubscribed, userCredits, de
                 </div>
                 {parsed.length > 0 ? (
                   <div className="mt-3 rounded-lg border border-slate-200 bg-slate-50 p-3 text-[12px] text-slate-700">
-                    <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
-                      <span>Found <b>{parsed.length}</b> strategies</span>
-                      <span className="text-emerald-700"><b>{okCount}</b> ready</span>
-                      {fixList.length ? <span className="text-amber-700"><b>{fixList.length}</b> need a fix (skipped until fixed)</span> : null}
-                    </div>
-                    {fixList.length ? (
-                      <details className="mt-2">
-                        <summary className="cursor-pointer text-[12px] font-semibold text-amber-700">Show what needs fixing (click a line to edit it)</summary>
-                        <div className="mt-1 max-h-40 overflow-auto">
-                          {fixList.map((s) => (
-                            <button key={s.no} type="button" onClick={() => setDetailNo(s.no)} className="block w-full cursor-pointer text-left text-amber-800 hover:underline">#{s.no}: {s.warn.join(', ')}</button>
-                          ))}
-                        </div>
-                      </details>
-                    ) : null}
+                    Found <b>{parsed.length}</b> strategies. Each one is read by the AI when you run it, exactly like pressing Analyze on the normal screen. Open any row to see how the AI read it.
                   </div>
                 ) : null}
               </Section>
 
               <Section n="2" title="Run settings" right={<span className="text-[11px] text-slate-500">Same options as the normal Run</span>}>
-                <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
+                <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-5">
                   <div><Lbl>From</Lbl><input type="date" disabled={running} value={fromDate} onChange={(e) => setFromDate(e.target.value)} className={fieldCls + ' w-full'} /></div>
                   <div><Lbl>To</Lbl><input type="date" disabled={running} value={toDate} onChange={(e) => setToDate(e.target.value)} className={fieldCls + ' w-full'} /></div>
                   <div>
                     <Lbl>Timeframe</Lbl>
                     <select disabled={running} value={timeframe} onChange={(e) => setTimeframe(e.target.value)} className={fieldCls + ' w-full'}>
+                      <option value="auto">Auto (as the AI reads it)</option>
                       <option value="1m">1m</option>
                       <option value="5m">5m</option>
                     </select>
@@ -1359,7 +924,6 @@ export default function BulkStrategyRunner({ user, isSubscribed, userCredits, de
                       <option value={3}>3</option>
                     </select>
                   </div>
-                  <div><Lbl>Lots (blank = from strategy)</Lbl><input type="number" min="1" step="1" placeholder="from strategy" disabled={running} value={lots} onChange={(e) => setLots(e.target.value)} className={fieldCls + ' w-full'} /></div>
                   <div><Lbl>Slippage (%)</Lbl><input type="number" min="0" step="0.05" placeholder="0" disabled={running} value={slippage} onChange={(e) => setSlippage(e.target.value)} className={fieldCls + ' w-full'} /></div>
                 </div>
                 <div className="mt-3 flex flex-wrap items-center gap-x-6 gap-y-2">
@@ -1381,7 +945,7 @@ export default function BulkStrategyRunner({ user, isSubscribed, userCredits, de
                 </div>
                 <p className="mt-1.5 text-[11px] text-slate-500">
                   {weekdays.length === 0 && dtes.length === 0 ? 'No filter: every trading day in the date range runs.' : 'Only days matching the selected weekday AND DTE run (faster).'}
-                  {slippage === '' ? ' Slippage empty: a "slippage 0.5%" written inside a strategy is used, otherwise none.' : ' Slippage is % of price, against you on every entry and exit.'}
+                  {slippage === '' ? ' Slippage empty: the AI uses slippage written inside the strategy, otherwise none.' : ' Slippage is % of price, against you on every entry and exit.'}
                 </p>
                 <div className="mt-3 flex flex-wrap items-center gap-3 border-t border-slate-100 pt-3">
                   <label className="flex cursor-pointer items-center gap-2 text-[12px] font-semibold text-slate-700">
@@ -1398,7 +962,7 @@ export default function BulkStrategyRunner({ user, isSubscribed, userCredits, de
                   {saveP && folderSel === '__new__' ? <input disabled={running} value={newFolderName} maxLength={40} onChange={(e) => setNewFolderName(e.target.value)} placeholder="New folder name (blank = Bulk date)" className={fieldCls + ' w-56'} /> : null}
                   <span className="text-[11px] text-slate-400">Portfolio holds up to {PORTFOLIO_MAX} strategies.</span>
                 </div>
-                <p className="mt-2 text-[11px] text-slate-400">Each strategy is read by the same AI as the Describe your strategy box and run exactly like the main screen (ticker, legs, expiry, SL, target, lots all come from the strategy text). Dates come from the strategy text; if it has no period, the From/To above are used.</p>
+                <p className="mt-2 text-[11px] text-slate-400">Index, legs, strikes, expiry, quantity, SL / target and every other detail come from the AI reading, exactly as on the normal screen. Only dates, filters and slippage come from here.</p>
               </Section>
 
               <Section
@@ -1459,9 +1023,8 @@ export default function BulkStrategyRunner({ user, isSubscribed, userCredits, de
                         <option value="active">Queued / running</option>
                         <option value="done">Done</option>
                         <option value="failed">Failed / stopped</option>
-                        <option value="fix">Needs fix</option>
                       </select>
-                      <input value={search} onChange={(e) => { setSearch(e.target.value); setPage(0); }} placeholder="Search # or legs (example: ATM+200)" className={fieldCls + ' w-64'} />
+                      <input value={search} onChange={(e) => { setSearch(e.target.value); setPage(0); }} placeholder="Search # or legs (example: OTM 2 CE)" className={fieldCls + ' w-64'} />
                       <span className="text-[11px] text-slate-500">{view.length} shown</span>
                       {sel.size ? (
                         <div className="ml-auto flex items-center gap-2">
@@ -1489,15 +1052,16 @@ export default function BulkStrategyRunner({ user, isSubscribed, userCredits, de
                           {pageRows.map((s) => {
                             const r = rows[s.no] || {};
                             const x = r.res || {};
+                            const f = fieldsOf(s, r);
                             const lab = statusOf(s, r);
                             return (
                               <tr key={s.no} onClick={() => setDetailNo(s.no)} className={'cursor-pointer border-t border-slate-100 hover:bg-indigo-50/50 ' + (lab === 'Failed' ? 'bg-rose-50/40' : sel.has(s.no) ? 'bg-indigo-50/60' : '')}>
                                 <td className="px-2 py-1.5" onClick={(e) => e.stopPropagation()}><input type="checkbox" checked={sel.has(s.no)} onChange={() => toggleOne(s.no)} /></td>
                                 <td className="px-2 py-1.5 font-semibold">{s.no}</td>
-                                <td className="px-2 py-1.5">{s.entry || '-'}</td>
-                                <td className="px-2 py-1.5">{s.exit || '-'}</td>
-                                <td className="max-w-[300px] truncate whitespace-nowrap px-2 py-1.5" title={s.legs.map((l) => l.label + ' TP ' + l.target + '% SL ' + l.stopLoss + '%').join('\n')}>{s.legs.map((l) => l.label).join(' + ') || '-'}</td>
-                                <td className="px-2 py-1.5">{s.mtmSL || '-'}</td>
+                                <td className="px-2 py-1.5">{f.entry}</td>
+                                <td className="px-2 py-1.5">{f.exit}</td>
+                                <td className="max-w-[300px] truncate whitespace-nowrap px-2 py-1.5" title={f.legsTxt}>{f.legsTxt || '-'}</td>
+                                <td className="px-2 py-1.5">{f.mtmSL || '-'}</td>
                                 <td className="px-2 py-1.5">{x.trades ?? '-'}</td>
                                 <td className={'px-2 py-1.5 font-semibold ' + pnlColor(x.pnl)}>{inr(x.pnl)}</td>
                                 <td className={'px-2 py-1.5 ' + pnlColor(x.afterCharges)}>{inr(x.afterCharges)}</td>
@@ -1505,7 +1069,7 @@ export default function BulkStrategyRunner({ user, isSubscribed, userCredits, de
                                 <td className="px-2 py-1.5">{x.dayWin ?? '-'}</td>
                                 <td className="px-2 py-1.5 text-rose-700">{inr(x.maxDD)}</td>
                                 <td className="whitespace-nowrap px-2 py-1.5">
-                                  <span className={'inline-block rounded-full border px-2 py-0.5 text-[10px] font-semibold ' + (BADGE[lab] || '')} title={r.err || (s.warn.length ? s.warn.join(', ') : '')}>{lab === 'Running' ? 'Running ' + (r.pct || 0) + '%' : lab}</span>
+                                  <span className={'inline-block rounded-full border px-2 py-0.5 text-[10px] font-semibold ' + (BADGE[lab] || '')} title={r.err || ''}>{lab === 'Running' ? (r.stage === 'ai' ? 'AI reading' : 'Running ' + (r.pct || 0) + '%') : lab}</span>
                                   {lab === 'Done' && r.saved ? <span className="ml-1 text-[10px] font-semibold text-emerald-700">saved</span> : null}
                                   {lab === 'Done' && r.saveErr ? <span className="ml-1 text-[10px] font-semibold text-rose-700" title={r.saveErr}>not saved</span> : null}
                                   {lab === 'Failed' ? <span className="ml-1 text-[10px] text-rose-700">{String(r.err || '').slice(0, 40)}</span> : null}
@@ -1535,7 +1099,7 @@ export default function BulkStrategyRunner({ user, isSubscribed, userCredits, de
                         </select>
                       </label>
                     </div>
-                    <p className="mt-1 text-[11px] text-slate-500">P&L is the sum of the trade ledger. Click a heading to sort, click a row to see and edit its prompt. Results stay here until you refresh the page.</p>
+                    <p className="mt-1 text-[11px] text-slate-500">Entry, Exit, Legs and MTM SL are a quick preview from the text until the AI has read the strategy; after that they show what the AI read. P&L is the sum of the trade ledger. Click a row to see and edit its prompt. Results stay here until you refresh the page.</p>
                   </>
                 ) : (
                   <p className="mt-3 text-[12px] text-slate-500">Load strategies in step 1 and press Read strategies. They will appear here.</p>
@@ -1550,7 +1114,7 @@ export default function BulkStrategyRunner({ user, isSubscribed, userCredits, de
                 <div className="flex items-center gap-2 border-b border-slate-200 px-4 py-3">
                   <div className="min-w-0 flex-1">
                     <div className="truncate text-[14px] font-bold" style={{ color: NAVY }}>Strategy #{detail.no}</div>
-                    <div className="truncate text-[11px] text-slate-500">{detail.name}</div>
+                    <div className="truncate text-[11px] text-slate-500">{fieldsOf(detail, detailRow).entry} - {fieldsOf(detail, detailRow).exit} | {fieldsOf(detail, detailRow).legsTxt || '-'}</div>
                   </div>
                   <button type="button" disabled={!prevS} onClick={() => setDetailNo(prevS.no)} className={btnCls}>Prev</button>
                   <button type="button" disabled={!nextS} onClick={() => setDetailNo(nextS.no)} className={btnCls}>Next</button>
@@ -1579,30 +1143,35 @@ export default function BulkStrategyRunner({ user, isSubscribed, userCredits, de
 
                   <div>
                     <div className="mb-1 flex items-center justify-between">
-                      <Lbl>Prompt (edit here)</Lbl>
+                      <Lbl>Prompt (edit here, this exact text goes to the AI)</Lbl>
                       <div className="flex gap-2">
                         <button type="button" onClick={() => { try { navigator.clipboard.writeText(draft); flash('ok', 'Prompt copied.'); } catch (e) { flash('err', 'Could not copy.'); } }} className="cursor-pointer text-[11px] font-semibold text-indigo-600 hover:underline">Copy</button>
                         <button type="button" disabled={!(detail.orig && detail.orig !== draft)} onClick={() => setDraft(detail.orig)} className="cursor-pointer text-[11px] font-semibold text-indigo-600 hover:underline disabled:opacity-40">Reset to original</button>
                       </div>
                     </div>
                     <textarea value={draft} onChange={(e) => setDraft(e.target.value)} rows={13} spellCheck={false} className="w-full rounded-lg border border-slate-300 p-2.5 font-mono text-[11px] text-slate-800 outline-none focus:border-indigo-400" />
+                    <div className="mt-1 text-[11px] text-slate-400">Sent to the AI: {promptFor(draft).length} characters.</div>
                   </div>
 
                   <div className="rounded-lg border border-slate-200 bg-slate-50 p-3">
-                    <Lbl>Quick preview (the AI re-reads the prompt when it runs)</Lbl>
-                    {draftParsed.length ? (
-                      <div className="space-y-1 text-[12px] text-slate-700">
-                        <div>Entry <b>{draftParsed[0].entry || '?'}</b> | Exit <b>{draftParsed[0].exit || '?'}</b> | Overall MTM SL <b>{draftParsed[0].mtmSL || 'none'}</b> | Overall MTM target <b>{draftParsed[0].mtmTP || 'none'}</b>{draftParsed[0].slip !== null ? ' | Slippage in prompt ' + draftParsed[0].slip + '%' : ''}</div>
-                        {draftParsed[0].legs.map((l, i) => (
-                          <div key={i} className="rounded border border-slate-200 bg-white px-2 py-1">
-                            <b>Leg {i + 1}</b> {l.label} ({l.strikeType}{l.steps ? ' ' + l.steps : ''}) | Target {l.target ? l.target + '%' : 'none'} | SL {l.stopLoss ? l.stopLoss + '%' : 'none'} | SL re-entry {l.slReentry} | TP re-execute {l.tgtReexecute}
-                          </div>
+                    <div className="mb-1 flex items-center justify-between gap-2">
+                      <Lbl>How the AI reads this prompt</Lbl>
+                      <button type="button" disabled={checkBusy || !draft.trim()} onClick={checkReading} className={btnCls}>{checkBusy ? 'Reading...' : 'Check AI reading (free)'}</button>
+                    </div>
+                    {detailRow.ai ? (
+                      <div className="space-y-1.5 text-[12px] text-slate-700">
+                        <div>Index <b>{detailRow.ai.ticker || '?'}</b> | Entry <b>{detailRow.ai.entry || '?'}</b> | Exit <b>{detailRow.ai.exit || '?'}</b> | Overall MTM SL <b>{detailRow.ai.mtmSL || 'none'}</b> | Overall MTM target <b>{detailRow.ai.mtmTP || 'none'}</b> | Slippage in prompt <b>{detailRow.ai.slip || 'none'}</b></div>
+                        {detailRow.ai.legs.map((l, i) => (
+                          <div key={i} className="rounded border border-slate-200 bg-white px-2 py-1"><b>Leg {i + 1}</b> {l}</div>
                         ))}
-                        {draftParsed[0].warn.length ? <div className="font-semibold text-amber-700">Fix: {draftParsed[0].warn.join(', ')}</div> : <div className="font-semibold text-emerald-700">Looks good.</div>}
-                        {draftParsed.length > 1 ? <div className="text-amber-700">This text has {draftParsed.length} strategies. Only the first is used.</div> : null}
+                        {aiLines.length ? (
+                          <div className="mt-1 space-y-1">
+                            {aiLines.map((l, i) => <div key={i} className="rounded border border-slate-200 bg-white px-2 py-1 text-[11px] leading-relaxed text-slate-600">{i + 1}. {l}</div>)}
+                          </div>
+                        ) : null}
                       </div>
                     ) : (
-                      <div className="text-[12px] text-amber-700">No "Entry Rule:" found in this text.</div>
+                      <div className="text-[12px] text-slate-500">Press "Check AI reading" to see what the AI understood. It does not run a backtest and uses no credit.</div>
                     )}
                   </div>
                 </div>
@@ -1612,7 +1181,7 @@ export default function BulkStrategyRunner({ user, isSubscribed, userCredits, de
                   <button type="button" disabled={running || !draft.trim()} onClick={() => { const ns = applyEdit(detail.no, draft); if (ns) flash('ok', 'Edit saved for #' + detail.no + '. Press Re-test to run it.'); }} className={btnCls}>Save edit only</button>
                   <button type="button" disabled={running} onClick={() => deleteNos([detail.no])} className={btnDanger + ' ml-auto'}>Delete</button>
                 </div>
-                <div className="px-4 pb-3 text-[11px] text-slate-400">Re-test runs only this strategy with the settings in step 2. {isSubscribed ? 'No credit used (subscribed).' : 'It uses 1 credit.'}{running ? ' A run is in progress, wait or press Stop.' : ''}</div>
+                <div className="px-4 pb-3 text-[11px] text-slate-400">Re-test reads the prompt with the AI again, then runs only this strategy with the settings in step 2. {isSubscribed ? 'No credit used (subscribed).' : 'It uses 1 credit.'}{running ? ' A run is in progress, wait or press Stop.' : ''}</div>
               </div>
             </div>
           ) : null}

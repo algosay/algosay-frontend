@@ -1,0 +1,670 @@
+// [bulk_pipeline v1] Bulk Check runs every strategy through the SAME steps as the normal screen:
+//  1) POST /parse_strategy (AI)          -> same call as AIParseSection
+//  2) risk / unit post-processing        -> copy of AIParseSection.handleAIParse
+//  3) mapping to screen values           -> copy of useAppLogic.handleParsedDataSuccess
+//  4) run payload                        -> copy of useAppLogic.runBacktest
+// Pure functions, no React state. If that normal-screen logic ever changes, change it here too.
+import { normalizeCriteria } from './utils';
+
+export const API = process.env.REACT_APP_API_URL || 'https://algosay-backend.onrender.com';
+
+const INDEX_STEP_SIZES = {
+  "NIFTY 50": 50,
+  "NIFTY": 50,
+  "BANKNIFTY": 100,
+  "FINNIFTY": 50,
+  "MIDCPNIFTY": 25,
+  "SENSEX": 100,
+  "BANKEX": 100
+};
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// the text sent to the AI: the strategy block without a trailing "Strategy 2" style heading that belongs to the next one
+export function promptFor(raw) {
+  const lines = String(raw || '').replace(/\r/g, '').split('\n');
+  const isNoise = (l) => {
+    const t = l.trim();
+    if (!t) return true;
+    if (/^[-=_*#~\s]{3,}$/.test(t)) return true;
+    if (/^[#*\s]*(strategy|strat|test|case|set|no\.?)\s*[#:.\-]?\s*\d+\s*[:.\-)]?\s*$/i.test(t)) return true;
+    return false;
+  };
+  while (lines.length && isNoise(lines[lines.length - 1])) lines.pop();
+  return lines.join('\n').trim();
+}
+
+// same request the Analyze button sends; retries on busy / network errors
+export async function fetchParse(prompt, cancelRef) {
+  let lastErr = null;
+  for (let attempt = 0; attempt < 4; attempt++) {
+    if (cancelRef && cancelRef.current) throw new Error('Cancelled');
+    try {
+      const r = await fetch(API + '/parse_strategy', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ prompt }) });
+      let j = null;
+      try { j = await r.json(); } catch (e) { j = null; }
+      if (r.ok && j) return j;
+      const msg = (j && (j.detail || j.error || j.message)) || ('AI parse failed (' + r.status + ')');
+      lastErr = new Error(typeof msg === 'string' ? msg : JSON.stringify(msg));
+      if (r.status !== 429 && r.status < 500) break;
+    } catch (e) {
+      lastErr = e;
+    }
+    await sleep(3000 * (attempt + 1));
+  }
+  throw lastErr || new Error('AI parse failed');
+}
+
+/* ---------- step 2: copy of AIParseSection post-processing ---------- */
+const isFilled = (v) => {
+  if (v === null || v === undefined) return false;
+  const s = String(v).trim();
+  if (s === '') return false;
+  const n = parseFloat(s);
+  if (!isNaN(n)) return n !== 0;
+  return true;
+};
+
+const toNumberIfPossible = (v) => {
+  if (typeof v !== 'string') return v;
+  const n = parseFloat(v);
+  return isNaN(n) ? v : n;
+};
+
+const parseValueUnit = (rawValue, rawUnit, defaultUnit) => {
+  let value = rawValue ?? '';
+  let unit = rawUnit || '';
+  if (typeof value === 'string') {
+    const lower = value.toLowerCase();
+    if (lower.includes('%')) unit = '%';
+    else if (lower.includes('pt') || lower.includes('point')) unit = 'Pts';
+    else if (lower.includes('rs') || lower.includes('rupee') || lower.includes('\u20b9')) unit = 'Rs';
+    value = toNumberIfPossible(value);
+  }
+  return { value, unit: unit || defaultUnit };
+};
+
+export function postProcessParsed(data, promptText) {
+  const promptUp = String(promptText || '').toUpperCase();
+  const riskObj = data.risk_management || {};
+
+  const combT = parseValueUnit(
+    data.combinedPremiumTarget ?? data.combined_premium_target ?? riskObj.combinedPremiumTarget ?? riskObj.combined_premium_target ?? '',
+    data.combinedPremiumTargetUnit ?? data.combined_premium_target_unit ?? riskObj.combinedPremiumTargetUnit ?? riskObj.combined_premium_target_unit ?? '',
+    ''
+  );
+  let rawCombTarget = combT.value;
+  let combTargetUnit = combT.unit;
+
+  const combS = parseValueUnit(
+    data.combinedPremiumSL ?? data.combined_premium_sl ?? riskObj.combinedPremiumSL ?? riskObj.combined_premium_sl ?? '',
+    data.combinedPremiumSLUnit ?? data.combined_premium_sl_unit ?? riskObj.combinedPremiumSLUnit ?? riskObj.combined_premium_sl_unit ?? '',
+    ''
+  );
+  let rawCombSL = combS.value;
+  let combSLUnit = combS.unit;
+
+  const hasPts = /\b(PT|PTS|POINT|POINTS)\b/.test(promptUp);
+  const hasRs = /\b(RS|RUPEE|RUPEES)\b/.test(promptUp);
+  const hasPercent = /(%|\bPERCENT\b)/.test(promptUp);
+
+  if (hasPts && !hasPercent) {
+    if (isFilled(rawCombTarget)) combTargetUnit = 'Pts';
+    if (isFilled(rawCombSL)) combSLUnit = 'Pts';
+  } else if (hasRs && !hasPercent) {
+    if (isFilled(rawCombTarget)) combTargetUnit = 'Rs';
+    if (isFilled(rawCombSL)) combSLUnit = 'Rs';
+  }
+
+  combTargetUnit = combTargetUnit || 'Pts';
+  combSLUnit = combSLUnit || 'Pts';
+
+  const overT = parseValueUnit(
+    data.overallStrategyTarget ?? data.overall_strategy_target ?? data.overallTarget ?? data.overall_target ?? riskObj.overallTarget ?? riskObj.overallStrategyTarget ?? riskObj.overall_strategy_target ?? riskObj.overall_target ?? '',
+    data.overallStrategyTargetUnit ?? data.overall_strategy_target_unit ?? data.overallTargetUnit ?? data.overall_target_unit ?? riskObj.overallTargetUnit ?? riskObj.overallStrategyTargetUnit ?? riskObj.overall_strategy_target_unit ?? riskObj.overall_target_unit ?? '',
+    'Rs'
+  );
+  const rawOverallTarget = overT.value;
+  const overallTargetUnit = overT.unit;
+
+  const overS = parseValueUnit(
+    data.overallStrategySL ?? data.overall_strategy_sl ?? data.overallSL ?? data.overall_sl ?? riskObj.overallSL ?? riskObj.overallStrategySL ?? riskObj.overall_strategy_sl ?? riskObj.overall_sl ?? '',
+    data.overallStrategySLUnit ?? data.overall_strategy_sl_unit ?? data.overallSLUnit ?? data.overall_sl_unit ?? riskObj.overallSLUnit ?? riskObj.overallStrategySLUnit ?? riskObj.overall_strategy_sl_unit ?? riskObj.overall_sl_unit ?? '',
+    'Rs'
+  );
+  const rawOverallSL = overS.value;
+  const overallSLUnit = overS.unit;
+
+  data.combined_premium_target = rawCombTarget;
+  data.combined_premium_target_unit = combTargetUnit;
+  data.combinedPremiumTarget = rawCombTarget;
+  data.combinedPremiumTargetUnit = combTargetUnit;
+
+  data.combined_premium_sl = rawCombSL;
+  data.combined_premium_sl_unit = combSLUnit;
+  data.combinedPremiumSL = rawCombSL;
+  data.combinedPremiumSLUnit = combSLUnit;
+
+  if (!data.risk_management) data.risk_management = {};
+  data.risk_management.combined_premium_target = rawCombTarget;
+  data.risk_management.combined_premium_target_unit = combTargetUnit;
+  data.risk_management.combinedPremiumTarget = rawCombTarget;
+  data.risk_management.combinedPremiumTargetUnit = combTargetUnit;
+
+  data.risk_management.combined_premium_sl = rawCombSL;
+  data.risk_management.combined_premium_sl_unit = combSLUnit;
+  data.risk_management.combinedPremiumSL = rawCombSL;
+  data.risk_management.combinedPremiumSLUnit = combSLUnit;
+
+  data.overall_strategy_target = rawOverallTarget;
+  data.overallStrategyTarget = rawOverallTarget;
+  data.overall_strategy_target_unit = overallTargetUnit;
+  data.overallStrategyTargetUnit = overallTargetUnit;
+
+  data.overall_strategy_sl = rawOverallSL;
+  data.overallStrategySL = rawOverallSL;
+  data.overall_strategy_sl_unit = overallSLUnit;
+  data.overallStrategySLUnit = overallSLUnit;
+
+  data.risk_management.overall_strategy_target = rawOverallTarget;
+  data.risk_management.overallStrategyTarget = rawOverallTarget;
+  data.risk_management.overall_target = rawOverallTarget;
+  data.risk_management.overallTarget = rawOverallTarget;
+  data.risk_management.overall_strategy_target_unit = overallTargetUnit;
+  data.risk_management.overallStrategyTargetUnit = overallTargetUnit;
+  data.risk_management.overallTargetUnit = overallTargetUnit;
+
+  data.risk_management.overall_strategy_sl = rawOverallSL;
+  data.risk_management.overallStrategySL = rawOverallSL;
+  data.risk_management.overall_sl = rawOverallSL;
+  data.risk_management.overallSL = rawOverallSL;
+  data.risk_management.overall_strategy_sl_unit = overallSLUnit;
+  data.risk_management.overallStrategySLUnit = overallSLUnit;
+  data.risk_management.overallSLUnit = overallSLUnit;
+
+  return data;
+}
+
+/* ---------- step 3: copy of useAppLogic.handleParsedDataSuccess (returns the values instead of setting state) ---------- */
+export function mapParsedToState(data, promptText) {
+  let extractedTicker = '';
+  const promptUp = String(promptText || '').toUpperCase();
+
+  if (promptUp.includes('MIDCPNIFTY') || promptUp.includes('MIDCAP')) extractedTicker = 'MIDCPNIFTY';
+  else if (promptUp.includes('FINNIFTY') || promptUp.includes('FIN NIFTY')) extractedTicker = 'FINNIFTY';
+  else if (promptUp.includes('BANKNIFTY') || promptUp.includes('BANK NIFTY')) extractedTicker = 'BANKNIFTY';
+  else if (promptUp.includes('BANKEX')) extractedTicker = 'BANKEX';
+  else if (promptUp.includes('SENSEX')) extractedTicker = 'SENSEX';
+  else if (promptUp.includes('NIFTY')) extractedTicker = 'NIFTY';
+
+  const inst = data.instrument_settings || {};
+  const entry = data.entry_settings || {};
+  const risk = data.risk_management || {};
+  const dates = data.date_settings || {};
+
+  const isDynamicFlag = data.is_dynamic || entry.is_dynamic || (entry.strategyType && String(entry.strategyType).toLowerCase() === 'dynamic') || (entry.entryTime && String(entry.entryTime).toLowerCase() === 'dynamic') || !!data.strategy_function || false;
+
+  const finalTicker = extractedTicker || inst.ticker || '';
+
+  const globalTrailX = risk.trailMoveX ?? risk.trail_x ?? risk.trailX ?? data.trailMoveX ?? data.trailX ?? data.trail_x ?? '';
+  const globalTrailY = risk.trailPointY ?? risk.trailMoveY ?? risk.trail_y ?? risk.trailY ?? data.trailMoveY ?? data.trailPointY ?? data.trailY ?? data.trail_y ?? '';
+
+  const timeLoopLimit = risk.timeLoopLimit ?? risk.time_loop_limit ?? data.timeLoopLimit ?? data.time_loop_limit ?? 1;
+  const slNum = Number(data.slippage);
+  const slippage = data.slippage !== null && data.slippage !== undefined && data.slippage !== '' && !isNaN(slNum) && slNum > 0 ? String(slNum) : '';
+
+  const extractUnit = (val, defaultUnit = 'Pts') => {
+    if (val === null || val === undefined || val === '') return defaultUnit;
+    const strVal = String(val).toLowerCase();
+    if (strVal.includes('%') || strVal.includes('percent')) return '%';
+    if (strVal.includes('rs') || strVal.includes('rupee') || strVal.includes('inr')) return 'Rs';
+    if (strVal.includes('pt') || strVal.includes('point')) return 'Pts';
+    return defaultUnit;
+  };
+
+  let rawOverallTarget = risk.overallTarget ?? risk.overallStrategyTarget ?? risk.overall_strategy_target ?? risk.overall_target ?? data.overallTarget ?? data.overallStrategyTarget ?? data.overall_strategy_target ?? data.overall_target ?? '';
+  let rawOverallSL = risk.overallSL ?? risk.overallStrategySL ?? risk.overall_strategy_sl ?? risk.overall_sl ?? data.overallSL ?? data.overallStrategySL ?? data.overall_strategy_sl ?? data.overall_sl ?? '';
+
+  let rawCombinedTarget = data.combinedPremiumTarget ?? data.combined_premium_target ?? risk.combinedPremiumTarget ?? risk.combined_premium_target ?? risk.combinedTarget ?? data.combinedTarget ?? risk.combined_target ?? data.combined_target ?? '';
+  let rawCombinedSL = data.combinedPremiumSL ?? data.combined_premium_sl ?? risk.combinedPremiumSL ?? risk.combined_premium_sl ?? risk.combinedSL ?? data.combinedSL ?? risk.combined_sl ?? data.combined_sl ?? risk.combinedPremiumStopLoss ?? risk.combined_premium_stop_loss ?? risk.combinedStopLoss ?? risk.combined_stop_loss ?? data.combinedStopLoss ?? data.combined_stop_loss ?? '';
+
+  const overallTargetUnitVal = risk.overallTargetUnit ?? risk.overallStrategyTargetUnit ?? risk.overall_strategy_target_unit ?? risk.overall_target_unit ?? extractUnit(rawOverallTarget, 'Rs');
+  const overallSLUnitVal = risk.overallSLUnit ?? risk.overallStrategySLUnit ?? risk.overall_strategy_sl_unit ?? risk.overall_sl_unit ?? extractUnit(rawOverallSL, 'Rs');
+
+  const combinedTargetUnitVal = data.combinedPremiumTargetUnit || data.combined_premium_target_unit || risk.combinedPremiumTargetUnit || risk.combined_premium_target_unit || extractUnit(rawCombinedTarget, 'Pts');
+  const combinedSLUnitVal = data.combinedPremiumSLUnit || data.combined_premium_sl_unit || risk.combinedPremiumSLUnit || risk.combined_premium_sl_unit || extractUnit(rawCombinedSL, 'Pts');
+
+  const extractNumber = (val) => {
+    if (val === null || val === undefined || val === '') return '';
+    return String(val).replace(/[^0-9.]/g, '');
+  };
+
+  const valCombinedTarget = extractNumber(rawCombinedTarget);
+  const valCombinedSL = extractNumber(rawCombinedSL);
+
+  const hasCombined = (valCombinedTarget !== '' && parseFloat(valCombinedTarget) > 0) ||
+                      (valCombinedSL !== '' && parseFloat(valCombinedSL) > 0);
+
+  const cleanOverallTarget = extractNumber(rawOverallTarget);
+  const cleanOverallSL = extractNumber(rawOverallSL);
+
+  const rxNum = (...vals) => { for (const v of vals) { const n = parseFloat(v); if (!isNaN(n) && n > 0) return String(n); } return ''; };
+  const rxUnit = (v, d) => { const s = String(v ?? '').toLowerCase(); if (s.includes('%') || s.includes('percent')) return '%'; if (s.includes('rs') || s.includes('rupee') || s.includes('inr')) return 'Rs'; if (s.includes('pt') || s.includes('point')) return 'Pts'; return d; };
+  const riskExtra = {
+    overallLockTrigger: rxNum(risk.overallLockTrigger, risk.overall_lock_trigger),
+    overallLockProfit: rxNum(risk.overallLockProfit, risk.overall_lock_profit),
+    overallLockTrailX: rxNum(risk.overallLockTrailX, risk.overall_lock_trail_x),
+    overallLockTrailY: rxNum(risk.overallLockTrailY, risk.overall_lock_trail_y),
+    overallLockUnit: rxUnit(risk.overallLockUnit ?? risk.overall_lock_unit, 'Rs'),
+    overallIntrabar: Boolean(risk.overallIntrabar ?? risk.overall_intrabar ?? false),
+    combinedLockTrigger: rxNum(risk.combinedLockTrigger, risk.combined_lock_trigger),
+    combinedLockProfit: rxNum(risk.combinedLockProfit, risk.combined_lock_profit),
+    combinedLockTrailX: rxNum(risk.combinedLockTrailX, risk.combined_lock_trail_x),
+    combinedLockTrailY: rxNum(risk.combinedLockTrailY, risk.combined_lock_trail_y),
+    combinedTrailX: rxNum(risk.combinedTrailX, risk.combined_trail_x),
+    combinedTrailY: rxNum(risk.combinedTrailY, risk.combined_trail_y),
+    combinedLockUnit: rxUnit(risk.combinedLockUnit ?? risk.combined_lock_unit, 'Pts')
+  };
+
+  let indicators = [];
+  if (data.indicators && Array.isArray(data.indicators)) {
+    indicators = data.indicators.map((ind, idx) => {
+      let parsedSettings = '';
+      if (ind.settings) {
+        parsedSettings = typeof ind.settings === 'object' ? JSON.stringify(ind.settings).replace(/["{}]/g, '').replace(/:/g, ': ') : ind.settings;
+      } else {
+        const { name, indicator, ...rest } = ind;
+        parsedSettings = Object.entries(rest).map(([k, v]) => `${k}: ${v}`).join(', ');
+      }
+      return { id: Date.now() + idx, name: ind.name || ind.indicator || 'Unknown', settings: parsedSettings || '' };
+    });
+  }
+
+  let legs = [];
+  if (data.legs && Array.isArray(data.legs)) {
+    legs = data.legs.map((leg, idx) => {
+      let rawSlVal = leg.stopLoss ?? leg.stop_loss ?? '';
+      let extractedSlUnit = leg.slUnit || leg.sl_unit || leg.stopLossUnit || leg.stop_loss_unit || '';
+
+      if (typeof rawSlVal === 'string') {
+        if (rawSlVal.toLowerCase().includes('pt') || rawSlVal.toLowerCase().includes('point')) extractedSlUnit = 'Pts';
+        else if (rawSlVal.includes('%')) extractedSlUnit = '%';
+        rawSlVal = parseFloat(rawSlVal) || '';
+      }
+
+      let rawTargetVal = leg.target ?? '';
+      let extractedTargetUnit = leg.targetUnit || leg.target_unit || '';
+
+      if (typeof rawTargetVal === 'string') {
+        if (rawTargetVal.toLowerCase().includes('pt') || rawTargetVal.toLowerCase().includes('point')) extractedTargetUnit = 'Pts';
+        else if (rawTargetVal.includes('%')) extractedTargetUnit = '%';
+        rawTargetVal = parseFloat(rawTargetVal) || '';
+      }
+
+      const trailSlObj = leg.trail_sl || {};
+
+      let rawTrailX = leg.trailX ?? leg.trailMoveX ?? trailSlObj.x ?? trailSlObj.trailMoveX ?? leg.trail_x ?? leg.trailMove ?? leg.trail_move ?? leg.move ?? leg.trail_points ?? globalTrailX ?? '';
+      let extractedTrailUnitX = leg.trailUnitX ?? leg.trail_unit_x ?? leg.trailUnit ?? '';
+      if (typeof rawTrailX === 'string') {
+        if (rawTrailX.includes('%')) extractedTrailUnitX = '%';
+        else if (rawTrailX.toLowerCase().includes('pt') || rawTrailX.toLowerCase().includes('point')) extractedTrailUnitX = 'Pts';
+        rawTrailX = parseFloat(rawTrailX) || '';
+      }
+
+      let rawTrailY = leg.trailY ?? leg.trailMoveY ?? leg.trailPointY ?? trailSlObj.y ?? trailSlObj.trailMoveY ?? trailSlObj.trailPointY ?? leg.trail_y ?? leg.stopLossMove ?? leg.stop_loss_move ?? leg.slMove ?? leg.sl_move ?? globalTrailY ?? '';
+      let extractedTrailUnitY = leg.trailUnitY ?? leg.trail_unit_y ?? leg.trailUnit ?? '';
+      if (typeof rawTrailY === 'string') {
+        if (rawTrailY.includes('%')) extractedTrailUnitY = '%';
+        else if (rawTrailY.toLowerCase().includes('pt') || rawTrailY.toLowerCase().includes('point')) extractedTrailUnitY = 'Pts';
+        rawTrailY = parseFloat(rawTrailY) || '';
+      }
+
+      let strictPosition = (leg.position || leg.action || '').toString().toUpperCase();
+
+      let resolvedExpiryType = leg.expiryType || leg.expiry_type || leg.expiry || '';
+      if (resolvedExpiryType) {
+        const expStr = resolvedExpiryType.toString().toUpperCase();
+        if (expStr.includes('NEXT') || expStr.includes('MONTH') || expStr.includes('FAR')) {
+          resolvedExpiryType = 'NEXT_WEEK';
+        } else if (expStr.includes('CURRENT')) {
+          resolvedExpiryType = 'CURRENT_WEEK';
+        }
+      }
+
+      const resolvedSegment = leg.segment || inst.underlyingFrom || inst.segment || '';
+      const isOptions = resolvedSegment.toUpperCase() === 'OPTIONS';
+
+      const currentAsset = finalTicker || leg.ticker || leg.asset || 'NIFTY';
+      const stepSize = INDEX_STEP_SIZES[currentAsset] || 50;
+      const resolvedCriteria = isOptions ? normalizeCriteria(leg.strikeCriteria || leg.strike_criteria) : '';
+
+      let resolvedDistance = leg.distance !== undefined ? leg.distance : (leg.strikeDistance !== undefined ? leg.strikeDistance : (leg.strike_distance !== undefined ? leg.strike_distance : ''));
+
+      if ((leg.strike_offset || leg.strikeOffset) && (resolvedDistance === '' || resolvedDistance === null)) {
+        resolvedDistance = Math.max(1, Math.round(Math.abs(leg.strike_offset || leg.strikeOffset) / stepSize));
+      } else if (resolvedDistance !== '' && resolvedDistance > 30) {
+        resolvedDistance = Math.max(1, Math.round(resolvedDistance / stepSize));
+      }
+
+      return {
+        id: leg.id || Date.now() + idx,
+        ticker: finalTicker || leg.ticker || leg.asset || '',
+        timeframe: leg.timeframe || inst.timeframe || '',
+        entryTime: leg.entryTime || leg.entry_time || entry.entryTime || '',
+        exitTime: leg.exitTime || leg.exit_time || entry.exitTime || '',
+
+        segment: resolvedSegment,
+        position: strictPosition,
+        lots: leg.lots !== undefined ? parseInt(leg.lots, 10) : '',
+
+        optionType: isOptions ? (leg.optionType || leg.option_type || '') : '',
+        expiry: isOptions ? resolvedExpiryType : '',
+        expiryType: isOptions ? resolvedExpiryType : '',
+        strikeCriteria: resolvedCriteria,
+        targetPremium: isOptions ? (leg.targetPremium || leg.target_premium || leg.premium || '') : '',
+        lowerPremium: isOptions ? (leg.lowerPremium || leg.lower_premium || '') : '',
+        upperPremium: isOptions ? (leg.upperPremium || leg.upper_premium || '') : '',
+        spotPercent: isOptions ? (leg.spotPercent ?? leg.spot_percent ?? '') : '',
+        straddleMultiplier: isOptions ? (leg.straddleMultiplier ?? leg.straddle_multiplier ?? 1) : '',
+
+        strikeType: isOptions ? (leg.strikeType || leg.strike_type || (resolvedCriteria === '% of Spot' || resolvedCriteria === 'Straddle Width' ? 'OTM' : '')) : '',
+        strikeDistance: isOptions ? resolvedDistance : '',
+        strike_offset: 0,
+
+        stopLoss: hasCombined ? "" : rawSlVal,
+        target: hasCombined ? "" : rawTargetVal,
+
+        slUnit: extractedSlUnit,
+        targetUnit: extractedTargetUnit,
+
+        spotSL: leg.spotSL ?? leg.spot_sl ?? leg.spotSl ?? 0,
+        spotSLUnit: leg.spotSLUnit || leg.spot_sl_unit || 'Pts',
+        spotTarget: leg.spotTarget ?? leg.spot_target ?? 0,
+        spotTargetUnit: leg.spotTargetUnit || leg.spot_target_unit || 'Pts',
+
+        lockTrigger: leg.lockTrigger ?? leg.lock_trigger ?? 0,
+        lockProfit: leg.lockProfit ?? leg.lock_profit ?? 0,
+        lockTrailX: leg.lockTrailX ?? leg.lock_trail_x ?? 0,
+        lockTrailY: leg.lockTrailY ?? leg.lock_trail_y ?? 0,
+        lockUnit: leg.lockUnit || leg.lock_unit || 'Pts',
+
+        slToCostTrigger: leg.slToCostTrigger ?? leg.sl_to_cost_trigger ?? 0,
+        slToCostUnit: leg.slToCostUnit || leg.sl_to_cost_unit || 'Pts',
+
+        trailX: rawTrailX,
+        trailY: rawTrailY,
+        trailUnitX: extractedTrailUnitX,
+        trailUnitY: extractedTrailUnitY,
+
+        sl_reentry_count: leg.sl_reentry_count ?? leg.sl_reentry ?? leg.slReentry ?? 0,
+        slReentry: leg.sl_reentry_count ?? leg.sl_reentry ?? leg.slReentry ?? 0,
+        sl_reexecute: leg.sl_reexecute ?? leg.sl_reexecute_count ?? leg.slReexecute ?? 0,
+        slReexecute: leg.sl_reexecute ?? leg.sl_reexecute_count ?? leg.slReexecute ?? 0,
+        target_reexecute: leg.target_reexecute ?? leg.targetReexecute ?? 0,
+        targetReexecute: leg.target_reexecute ?? leg.targetReexecute ?? 0,
+        target_reentry: leg.target_reentry ?? leg.targetReentry ?? 0,
+        targetReentry: leg.target_reentry ?? leg.targetReentry ?? 0,
+
+        waitForCandleClose: leg.wait_for_candle_close || leg.waitForCandleClose || false,
+        waitAndTrade: leg.wait_and_trade || leg.waitAndTrade || false,
+        costToCost: leg.cost_to_cost || leg.costToCost || false,
+        moveToStoploss: leg.move_to_stoploss || leg.moveToStoploss || false,
+
+        slOnClose: leg.slOnClose ?? leg.sl_on_close ?? false,
+        noProfitExitTime: leg.noProfitExitTime ?? leg.no_profit_exit_time ?? '',
+        noProfitMin: leg.noProfitMin ?? leg.no_profit_min ?? 0,
+        noProfitUnit: leg.noProfitUnit || leg.no_profit_unit || 'Pts',
+        moveOtherToCost: leg.moveOtherToCost ?? leg.move_other_to_cost ?? false,
+        exit_after_minutes: leg.exit_after_minutes ?? leg.exitAfterMinutes ?? 0,
+        phase_risk: Array.isArray(leg.phase_risk) ? leg.phase_risk : (Array.isArray(leg.phaseRisk) ? leg.phaseRisk : []),
+        leg_mtm_sl: leg.leg_mtm_sl ?? leg.legMtmSl ?? 0,
+        leg_mtm_sl_unit: leg.leg_mtm_sl_unit || 'Rs',
+
+        condition: leg.condition || leg.trigger_condition || '',
+        trigger_condition: leg.trigger_condition || leg.condition || '',
+        is_recurring: leg.is_recurring !== undefined ? leg.is_recurring : (Boolean(leg.condition || leg.trigger_condition)),
+        cutoff_time: leg.cutoff_time || '15:00',
+        entry_on_open: leg.entry_on_open !== undefined ? leg.entry_on_open : (Boolean(leg.condition || leg.trigger_condition))
+      };
+    });
+  }
+
+  return {
+    isDynamic: isDynamicFlag,
+    ticker: finalTicker,
+    timeframe: inst.timeframe || '',
+    underlyingFrom: inst.underlyingFrom || inst.segment || '',
+    qty: inst.qty !== undefined ? inst.qty : '',
+    transactionType: inst.transactionType || '',
+    strategyType: entry.strategyType || '',
+    entryTime: entry.entryTime || '',
+    exitTime: entry.exitTime || '',
+    fromDate: dates.fromDate || '',
+    toDate: dates.toDate || '',
+    trailMoveX: globalTrailX,
+    trailPointY: globalTrailY,
+    timeLoopLimit,
+    slippage,
+    overallStrategyTarget: parseFloat(cleanOverallTarget) > 0 ? cleanOverallTarget : '',
+    overallStrategyTargetUnit: overallTargetUnitVal,
+    overallStrategySL: parseFloat(cleanOverallSL) > 0 ? cleanOverallSL : '',
+    overallStrategySLUnit: overallSLUnitVal,
+    combinedPremiumTarget: valCombinedTarget,
+    combinedPremiumTargetUnit: combinedTargetUnitVal,
+    combinedPremiumSL: valCombinedSL,
+    combinedPremiumSLUnit: combinedSLUnitVal,
+    riskExtra,
+    indicators,
+    legs
+  };
+}
+
+/* ---------- step 4: copy of useAppLogic.runBacktest payload ---------- */
+export function buildRunPayload(st, promptText, cfg) {
+  const conditionBasedLoop = st.isDynamic || String(st.entryTime).toLowerCase() === 'dynamic' || String(st.strategyType).toLowerCase() === 'dynamic';
+
+  const formattedLegs = st.legs.map((leg) => ({
+    id: leg.id,
+    ticker: leg.ticker || st.ticker,
+    timeframe: leg.timeframe || st.timeframe,
+    entry_time: String(leg.entryTime).toLowerCase() === 'dynamic' ? 'dynamic' : leg.entryTime,
+    exit_time: leg.exitTime,
+    segment: leg.segment,
+    position: leg.position ? leg.position.toString().toUpperCase() : '',
+    option_type: leg.segment && leg.segment.toUpperCase() === 'OPTIONS' ? (leg.option_type || leg.optionType || "").toString().toUpperCase() : '',
+    strike_type: leg.segment && leg.segment.toUpperCase() === 'OPTIONS' ? (leg.strike_type || leg.strikeType || "").toString().toUpperCase() : '',
+    strike_criteria: leg.segment && leg.segment.toUpperCase() === 'OPTIONS' ? (leg.strikeCriteria || 'Strike Type') : '',
+    strikeCriteria: leg.segment && leg.segment.toUpperCase() === 'OPTIONS' ? (leg.strikeCriteria || 'Strike Type') : '',
+    spotPercent: Number(leg.spotPercent) || 0,
+    targetPremium: Number(leg.targetPremium ?? leg.target_premium) || 0,
+    lowerPremium: Number(leg.lowerPremium) || 0,
+    upperPremium: Number(leg.upperPremium) || 0,
+    straddleMultiplier: Number(leg.straddleMultiplier) || 1,
+    expiry: leg.segment && leg.segment.toUpperCase() === 'OPTIONS' ? (leg.expiry || leg.expiryType || '') : '',
+    expiry_type: leg.segment && leg.segment.toUpperCase() === 'OPTIONS' ? (leg.expiryType || leg.expiry || '') : '',
+
+    lots: parseInt(leg.lots, 10) || 1,
+    strike_distance: leg.segment && leg.segment.toUpperCase() === 'OPTIONS' ? (parseInt(leg.strikeDistance || leg.strike_offset) || 0) : 0,
+    strike_offset: leg.segment && leg.segment.toUpperCase() === 'OPTIONS' ? (parseInt(leg.strike_offset || leg.strikeDistance || leg.strikeOffset) || 0) : 0,
+
+    target: leg.target || 0,
+    target_unit: leg.target_unit || leg.targetUnit || '%',
+    stop_loss: leg.stopLoss || 0,
+    sl_unit: leg.sl_unit || leg.slUnit || '%',
+
+    spot_sl: Number(leg.spotSL ?? leg.spot_sl) || 0,
+    spot_sl_unit: leg.spotSLUnit || leg.spot_sl_unit || 'Pts',
+    spot_target: Number(leg.spotTarget ?? leg.spot_target) || 0,
+    spot_target_unit: leg.spotTargetUnit || leg.spot_target_unit || 'Pts',
+
+    lock_trigger: Number(leg.lockTrigger ?? leg.lock_trigger) || 0,
+    lock_profit: Number(leg.lockProfit ?? leg.lock_profit) || 0,
+    lock_trail_x: Number(leg.lockTrailX ?? leg.lock_trail_x) || 0,
+    lock_trail_y: Number(leg.lockTrailY ?? leg.lock_trail_y) || 0,
+    lock_unit: leg.lockUnit || leg.lock_unit || 'Pts',
+
+    sl_to_cost_trigger: Number(leg.slToCostTrigger ?? leg.sl_to_cost_trigger) || 0,
+    sl_to_cost_unit: leg.slToCostUnit || leg.sl_to_cost_unit || 'Pts',
+
+    trail_sl: { x: leg.trailX || 0, y: leg.trailY || 0, unit_x: leg.trailUnitX || 'Pts', unit_y: leg.trailUnitY || 'Pts' },
+
+    sl_reentry_count: parseInt(leg.sl_reentry_count || leg.sl_reentry || leg.slReentry || 0, 10),
+    sl_reexecute: parseInt(leg.sl_reexecute || leg.sl_reexecute_count || leg.slReexecute || 0, 10),
+    target_reexecute: parseInt(leg.target_reexecute || leg.targetReexecute || 0, 10),
+    target_reentry: parseInt((leg.target_reexecute || leg.targetReexecute) ? 0 : (leg.target_reentry || leg.targetReentry || 0), 10),
+
+    wait_for_candle_close: leg.waitForCandleClose || false,
+    wait_and_trade: leg.waitAndTrade || false,
+    cost_to_cost: leg.costToCost || false,
+    move_to_stoploss: leg.moveToStoploss || false,
+
+    sl_on_close: !!leg.slOnClose,
+    no_profit_exit_time: leg.noProfitExitTime || '',
+    no_profit_min: Number(leg.noProfitMin) || 0,
+    no_profit_unit: leg.noProfitUnit || 'Pts',
+    move_other_to_cost: !!leg.moveOtherToCost,
+    exit_after_minutes: Number(leg.exit_after_minutes ?? leg.exitAfterMinutes) || 0,
+    phase_risk: Array.isArray(leg.phase_risk) ? leg.phase_risk : [],
+    leg_mtm_sl: Number(leg.leg_mtm_sl ?? leg.legMtmSl) || 0,
+    leg_mtm_sl_unit: leg.leg_mtm_sl_unit || 'Rs',
+
+    condition: leg.condition || leg.trigger_condition || '',
+    trigger_condition: leg.trigger_condition || leg.condition || '',
+    is_recurring: leg.is_recurring !== undefined ? leg.is_recurring : (Boolean(leg.condition || leg.trigger_condition)),
+    cutoff_time: leg.cutoff_time || '15:00',
+    entry_on_open: leg.entry_on_open !== undefined ? leg.entry_on_open : (Boolean(leg.condition || leg.trigger_condition))
+  }));
+
+  const slipVal = cfg.slippage !== '' && cfg.slippage !== null && cfg.slippage !== undefined
+    ? Number(cfg.slippage)
+    : (st.slippage === '' ? null : Number(st.slippage));
+
+  return {
+    user_id: cfg.uid || 'guest_123',
+    data_source: 's3',
+    fyers_access_token: null,
+    strategy_text: promptText,
+    day_filters: { weekdays: cfg.weekdays.slice(), dtes: cfg.dtes.slice() },
+    slippage: slipVal,
+    is_dynamic: conditionBasedLoop,
+    timeframe: st.timeframe,
+    instrument_settings: { ticker: st.ticker, timeframe: st.timeframe, underlyingFrom: st.underlyingFrom, qty: st.qty, transactionType: st.transactionType },
+    date_settings: { fromDate: st.fromDate, toDate: st.toDate },
+    entry_settings: { strategyType: st.strategyType, timeframe: st.timeframe, entryTime: st.entryTime, exitTime: st.exitTime },
+    risk_management: {
+      trailMoveX: st.trailMoveX,
+      trailPointY: st.trailPointY,
+      time_loop_limit: st.timeLoopLimit ? Number(st.timeLoopLimit) : 1,
+      overall_strategy_target: st.overallStrategyTarget ? parseFloat(st.overallStrategyTarget) : null,
+      overall_strategy_target_unit: st.overallStrategyTargetUnit,
+      overall_strategy_sl: st.overallStrategySL ? parseFloat(st.overallStrategySL) : null,
+      overall_strategy_sl_unit: st.overallStrategySLUnit,
+      combined_premium_target: st.combinedPremiumTarget ? parseFloat(st.combinedPremiumTarget) : null,
+      combined_premium_target_unit: st.combinedPremiumTargetUnit,
+      combined_premium_sl: st.combinedPremiumSL ? parseFloat(st.combinedPremiumSL) : null,
+      combined_premium_sl_unit: st.combinedPremiumSLUnit,
+      overall_lock_trigger: parseFloat(st.riskExtra.overallLockTrigger) || 0,
+      overall_lock_profit: parseFloat(st.riskExtra.overallLockProfit) || 0,
+      overall_lock_trail_x: parseFloat(st.riskExtra.overallLockTrailX) || 0,
+      overall_lock_trail_y: parseFloat(st.riskExtra.overallLockTrailY) || 0,
+      overall_lock_unit: st.riskExtra.overallLockUnit,
+      overall_intrabar: !!st.riskExtra.overallIntrabar,
+      combined_lock_trigger: parseFloat(st.riskExtra.combinedLockTrigger) || 0,
+      combined_lock_profit: parseFloat(st.riskExtra.combinedLockProfit) || 0,
+      combined_lock_trail_x: parseFloat(st.riskExtra.combinedLockTrailX) || 0,
+      combined_lock_trail_y: parseFloat(st.riskExtra.combinedLockTrailY) || 0,
+      combined_trail_x: parseFloat(st.riskExtra.combinedTrailX) || 0,
+      combined_trail_y: parseFloat(st.riskExtra.combinedTrailY) || 0,
+      combined_lock_unit: st.riskExtra.combinedLockUnit
+    },
+    indicators: st.indicators.map((i) => {
+      let parsedSettings = {};
+
+      if (typeof i.settings === 'string' && i.settings.trim() !== '') {
+        i.settings.split(',').forEach((pair) => {
+          const [key, val] = pair.split(':').map((s) => s.trim());
+          if (key && val !== undefined && val !== '') {
+            const keyLower = key.toLowerCase();
+            let finalVal = val;
+
+            if (['period', 'window', 'fast', 'slow', 'signal', 'length'].some((k) => keyLower.includes(k))) {
+              finalVal = parseInt(val, 10);
+            } else if (['multiplier', 'std', 'deviation'].some((k) => keyLower.includes(k))) {
+              finalVal = parseFloat(val);
+            } else if (!isNaN(val)) {
+              finalVal = Number(val);
+            }
+
+            parsedSettings[key] = finalVal;
+          }
+        });
+      } else if (typeof i.settings === 'object' && i.settings !== null) {
+        parsedSettings = { ...i.settings };
+        Object.keys(parsedSettings).forEach((key) => {
+          const val = parsedSettings[key];
+          const keyLower = key.toLowerCase();
+          if (['period', 'window', 'fast', 'slow', 'signal', 'length'].some((k) => keyLower.includes(k))) {
+            parsedSettings[key] = parseInt(val, 10);
+          } else if (['multiplier', 'std', 'deviation'].some((k) => keyLower.includes(k))) {
+            parsedSettings[key] = parseFloat(val);
+          }
+        });
+      }
+
+      return {
+        name: i.name,
+        settings: Object.keys(parsedSettings).length > 0 ? parsedSettings : i.settings
+      };
+    }),
+    legs: formattedLegs
+  };
+}
+
+/* ---------- what the AI understood, for the table and the editor ---------- */
+export function summarizeAi(data, st) {
+  const ex = typeof data.explanation === 'string' ? data.explanation : (Array.isArray(data.explanation) ? data.explanation.join('\n') : '');
+  const label = (l) => [
+    String(l.position || '?'),
+    String(l.strikeType || ''),
+    l.strikeDistance ? String(l.strikeDistance) : '',
+    String(l.optionType || (l.segment && String(l.segment).toUpperCase() !== 'OPTIONS' ? 'FUT' : ''))
+  ].filter(Boolean).join(' ');
+  return {
+    explanation: ex,
+    entry: String(st.entryTime || ''),
+    exit: String(st.exitTime || ''),
+    legs: st.legs.map(label),
+    mtmSL: st.overallStrategySL || '',
+    mtmTP: st.overallStrategyTarget || '',
+    slip: st.slippage,
+    ticker: st.ticker
+  };
+}
+
+// full path used by the runner: AI parse -> same post-processing -> same mapping -> same payload
+export async function prepareRun(raw, cfg, cancelRef) {
+  const prompt = promptFor(raw);
+  const data = await fetchParse(prompt, cancelRef);
+  if (!data || data.status !== 'success') throw new Error('AI needs more info: ' + ((data && data.message) || 'strategy not clear'));
+  postProcessParsed(data, prompt);
+  const st = mapParsedToState(data, prompt);
+  if (!st.legs.length) throw new Error('AI found no legs in this strategy');
+  if (cfg.timeframe && cfg.timeframe !== 'auto') {
+    st.timeframe = cfg.timeframe;
+    st.legs.forEach((l) => { l.timeframe = cfg.timeframe; });
+  }
+  st.fromDate = cfg.fromDate;
+  st.toDate = cfg.toDate;
+  const payload = buildRunPayload(st, prompt, cfg);
+  return { payload, ai: summarizeAi(data, st), prompt };
+}
+
+// parse only (no backtest, no credit): shows how the AI reads a prompt
+export async function previewReading(raw) {
+  const prompt = promptFor(raw);
+  const data = await fetchParse(prompt, null);
+  if (!data || data.status !== 'success') throw new Error('AI needs more info: ' + ((data && data.message) || 'strategy not clear'));
+  postProcessParsed(data, prompt);
+  const st = mapParsedToState(data, prompt);
+  return summarizeAi(data, st);
+}
