@@ -20,6 +20,71 @@ const INDEX_STEP_SIZES = {
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+// [bulk v4] helpers: index from text, date from the prompt, label/value pairs for the detail panel
+export function detectIndex(raw) {
+  const up = String(raw || '').toUpperCase();
+  if (up.includes('MIDCPNIFTY') || up.includes('MIDCAP')) return 'MIDCPNIFTY';
+  if (up.includes('FINNIFTY') || up.includes('FIN NIFTY')) return 'FINNIFTY';
+  if (up.includes('BANKNIFTY') || up.includes('BANK NIFTY')) return 'BANKNIFTY';
+  if (up.includes('BANKEX')) return 'BANKEX';
+  if (up.includes('SENSEX')) return 'SENSEX';
+  if (up.includes('NIFTY')) return 'NIFTY';
+  return '';
+}
+
+const MONTHS = { jan: 1, feb: 2, mar: 3, apr: 4, may: 5, jun: 6, jul: 7, aug: 8, sep: 9, oct: 10, nov: 11, dec: 12 };
+
+const isoDate = (y, m, d) => {
+  y = Number(y); m = Number(m); d = Number(d);
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  if (!(y > 2000 && y < 2100) || dt.getUTCFullYear() !== y || dt.getUTCMonth() !== m - 1 || dt.getUTCDate() !== d) return '';
+  return y + '-' + String(m).padStart(2, '0') + '-' + String(d).padStart(2, '0');
+};
+
+// reads the "Period: ..." (or "Date: ...") line of a strategy. returns { from, to } as yyyy-mm-dd, or null
+export function extractPeriod(raw) {
+  const t = String(raw || '').replace(/[\u00a0\u2007\u202f]/g, ' ');
+  const lm = t.match(/^[ \t#*]*(?:backtest[ \t]+)?(?:period|date[ \t]*range|dates?)\b[^\n]*$/im);
+  if (!lm) return null;
+  const line = lm[0];
+  const found = [];
+  let m;
+  const r1 = /(\d{4})[-\/.](\d{1,2})[-\/.](\d{1,2})/g;
+  while ((m = r1.exec(line)) !== null) found.push({ i: m.index, v: isoDate(m[1], m[2], m[3]) });
+  const r2 = /(\d{1,2})[-\/.](\d{1,2})[-\/.](\d{4})/g;
+  while ((m = r2.exec(line)) !== null) found.push({ i: m.index, v: isoDate(m[3], m[2], m[1]) });
+  const r3 = /(\d{1,2})(?:st|nd|rd|th)?[ \t]+([A-Za-z]{3,9})\.?,?[ \t]+(\d{4})/g;
+  while ((m = r3.exec(line)) !== null) {
+    const mo = MONTHS[m[2].slice(0, 3).toLowerCase()];
+    if (mo) found.push({ i: m.index, v: isoDate(m[3], mo, m[1]) });
+  }
+  const r4 = /([A-Za-z]{3,9})\.?[ \t]+(\d{1,2})(?:st|nd|rd|th)?,?[ \t]+(\d{4})/g;
+  while ((m = r4.exec(line)) !== null) {
+    const mo = MONTHS[m[1].slice(0, 3).toLowerCase()];
+    if (mo) found.push({ i: m.index, v: isoDate(m[3], mo, m[2]) });
+  }
+  const vals = found.filter((x) => x.v).sort((a, b) => a.i - b.i).map((x) => x.v);
+  if (!vals.length) return null;
+  let from = vals[0];
+  let to = vals[1] || vals[0];
+  if (from > to) { const x = from; from = to; to = x; }
+  return { from, to };
+}
+
+// which dates the run uses: the prompt's Period first (default), then the AI's dates, then the From/To of the run settings
+export function resolveDates(prompt, st, cfg) {
+  if (cfg.dateMode !== 'settings') {
+    const p = extractPeriod(prompt);
+    if (p) return { from: p.from, to: p.to, src: 'prompt' };
+    const isoOk = (s) => /^\d{4}-\d{2}-\d{2}$/.test(String(s || ''));
+    if (isoOk(st.fromDate) && isoOk(st.toDate)) return { from: st.fromDate, to: st.toDate, src: 'AI' };
+  }
+  return { from: cfg.fromDate, to: cfg.toDate, src: 'settings' };
+}
+
+const nz = (v) => v !== '' && v !== null && v !== undefined && v !== 0 && v !== false && v !== '0';
+const pair = (k, v, u) => (nz(v) ? [k, String(v) + (u ? ' ' + u : '')] : null);
+
 // the text sent to the AI: the strategy block without a trailing "Strategy 2" style heading that belongs to the next one
 export function promptFor(raw) {
   const lines = String(raw || '').replace(/\r/g, '').split('\n');
@@ -637,7 +702,30 @@ export function summarizeAi(data, st) {
     mtmSL: st.overallStrategySL || '',
     mtmTP: st.overallStrategyTarget || '',
     slip: st.slippage,
-    ticker: st.ticker
+    ticker: st.ticker,
+    from: st.fromDate || '',
+    to: st.toDate || '',
+    general: [
+      pair('Index', st.ticker), pair('Timeframe', st.timeframe), pair('Segment', st.underlyingFrom), pair('Quantity', st.qty),
+      pair('Transaction', st.transactionType), pair('Strategy type', st.strategyType), pair('Dynamic loop', st.isDynamic ? 'yes' : ''),
+      pair('Entry', st.entryTime), pair('Exit', st.exitTime), pair('From', st.fromDate), pair('To', st.toDate),
+      pair('Overall SL', st.overallStrategySL, st.overallStrategySLUnit), pair('Overall target', st.overallStrategyTarget, st.overallStrategyTargetUnit),
+      pair('Combined SL', st.combinedPremiumSL, st.combinedPremiumSLUnit), pair('Combined target', st.combinedPremiumTarget, st.combinedPremiumTargetUnit),
+      pair('Slippage in prompt', st.slippage ? st.slippage + '%' : '')
+    ].filter(Boolean),
+    indicators: (st.indicators || []).map((i) => i.name + (i.settings ? ' (' + i.settings + ')' : '')),
+    legsFull: st.legs.map((l) => [
+      pair('Position', l.position), pair('Segment', l.segment), pair('Option', l.optionType), pair('Strike by', l.strikeCriteria),
+      pair('Strike type', l.strikeType), pair('Distance (steps)', l.strikeDistance), pair('Premium', l.targetPremium), pair('Spot %', l.spotPercent),
+      pair('Expiry', l.expiryType), pair('Lots', l.lots), pair('Stop loss', l.stopLoss, l.slUnit), pair('Target', l.target, l.targetUnit),
+      pair('Trail X', l.trailX, l.trailUnitX), pair('Trail Y', l.trailY, l.trailUnitY),
+      pair('SL re-entry', l.sl_reentry_count), pair('SL re-execute', l.sl_reexecute), pair('Target re-execute', l.target_reexecute), pair('Target re-entry', l.target_reentry),
+      pair('Entry', l.entryTime), pair('Exit', l.exitTime), pair('Condition', l.condition), pair('Cutoff', l.condition ? l.cutoff_time : ''),
+      pair('Recurring', l.is_recurring ? 'yes' : ''), pair('Wait candle close', l.waitForCandleClose ? 'yes' : ''), pair('Cost to cost', l.costToCost ? 'yes' : ''),
+      pair('Spot SL', l.spotSL, l.spotSLUnit), pair('Spot target', l.spotTarget, l.spotTargetUnit), pair('Leg MTM SL', l.leg_mtm_sl, l.leg_mtm_sl_unit),
+      pair('Lock trigger', l.lockTrigger, l.lockUnit), pair('Lock profit', l.lockProfit, l.lockUnit), pair('SL to cost', l.slToCostTrigger, l.slToCostUnit),
+      pair('Exit after min', l.exit_after_minutes)
+    ].filter(Boolean))
   };
 }
 
@@ -653,18 +741,26 @@ export async function prepareRun(raw, cfg, cancelRef) {
     st.timeframe = cfg.timeframe;
     st.legs.forEach((l) => { l.timeframe = cfg.timeframe; });
   }
-  st.fromDate = cfg.fromDate;
-  st.toDate = cfg.toDate;
+  const dd = resolveDates(prompt, st, cfg);
+  st.fromDate = dd.from;
+  st.toDate = dd.to;
   const payload = buildRunPayload(st, prompt, cfg);
-  return { payload, ai: summarizeAi(data, st), prompt };
+  const ai = summarizeAi(data, st);
+  ai.dateSrc = dd.src;
+  return { payload, ai, prompt };
 }
 
 // parse only (no backtest, no credit): shows how the AI reads a prompt
-export async function previewReading(raw) {
+export async function previewReading(raw, cfg) {
   const prompt = promptFor(raw);
   const data = await fetchParse(prompt, null);
   if (!data || data.status !== 'success') throw new Error('AI needs more info: ' + ((data && data.message) || 'strategy not clear'));
   postProcessParsed(data, prompt);
   const st = mapParsedToState(data, prompt);
-  return summarizeAi(data, st);
+  const dd = resolveDates(prompt, st, cfg || { dateMode: 'prompt', fromDate: '', toDate: '' });
+  st.fromDate = dd.from;
+  st.toDate = dd.to;
+  const ai = summarizeAi(data, st);
+  ai.dateSrc = dd.src;
+  return ai;
 }

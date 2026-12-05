@@ -4,7 +4,7 @@ import { deductUserCredit } from '../firebase';
 import { collection, doc, getDocs, getCountFromServer, writeBatch, serverTimestamp } from 'firebase/firestore';
 import { db } from '../firebase';
 import { buildRun, gzip, fpHash } from './PortfolioView';
-import { API, promptFor, prepareRun, previewReading } from './bulkPipeline';
+import { API, promptFor, prepareRun, previewReading, detectIndex, extractPeriod } from './bulkPipeline'; // [bulk v4]
 
 const STRIKE_STEP = 100; // Sensex strike gap in points (quick preview reader only)
 const PNL_KEYS = ['Net Real PnL', 'Net_Real_PnL', 'Net P&L', 'Net PnL', 'Net_PnL'];
@@ -25,15 +25,31 @@ export function parseStrategies(text) {
   const t = String(text || '').replace(/\r/g, '').replace(/[\u00a0\u2007\u202f]/g, ' ').replace(/[\u2010-\u2015\u2212]/g, '-').replace(/\u20b9/g, ' Rs ');
   const starts = [];
   const re = /Entry Rule:/gi;
+  const hdrRe = /^[ \t]*[#*]*[ \t]*Asset\b[^\n]*$/gim;
   let m;
-  while ((m = re.exec(t)) !== null) starts.push(m.index);
+  let prevEnd = 0;
+  while ((m = re.exec(t)) !== null) {
+    // [asset-header fix] the "Asset & Timeframe: ..." line is written ABOVE its Entry Rule, so it belongs to THIS strategy
+    let st0 = m.index;
+    const gap = t.slice(prevEnd, m.index);
+    let hm;
+    let lastH = -1;
+    hdrRe.lastIndex = 0;
+    while ((hm = hdrRe.exec(gap)) !== null) {
+      lastH = hm.index;
+      if (hm[0].length === 0) hdrRe.lastIndex++;
+    }
+    if (lastH >= 0) st0 = prevEnd + lastH;
+    starts.push(st0);
+    prevEnd = m.index + 11;
+  }
 
   return starts.map((st, k) => {
     const chunk = t.slice(st, k + 1 < starts.length ? starts[k + 1] : t.length);
     const warn = [];
 
-    const em = chunk.match(/entry at\s*(\d{1,2}):(\d{2})/i);
-    const xm = chunk.match(/Square-off all open positions at\s*(\d{1,2}):(\d{2})/i);
+    const em = chunk.match(/entry at\s*(\d{1,2}):(\d{2})/i) || chunk.match(/(?:starts?\s+checking\s+from|checking\s+from)\s*(\d{1,2}):(\d{2})/i);
+    const xm = chunk.match(/Square-off all open positions at\s*(\d{1,2}):(\d{2})/i) || chunk.match(/square-?\s?off[^\n]*?\bat\s*(\d{1,2}):(\d{2})/i);
     const mm = chunk.match(/Overall MTM Stop Loss\s*(?:Rs\.?|INR)\s*([\d,]+(?:\.\d+)?)/i);
     const mt = chunk.match(/Overall MTM Target\s*(?:Rs\.?|INR)\s*([\d,]+(?:\.\d+)?)/i);
     const sp = chunk.match(/slippage\s*(?:of|:|=)?\s*(\d+(?:\.\d+)?)\s*%?/i);
@@ -52,7 +68,7 @@ export function parseStrategies(text) {
       const endIdx = j + 1 < marks.length ? marks[j + 1].i : (rmIdx >= 0 ? rmIdx : chunk.length);
       const seg = chunk.slice(mk.i, endIdx);
 
-      const sm = seg.match(/Sell\s+ATM\s*(?:([+-])\s*(\d+))?/i);
+      const sm = seg.match(/(?:Sell|Short)\s+ATM\s*(?:([+-])\s*(\d+))?/i);
       if (!sm) warn.push('leg ' + (j + 1) + ': strike not found');
       const points = sm && sm[1] ? (sm[1] === '-' ? -1 : 1) * Number(sm[2]) : 0;
       const steps = Math.round(Math.abs(points) / STRIKE_STEP);
@@ -82,6 +98,7 @@ export function parseStrategies(text) {
       };
     });
     if (!legs.length) warn.push('no legs found');
+    if (!detectIndex(chunk)) warn.push('index not written in this strategy (AI will guess)');
     if (entry && exit && exit <= entry) warn.push('exit is not after entry');
 
     return {
@@ -92,6 +109,9 @@ export function parseStrategies(text) {
       mtmSL: mm ? Number(mm[1].replace(/,/g, '')) : 0,
       mtmTP: mt ? Number(mt[1].replace(/,/g, '')) : 0,
       slip: sp ? Number(sp[1]) : null,
+      ticker: detectIndex(chunk),
+      pFrom: (extractPeriod(chunk) || {}).from || '',
+      pTo: (extractPeriod(chunk) || {}).to || '',
       legs,
       warn,
       name: entry + '-' + exit + ' | ' + legs.map((l) => l.label).join(' + '),
@@ -164,7 +184,7 @@ function summarize(data) {
 
 function describeCfg(cfg, ai) {
   const slip = cfg.slippage !== '' ? Number(cfg.slippage) : (ai && ai.slip !== '' && ai.slip !== undefined ? Number(ai.slip) : 0);
-  return cfg.fromDate + ' to ' + cfg.toDate + ' | timeframe ' + (cfg.timeframe === 'auto' ? 'from AI' : cfg.timeframe) + ' | slippage ' + (slip ? slip + '%' : 'none') + ' | days ' + (cfg.weekdays.length ? cfg.weekdays.join(',') : 'all') + ' | DTE ' + (cfg.dtes.length ? cfg.dtes.join(',') : 'all');
+  return (ai && ai.from ? ai.from + ' to ' + ai.to + ' (date from ' + (ai.dateSrc === 'prompt' ? 'prompt' : ai.dateSrc === 'AI' ? 'AI reading' : 'settings') + ')' : cfg.fromDate + ' to ' + cfg.toDate) + ' | timeframe ' + (cfg.timeframe === 'auto' ? 'from AI' : cfg.timeframe) + ' | slippage ' + (slip ? slip + '%' : 'none') + ' | days ' + (cfg.weekdays.length ? cfg.weekdays.join(',') : 'all') + ' | DTE ' + (cfg.dtes.length ? cfg.dtes.join(',') : 'all');
 }
 
 // saves one finished backtest into the user's Portfolio, same format the Portfolio screen uses
@@ -384,8 +404,8 @@ const BADGE = {
 // before a run: quick preview from the text. after a run (or "Check AI reading"): what the AI really read
 const fieldsOf = (s, r) => {
   const ai = r && r.ai;
-  if (ai) return { entry: ai.entry || '-', exit: ai.exit || '-', legsTxt: ai.legs.join(' + '), legCount: ai.legs.length, mtmSL: ai.mtmSL ? Number(ai.mtmSL) : 0 };
-  return { entry: s.entry || '-', exit: s.exit || '-', legsTxt: s.legs.map((l) => l.label).join(' + '), legCount: s.legs.length, mtmSL: s.mtmSL || 0 };
+  if (ai) return { entry: ai.entry || '-', exit: ai.exit || '-', legsTxt: ai.legs.join(' + '), legCount: ai.legs.length, mtmSL: ai.mtmSL ? Number(ai.mtmSL) : 0, ticker: ai.ticker || '?', period: ai.from ? (ai.from === ai.to ? ai.from : ai.from + ' to ' + ai.to) : '-' };
+  return { entry: s.entry || '-', exit: s.exit || '-', legsTxt: s.legs.map((l) => l.label).join(' + '), legCount: s.legs.length, mtmSL: s.mtmSL || 0, ticker: s.ticker || '?', period: s.pFrom ? (s.pFrom === s.pTo ? s.pFrom : s.pFrom + ' to ' + s.pTo) : 'from settings' };
 };
 
 const sortVal = (s, r, key) => {
@@ -396,14 +416,17 @@ const sortVal = (s, r, key) => {
   if (key === 'exit') return f.exit;
   if (key === 'legs') return f.legCount;
   if (key === 'mtmSL') return f.mtmSL;
+  if (key === 'ticker') return f.ticker;
+  if (key === 'period') return f.period;
   if (key === 'status') return statusOf(s, r);
   const v = x[key];
   return v === null || v === undefined ? -Infinity : v;
 };
 const isOk = (s) => !!s.raw && s.raw.length > 10;
+const idxOfRow = (s, r) => { const t = fieldsOf(s, r).ticker; return t && t !== '-' && t !== '?' ? t : 'Unknown'; };
 
 const COLS = [
-  ['no', '#'], ['entry', 'Entry'], ['exit', 'Exit'], ['legs', 'Legs'], ['mtmSL', 'MTM SL'],
+  ['no', '#'], ['ticker', 'Index'], ['period', 'Date'], ['entry', 'Entry'], ['exit', 'Exit'], ['legs', 'Legs'], ['mtmSL', 'MTM SL'],
   ['trades', 'Trades'], ['pnl', 'P&L'], ['afterCharges', 'After charges'],
   ['tradeWin', 'Trade win %'], ['dayWin', 'Day win %'], ['maxDD', 'Max DD'], ['status', 'Status'],
 ];
@@ -449,10 +472,13 @@ export default function BulkStrategyRunner({ user, isSubscribed, userCredits }) 
   const [statusF, setStatusF] = useState('all');
   const [search, setSearch] = useState('');
   const [scope, setScope] = useState('all');
+  const [indexF, setIndexF] = useState('all');
+  const [scopeIndex, setScopeIndex] = useState('');
   const [startNo, setStartNo] = useState(1);
   const [count, setCount] = useState(10);
   const [fromDate, setFromDate] = useState(init.fromDate || '2026-11-01');
   const [toDate, setToDate] = useState(init.toDate || '2026-11-27');
+  const [dateMode, setDateMode] = useState(init.dateMode || 'prompt');
   const [timeframe, setTimeframe] = useState(init.timeframe || 'auto');
   const [conc, setConc] = useState(init.conc || 2);
   const [slippage, setSlippage] = useState(init.slippage || '');
@@ -476,8 +502,8 @@ export default function BulkStrategyRunner({ user, isSubscribed, userCredits }) 
 
   // remember the run settings
   useEffect(() => {
-    try { localStorage.setItem(SETTINGS_KEY, JSON.stringify({ fromDate, toDate, timeframe, conc, slippage, weekdays, dtes })); } catch (e) { /* ignore */ }
-  }, [fromDate, toDate, timeframe, conc, slippage, weekdays, dtes]);
+    try { localStorage.setItem(SETTINGS_KEY, JSON.stringify({ dateMode, fromDate, toDate, timeframe, conc, slippage, weekdays, dtes })); } catch (e) { /* ignore */ }
+  }, [dateMode, fromDate, toDate, timeframe, conc, slippage, weekdays, dtes]);
 
   // lock the page behind the panel
   useEffect(() => {
@@ -551,16 +577,30 @@ export default function BulkStrategyRunner({ user, isSubscribed, userCredits }) 
     return c;
   }, [parsed, rows]);
 
+  const indexStats = useMemo(() => {
+    const m = {};
+    parsed.forEach((s) => {
+      const r = rows[s.no];
+      const k = idxOfRow(s, r);
+      const o = m[k] || (m[k] = { name: k, n: 0, done: 0, failed: 0, pnl: 0 });
+      o.n += 1;
+      if (r && r.status === 'done') { o.done += 1; o.pnl += (r.res && r.res.pnl) || 0; }
+      else if (r && r.status === 'error') o.failed += 1;
+    });
+    return Object.values(m).sort((a, b) => b.n - a.n);
+  }, [parsed, rows]);
+
   const scopeList = useMemo(() => {
     const st = (s) => (rows[s.no] || {}).status;
     let l;
     if (scope === 'selected') l = parsed.filter((s) => sel.has(s.no));
+    else if (scope === 'index') l = parsed.filter((s) => idxOfRow(s, rows[s.no]) === scopeIndex);
     else if (scope === 'range') l = parsed.filter((s) => s.no >= startNo).slice(0, Math.max(1, count));
     else if (scope === 'pending') l = parsed.filter((s) => !st(s) || st(s) === 'stopped' || st(s) === 'edited');
     else if (scope === 'failed') l = parsed.filter((s) => st(s) === 'error' || st(s) === 'stopped');
     else l = parsed;
     return l.filter(isOk);
-  }, [parsed, rows, sel, scope, startNo, count]);
+  }, [parsed, rows, sel, scope, startNo, count, scopeIndex]);
 
   const view = useMemo(() => {
     const qq = search.trim().toLowerCase();
@@ -568,6 +608,7 @@ export default function BulkStrategyRunner({ user, isSubscribed, userCredits }) 
       const r = rows[s.no];
       const lab = statusOf(s, r);
       if (statusF !== 'all' && (GROUPS[statusF] || []).indexOf(lab) < 0) return false;
+      if (indexF !== 'all' && idxOfRow(s, r) !== indexF) return false;
       if (qq && (String(s.no) + ' ' + fieldsOf(s, r).legsTxt).toLowerCase().indexOf(qq) < 0) return false;
       return true;
     });
@@ -576,7 +617,7 @@ export default function BulkStrategyRunner({ user, isSubscribed, userCredits }) 
       const y = sortVal(b, rows[b.no], sort.key);
       return (x < y ? -1 : x > y ? 1 : 0) * sort.dir;
     });
-  }, [parsed, rows, statusF, search, sort]);
+  }, [parsed, rows, statusF, search, sort, indexF]);
 
   const pages = Math.max(1, Math.ceil(view.length / pageSize));
   const pg = Math.min(page, pages - 1);
@@ -707,7 +748,7 @@ export default function BulkStrategyRunner({ user, isSubscribed, userCredits }) 
       if (!done) { flash('err', 'Could not deduct the credit. Check your connection and try again.'); return; }
     }
 
-    const cfg = { uid, fromDate, toDate, timeframe, slippage, weekdays, dtes };
+    const cfg = { uid, dateMode, fromDate, toDate, timeframe, slippage, weekdays, dtes };
     cancelRef.current = false;
     lastPct.current = {};
     startedAt.current = Date.now();
@@ -730,7 +771,7 @@ export default function BulkStrategyRunner({ user, isSubscribed, userCredits }) 
         setRow(s.no, { status: 'running', pct: 0, stage: 'ai' });
         try {
           const prep = await prepareRun(s.raw, cfg, cancelRef);
-          setRow(s.no, { stage: 'run', ai: prep.ai, used: describeCfg(cfg, prep.ai) });
+          setRow(s.no, { stage: 'run', ai: prep.ai, used: describeCfg(cfg, prep.ai), payloadText: JSON.stringify(prep.payload, null, 1) });
           const aiName = prep.ai.entry + '-' + prep.ai.exit + ' | ' + prep.ai.legs.join(' + ');
           const onRes = saveP ? async (data) => {
             try { await saveToPortfolio(uid, { ...s, name: aiName, raw: prep.prompt }, data, folderId); setRow(s.no, { saved: true, saveErr: '' }); } catch (e) { setRow(s.no, { saveErr: (e && e.message) || 'save failed' }); }
@@ -774,7 +815,7 @@ export default function BulkStrategyRunner({ user, isSubscribed, userCredits }) 
     const list = parseStrategies(txt);
     if (list.length > 1) flash('info', 'The edit has ' + list.length + ' strategies. Only the first one is used here.');
     const base = list[0] || old;
-    const ns = { ...base, no, raw: list.length > 1 ? list[0].raw : txt, orig: old.orig || old.raw, warn: [] };
+    const ns = { ...base, no, raw: list.length > 1 ? list[0].raw : txt, orig: old.orig || old.raw, warn: [], ticker: detectIndex(txt), pFrom: (extractPeriod(txt) || {}).from || '', pTo: (extractPeriod(txt) || {}).to || '' };
     setParsed((p) => p.map((s) => (s.no === no ? ns : s)));
     setRows((p) => { const n = { ...p }; if (n[no]) n[no] = { status: 'edited' }; return n; });
     return ns;
@@ -795,7 +836,7 @@ export default function BulkStrategyRunner({ user, isSubscribed, userCredits }) 
     if (!ns) return;
     setCheckBusy(true);
     try {
-      const ai = await previewReading(ns.raw);
+      const ai = await previewReading(ns.raw, { dateMode, fromDate, toDate });
       setRow(no, { ai });
     } catch (e) {
       flash('err', 'AI check failed: ' + ((e && e.message) || e));
@@ -804,13 +845,13 @@ export default function BulkStrategyRunner({ user, isSubscribed, userCredits }) 
   };
 
   const downloadCsv = () => {
-    const head = ['No', 'Entry', 'Exit', 'Legs', 'MTM SL', 'Trades', 'P&L', 'After charges', 'Trade win %', 'Day win %', 'Max DD', 'Status', 'Error', 'Ran with'];
+    const head = ['No', 'Index', 'Date', 'Entry', 'Exit', 'Legs', 'MTM SL', 'Trades', 'P&L', 'After charges', 'Trade win %', 'Day win %', 'Max DD', 'Status', 'Error', 'Ran with'];
     const lines = [head.map(q).join(',')];
     view.forEach((s) => {
       const r = rows[s.no] || {};
       const x = r.res || {};
       const f = fieldsOf(s, r);
-      lines.push([s.no, f.entry, f.exit, f.legsTxt, f.mtmSL, x.trades, x.pnl, x.afterCharges, x.tradeWin, x.dayWin, x.maxDD, statusOf(s, r), r.err || '', r.used || ''].map(q).join(','));
+      lines.push([s.no, f.ticker, f.period, f.entry, f.exit, f.legsTxt, f.mtmSL, x.trades, x.pnl, x.afterCharges, x.tradeWin, x.dayWin, x.maxDD, statusOf(s, r), r.err || '', r.used || ''].map(q).join(','));
     });
     const blob = new Blob(['\uFEFF' + lines.join('\n')], { type: 'text/csv;charset=utf-8' });
     const a = document.createElement('a');
@@ -905,9 +946,20 @@ export default function BulkStrategyRunner({ user, isSubscribed, userCredits }) 
               </Section>
 
               <Section n="2" title="Run settings" right={<span className="text-[11px] text-slate-500">Same options as the normal Run</span>}>
+                <div className="mb-3 rounded-lg border border-slate-200 bg-slate-50 p-3 text-[12px] text-slate-700">
+                  <div className="mb-1.5 text-[10px] font-semibold uppercase tracking-wider text-slate-500">Which dates to test?</div>
+                  <label className="flex cursor-pointer items-start gap-2">
+                    <input type="radio" name="bulkDateMode" disabled={running} checked={dateMode === 'prompt'} onChange={() => setDateMode('prompt')} className="mt-0.5" />
+                    <span><b>Use the date written in each strategy</b> (the Period line). If a strategy has no date, the From / To below are used. Same as the normal screen.</span>
+                  </label>
+                  <label className="mt-1.5 flex cursor-pointer items-start gap-2">
+                    <input type="radio" name="bulkDateMode" disabled={running} checked={dateMode === 'settings'} onChange={() => setDateMode('settings')} className="mt-0.5" />
+                    <span><b>Use the From / To below for every strategy</b> (the date written in the prompt is ignored).</span>
+                  </label>
+                </div>
                 <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-5">
-                  <div><Lbl>From</Lbl><input type="date" disabled={running} value={fromDate} onChange={(e) => setFromDate(e.target.value)} className={fieldCls + ' w-full'} /></div>
-                  <div><Lbl>To</Lbl><input type="date" disabled={running} value={toDate} onChange={(e) => setToDate(e.target.value)} className={fieldCls + ' w-full'} /></div>
+                  <div><Lbl>{dateMode === 'prompt' ? 'From (only if prompt has no date)' : 'From'}</Lbl><input type="date" disabled={running} value={fromDate} onChange={(e) => setFromDate(e.target.value)} className={fieldCls + ' w-full'} /></div>
+                  <div><Lbl>{dateMode === 'prompt' ? 'To (only if prompt has no date)' : 'To'}</Lbl><input type="date" disabled={running} value={toDate} onChange={(e) => setToDate(e.target.value)} className={fieldCls + ' w-full'} /></div>
                   <div>
                     <Lbl>Timeframe</Lbl>
                     <select disabled={running} value={timeframe} onChange={(e) => setTimeframe(e.target.value)} className={fieldCls + ' w-full'}>
@@ -962,7 +1014,7 @@ export default function BulkStrategyRunner({ user, isSubscribed, userCredits }) 
                   {saveP && folderSel === '__new__' ? <input disabled={running} value={newFolderName} maxLength={40} onChange={(e) => setNewFolderName(e.target.value)} placeholder="New folder name (blank = Bulk date)" className={fieldCls + ' w-56'} /> : null}
                   <span className="text-[11px] text-slate-400">Portfolio holds up to {PORTFOLIO_MAX} strategies.</span>
                 </div>
-                <p className="mt-2 text-[11px] text-slate-400">Index, legs, strikes, expiry, quantity, SL / target and every other detail come from the AI reading, exactly as on the normal screen. Only dates, filters and slippage come from here.</p>
+                <p className="mt-2 text-[11px] text-slate-400">Index, legs, strikes, expiry, quantity, SL / target and every other detail come from the AI reading, exactly as on the normal screen. Dates (only when you choose so, or when a strategy has none), filters and slippage come from here.</p>
               </Section>
 
               <Section
@@ -979,10 +1031,17 @@ export default function BulkStrategyRunner({ user, isSubscribed, userCredits }) 
                   <select disabled={running || !parsed.length} value={scope} onChange={(e) => setScope(e.target.value)} className={fieldCls}>
                     <option value="all">All strategies</option>
                     <option value="selected">Selected rows ({sel.size})</option>
+                    <option value="index">Only one index</option>
                     <option value="range">Range (start # and how many)</option>
                     <option value="pending">Not run yet</option>
                     <option value="failed">Failed or stopped</option>
                   </select>
+                  {scope === 'index' ? (
+                    <select disabled={running} value={scopeIndex} onChange={(e) => setScopeIndex(e.target.value)} className={fieldCls}>
+                      <option value="">Choose index...</option>
+                      {indexStats.map((o) => <option key={o.name} value={o.name}>{o.name} ({o.n})</option>)}
+                    </select>
+                  ) : null}
                   {scope === 'range' ? (
                     <>
                       <label className="flex items-center gap-1 text-[12px] text-slate-600">Start at # <input type="number" min={1} value={startNo} onChange={(e) => setStartNo(Math.max(1, Number(e.target.value) || 1))} className={fieldCls + ' w-20'} /></label>
@@ -1017,6 +1076,15 @@ export default function BulkStrategyRunner({ user, isSubscribed, userCredits }) 
                 {parsed.length ? (
                   <>
                     <div className="mt-3 flex flex-wrap items-center gap-2">
+                      <div className="flex w-full flex-wrap items-center gap-1.5">
+                        <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">Index wise</span>
+                        <button type="button" onClick={() => { setIndexF('all'); setPage(0); }} className={chip(indexF === 'all', 'bg-slate-800 text-white border-slate-800')}>All {parsed.length}</button>
+                        {indexStats.map((o) => (
+                          <button key={o.name} type="button" onClick={() => { setIndexF(o.name); setPage(0); }} className={chip(indexF === o.name, 'bg-indigo-50 text-indigo-700 border-indigo-300')} title={o.name + ': ' + o.n + ' strategies, ' + o.done + ' done, ' + o.failed + ' failed'}>
+                            {o.name} {o.n}{o.done ? ' | done ' + o.done + ' | P&L ' + inr(Math.round(o.pnl)) : ''}
+                          </button>
+                        ))}
+                      </div>
                       <select value={statusF} onChange={(e) => { setStatusF(e.target.value); setPage(0); }} className={fieldCls}>
                         <option value="all">All status</option>
                         <option value="ready">Ready</option>
@@ -1058,6 +1126,8 @@ export default function BulkStrategyRunner({ user, isSubscribed, userCredits }) 
                               <tr key={s.no} onClick={() => setDetailNo(s.no)} className={'cursor-pointer border-t border-slate-100 hover:bg-indigo-50/50 ' + (lab === 'Failed' ? 'bg-rose-50/40' : sel.has(s.no) ? 'bg-indigo-50/60' : '')}>
                                 <td className="px-2 py-1.5" onClick={(e) => e.stopPropagation()}><input type="checkbox" checked={sel.has(s.no)} onChange={() => toggleOne(s.no)} /></td>
                                 <td className="px-2 py-1.5 font-semibold">{s.no}</td>
+                                <td className={'px-2 py-1.5 font-semibold ' + (f.ticker === '?' ? 'text-rose-600' : 'text-slate-800')} title={f.ticker === '?' ? 'Index not written in this strategy. The AI will guess.' : ''}>{f.ticker}</td>
+                                <td className="whitespace-nowrap px-2 py-1.5">{f.period}</td>
                                 <td className="px-2 py-1.5">{f.entry}</td>
                                 <td className="px-2 py-1.5">{f.exit}</td>
                                 <td className="max-w-[300px] truncate whitespace-nowrap px-2 py-1.5" title={f.legsTxt}>{f.legsTxt || '-'}</td>
@@ -1128,6 +1198,12 @@ export default function BulkStrategyRunner({ user, isSubscribed, userCredits }) 
                     <span className={'inline-block rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ' + (BADGE[statusOf(detail, detailRow)] || '')}>{statusOf(detail, detailRow)}</span>
                     {detailRow.err ? <div className="mt-2 rounded-lg border border-rose-200 bg-rose-50 p-2 text-[12px] text-rose-700">{detailRow.err}</div> : null}
                     {detailRow.used ? <div className="mt-2 text-[11px] text-slate-500">Ran with: {detailRow.used}</div> : null}
+                    {detailRow.payloadText ? (
+                      <details className="mt-2">
+                        <summary className="cursor-pointer text-[11px] font-semibold text-indigo-600">Exact request sent to the backtest engine</summary>
+                        <pre className="mt-1 max-h-64 overflow-auto rounded bg-slate-900 p-2 text-[10px] text-slate-100">{detailRow.payloadText}</pre>
+                      </details>
+                    ) : null}
                   </div>
 
                   {detailRow.res ? (
@@ -1160,9 +1236,28 @@ export default function BulkStrategyRunner({ user, isSubscribed, userCredits }) 
                     </div>
                     {detailRow.ai ? (
                       <div className="space-y-1.5 text-[12px] text-slate-700">
-                        <div>Index <b>{detailRow.ai.ticker || '?'}</b> | Entry <b>{detailRow.ai.entry || '?'}</b> | Exit <b>{detailRow.ai.exit || '?'}</b> | Overall MTM SL <b>{detailRow.ai.mtmSL || 'none'}</b> | Overall MTM target <b>{detailRow.ai.mtmTP || 'none'}</b> | Slippage in prompt <b>{detailRow.ai.slip || 'none'}</b></div>
+                        {detailRow.ai.general ? (
+                          <div className="space-y-1.5">
+                            <div className="flex flex-wrap gap-1.5">
+                              {detailRow.ai.general.map((p) => (
+                                <span key={p[0]} className="rounded border border-slate-200 bg-white px-2 py-0.5 text-[11px] text-slate-600">{p[0]}: <b className="text-slate-800">{p[1]}</b></span>
+                              ))}
+                            </div>
+                            {detailRow.ai.indicators && detailRow.ai.indicators.length ? <div className="text-[11px] text-slate-600">Indicators: <b>{detailRow.ai.indicators.join(' | ')}</b></div> : null}
+                            {detailRow.ai.dateSrc ? <div className="text-[11px] text-slate-500">Dates taken from: <b>{detailRow.ai.dateSrc === 'prompt' ? 'the Period written in the prompt' : detailRow.ai.dateSrc === 'AI' ? 'the AI reading' : 'the From / To in run settings'}</b></div> : null}
+                          </div>
+                        ) : (
+                          <div>Index <b>{detailRow.ai.ticker || '?'}</b> | Entry <b>{detailRow.ai.entry || '?'}</b> | Exit <b>{detailRow.ai.exit || '?'}</b> | Overall MTM SL <b>{detailRow.ai.mtmSL || 'none'}</b> | Overall MTM target <b>{detailRow.ai.mtmTP || 'none'}</b> | Slippage in prompt <b>{detailRow.ai.slip || 'none'}</b></div>
+                        )}
                         {detailRow.ai.legs.map((l, i) => (
-                          <div key={i} className="rounded border border-slate-200 bg-white px-2 py-1"><b>Leg {i + 1}</b> {l}</div>
+                          <div key={i} className="rounded border border-slate-200 bg-white px-2 py-1">
+                            <div><b>Leg {i + 1}</b> {l}</div>
+                            {detailRow.ai.legsFull && detailRow.ai.legsFull[i] ? (
+                              <div className="mt-1 flex flex-wrap gap-1">
+                                {detailRow.ai.legsFull[i].map((p) => <span key={p[0]} className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] text-slate-600">{p[0]}: <b className="text-slate-800">{p[1]}</b></span>)}
+                              </div>
+                            ) : null}
+                          </div>
                         ))}
                         {aiLines.length ? (
                           <div className="mt-1 space-y-1">
