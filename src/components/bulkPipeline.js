@@ -797,7 +797,7 @@ export function summarizeAi(data, st) {
 const hasTfInPrompt = (p) => /\b(?:1|3|5|10|15|30)\s?-?\s?(?:m|min|mins|minute|minutes)\b/i.test(String(p || '')) || /\b(?:timeframe|tf)\s*[:=]?\s*\d/i.test(String(p || ''));
 
 async function parseWithRetry(prompt, cancelRef) {
-  const data = await parseWithRetry(prompt, cancelRef);
+  const data = await fetchParse(prompt, cancelRef);
   if (data && data.status === 'success') return data;
   const extra = '\n\nNote: Timeframe is 1m. The entry and exit times written above are exact and intentional (entries after 15:00 are allowed). Do not ask for confirmation, use these values as given.';
   const d2 = await fetchParse(prompt + extra, cancelRef);
