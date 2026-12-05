@@ -15,7 +15,7 @@ const SECS = [15, 30, 60, 90];
 const SPEEDS = [0.5, 1, 2, 4];
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const INTRO = 2400;
-const OUTRO = 4500;
+const OUTRO = 6000;
 const GREEN = '#34d399';
 const RED = '#fb7185';
 const GREY = '#94a3b8';
@@ -671,9 +671,10 @@ const record = async ({ data, narr, aspect, seconds, sound, quality, fps, lang, 
       const name = `AlgoSay_equity_${aspect.replace(':', 'x')}_${quality}.${ext}`;
       resolve({ url: URL.createObjectURL(blob), name, file: new File([blob], name, { type }), ext });
     };
+    // PATCH_TAIL_V2: flush encoder, stop tracks only after the recorder has finished
     const stopAll = () => {
-      try { rec.stop(); } catch (e) { /* ignore */ }
-      stream.getTracks().forEach((t) => t.stop());
+      try { if (rec.state !== 'inactive') { try { rec.requestData(); } catch (e) { /* ignore */ } rec.stop(); } } catch (e) { /* ignore */ }
+      setTimeout(() => { try { stream.getTracks().forEach((t) => t.stop()); } catch (e) { /* ignore */ } }, 3000);
     };
     const playMs = seconds * 1000;
     const total = INTRO + playMs + OUTRO;
@@ -719,7 +720,7 @@ const record = async ({ data, narr, aspect, seconds, sound, quality, fps, lang, 
         }
       } catch (err) { cancelled = true; stopAll(); cleanup(); reject(err); return; }
       const pct = Math.min(99, Math.round(((introEl + pv + outroEl) / total) * 100));
-      if (pct !== lastPct) { lastPct = pct; if (onProgress) onProgress(pct); }
+      if (pct !== lastPct) { lastPct = pct; if ((pct % 5 === 0 || pct >= 99) && onProgress) onProgress(pct); }
       if (outroEl >= OUTRO && (!(voice && isSpeaking()) || outroEl >= OUTRO + 6000)) { stopAll(); return; }
       requestAnimationFrame(frame);
     };
@@ -903,7 +904,6 @@ const EquityReplay = ({ result, autoPlay = false }) => {
       const out = await record({
         data, narr: vNarr, aspect, seconds, sound, quality, fps, lang, voiceName, withTax,
         onProgress: (pct) => setExp((x) => (x.pct === pct ? x : { ...x, pct })),
-        onFrame: (p) => setPos(p), // the screen follows the recording
         shouldStop: () => stopRef.current,
       });
       setExp({ busy: false, pct: 100, url: out.url, name: out.name, err: '', file: out.file });

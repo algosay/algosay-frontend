@@ -1106,12 +1106,13 @@ const recordReplayVideo = async ({ pts, trades, narr, day, dow, start, end, aspe
       const name = `AlgoSay_replay_${day}_${aspect.replace(':', 'x')}_${quality}.${ext}`;
       resolve({ url: URL.createObjectURL(blob), name, file: new File([blob], name, { type }), ext });
     };
+    // PATCH_TAIL_V2: flush encoder, stop tracks only after the recorder has finished
     const stopAll = () => {
-      try { rec.stop(); } catch (e) { /* ignore */ }
-      stream.getTracks().forEach((t) => t.stop());
+      try { if (rec.state !== 'inactive') { try { rec.requestData(); } catch (e) { /* ignore */ } rec.stop(); } } catch (e) { /* ignore */ }
+      setTimeout(() => { try { stream.getTracks().forEach((t) => t.stop()); } catch (e) { /* ignore */ } }, 3000);
     };
     const introMs = 2200;
-    const outroMs = 3800;
+    const outroMs = 5300;
     const playMs = seconds * 1000;
     const total = introMs + playMs + outroMs;
     const span = (end - start) || 1;
@@ -1165,7 +1166,7 @@ const recordReplayVideo = async ({ pts, trades, narr, day, dow, start, end, aspe
         drawFrame(ctx, dim.w, dim.h, o, m, outroT, introT);
       } catch (err) { cancelled = true; stopAll(); cleanup(); reject(err); return; }
       const pct = Math.min(99, Math.round(((introEl + pv + outroEl) / total) * 100));
-      if (pct !== lastPct) { lastPct = pct; if (onProgress) onProgress(pct); }
+      if (pct !== lastPct) { lastPct = pct; if ((pct % 5 === 0 || pct >= 99) && onProgress) onProgress(pct); }
       if (outroEl >= outroMs && (!(voice && isSpeaking()) || outroEl >= outroMs + 6000)) { stopAll(); return; }
       requestAnimationFrame(frame);
     };

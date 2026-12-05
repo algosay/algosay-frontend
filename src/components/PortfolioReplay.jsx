@@ -28,7 +28,7 @@ const SIZES = { '16:9': { w: 1920, h: 1080 }, '9:16': { w: 1080, h: 1920 }, '1:1
 const SECS = [15, 30, 60, 90];
 const SPEEDS = [1, 2, 5, 10, 20];
 const INTRO = 2200;
-const OUTRO = 3800;
+const OUTRO = 5300;
 const W = 1000;
 const H = 440;
 const PL = 58;
@@ -799,9 +799,10 @@ const recordVideo = (o) => new Promise((resolve, reject) => {
     const name = 'AlgoSay_portfolio_' + o.day + '_' + o.aspect.replace(':', 'x') + '_' + o.quality + '.' + ext;
     resolve({ url: URL.createObjectURL(blob), name, file: new File([blob], name, { type }) });
   };
+  // PATCH_TAIL_V2: flush encoder, stop tracks only after the recorder has finished
   const stopAll = () => {
-    try { rec.stop(); } catch (e) { /* ignore */ }
-    stream.getTracks().forEach((t) => t.stop());
+    try { if (rec.state !== 'inactive') { try { rec.requestData(); } catch (e) { /* ignore */ } rec.stop(); } } catch (e) { /* ignore */ }
+    setTimeout(() => { try { stream.getTracks().forEach((t) => t.stop()); } catch (e) { /* ignore */ } }, 3000);
   };
 
   const playMs = o.seconds * 1000;
