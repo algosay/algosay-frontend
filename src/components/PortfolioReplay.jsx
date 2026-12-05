@@ -782,11 +782,20 @@ const recordVideo = (o) => new Promise((resolve, reject) => {
   let cancelled = false;
   rec.ondataavailable = (e) => { if (e.data && e.data.size) chunks.push(e.data); };
   rec.onerror = (e) => { cleanup(); reject((e && e.error) || new Error('Recorder error')); };
-  rec.onstop = () => {
+  rec.onstop = async () => {
     cleanup();
     if (cancelled) { reject(new Error('Cancelled')); return; }
     const type = mime.split(';')[0];
-    const blob = new Blob(chunks, { type });
+    // PATCH_SEEKABLE_V1
+    let blob = new Blob(chunks, { type });
+    if (type.indexOf('webm') >= 0) {
+      try {
+        const mod = await import('webm-duration-fix');
+        const fixFn = mod.default || mod.fixWebmDuration || mod;
+        const fixed = await fixFn(blob);
+        if (fixed && fixed.size) blob = fixed;
+      } catch (e) { /* keep original blob if the fix fails */ }
+    }
     const ext = type.indexOf('mp4') >= 0 ? 'mp4' : 'webm';
     const name = 'AlgoSay_portfolio_' + o.day + '_' + o.aspect.replace(':', 'x') + '_' + o.quality + '.' + ext;
     resolve({ url: URL.createObjectURL(blob), name, file: new File([blob], name, { type }) });
@@ -805,9 +814,11 @@ const recordVideo = (o) => new Promise((resolve, reject) => {
   let pv = 0;
   let outroEl = 0;
   let lastPct = -1;
-  let lastUi = 0;
   let evI = 0;
   let outroFired = false;
+  // PATCH_VIDEO_TAIL_V1
+  let tailEl = 0;
+  const TAIL = 900;
   const frame = (now) => {
     if (!last) last = now;
     const dt = Math.min(1000, now - last);
@@ -827,7 +838,6 @@ const recordVideo = (o) => new Promise((resolve, reject) => {
           if (actx && dest && wantFx) playSfx(actx, dest, 'EXIT', ev[evI].tone === 'down' ? -1 : 1);
           evI += 1;
         }
-        if (o.onFrame && now - lastUi > 400) { lastUi = now; o.onFrame(p); }
         drawVideoFrame(ctx, dim.w, dim.h, { ...base, phase: 'play', p });
       } else {
         outroEl += dt;
@@ -836,8 +846,18 @@ const recordVideo = (o) => new Promise((resolve, reject) => {
       }
     } catch (err) { cancelled = true; stopAll(); cleanup(); reject(err); return; }
     const pct = Math.min(99, Math.round(((introEl + pv + outroEl) / total) * 100));
-    if (pct !== lastPct) { lastPct = pct; if (o.onProgress) o.onProgress(pct); }
-    if (outroEl >= OUTRO) { stopAll(); return; }
+    if (pct !== lastPct) {
+      lastPct = pct;
+      if ((pct % 5 === 0 || pct >= 99) && o.onProgress) o.onProgress(pct);
+    }
+    if (outroEl >= OUTRO) {
+      tailEl += dt;
+      if (tailEl >= TAIL) {
+        try { rec.requestData(); } catch (e) { /* ignore */ }
+        setTimeout(stopAll, 200);
+        return;
+      }
+    }
     requestAnimationFrame(frame);
   };
   drawVideoFrame(ctx, dim.w, dim.h, { ...base, phase: 'intro', introT: 0 });
@@ -995,7 +1015,6 @@ export default function PortfolioReplay({ A, defaultOpen }) {
         m, mode, sel, hl, nm, day: d, modeLabel, aspect, seconds, quality, fps, sound, caps, trs,
         markers: showMk ? trEvs.map((e) => ({ at: e.at, kind: e.kind, pnl: Number(e.t[T_GROSS]) || 0 })) : [],
         onProgress: (pct) => setExp((x) => (x.pct === pct ? x : { ...x, pct })),
-        onFrame: (p) => setIdx(p),
         shouldStop: () => stopRef.current,
       });
       setExp({ busy: false, pct: 100, url: out.url, name: out.name, err: '', file: out.file });
