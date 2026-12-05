@@ -940,7 +940,7 @@ export default function BulkStrategyRunner({ user, isSubscribed, userCredits }) 
       const r = rows[s.no] || {};
       const x = r.res || {};
       const f = fieldsOf(s, r);
-      lines.push([s.no, f.ticker, f.period, f.entry, f.exit, f.legsTxt, f.mtmSL, x.trades, x.pnl, x.afterCharges, x.tradeWin, x.dayWin, x.maxDD, statusOf(s, r), r.err || '', r.used || ''].map(q).join(','));
+      lines.push([s.no, f.ticker, periodOf(s, r), f.entry, f.exit, f.legsTxt, f.mtmSL, x.trades, x.pnl, x.afterCharges, x.tradeWin, x.dayWin, x.maxDD, statusOf(s, r), r.err || '', r.used || ''].map(q).join(','));
     });
     const blob = new Blob(['\uFEFF' + lines.join('\n')], { type: 'text/csv;charset=utf-8' });
     const a = document.createElement('a');
@@ -954,6 +954,13 @@ export default function BulkStrategyRunner({ user, isSubscribed, userCredits }) 
   const eta = running && prog.finished > 0 ? Math.round((elapsed / prog.finished) * (prog.total - prog.finished)) : null;
   const pct = prog.total ? Math.round((prog.finished / prog.total) * 100) : 0;
   const chip = (on, tone) => 'px-2.5 py-0.5 text-[11px] font-semibold rounded-full border cursor-pointer disabled:cursor-not-allowed ' + (on ? tone : 'bg-white text-slate-500 border-slate-200 hover:border-slate-400');
+  // [bulk v8] Date column shows the dates that will really be used
+  const periodOf = (s, r) => {
+    const f = fieldsOf(s, r);
+    if (r && r.ai) return f.period;
+    if (s.pFrom && dateMode !== 'settings') return f.period;
+    return fromDate === toDate ? fromDate : fromDate + ' to ' + toDate;
+  };
   const noticeCls = notice ? (notice.type === 'err' ? 'bg-rose-50 border-rose-200 text-rose-700' : notice.type === 'ok' ? 'bg-emerald-50 border-emerald-200 text-emerald-700' : 'bg-sky-50 border-sky-200 text-sky-700') : '';
   const aiLines = detailRow.ai && detailRow.ai.explanation ? String(detailRow.ai.explanation).split('\n').filter((l) => l.trim()).map((l) => l.replace(/^[\s*\-\d.]+\s*/, '')) : [];
 
@@ -1047,8 +1054,8 @@ export default function BulkStrategyRunner({ user, isSubscribed, userCredits }) 
                   </label>
                 </div>
                 <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-5">
-                  <div><Lbl>{dateMode === 'prompt' ? 'From (only if prompt has no date)' : 'From'}</Lbl><input type="date" disabled={running} value={fromDate} onChange={(e) => setFromDate(e.target.value)} className={fieldCls + ' w-full'} /></div>
-                  <div><Lbl>{dateMode === 'prompt' ? 'To (only if prompt has no date)' : 'To'}</Lbl><input type="date" disabled={running} value={toDate} onChange={(e) => setToDate(e.target.value)} className={fieldCls + ' w-full'} /></div>
+                  <div><Lbl>{dateMode === 'prompt' ? 'From (only if prompt has no date)' : 'From'}</Lbl><input type="date" disabled={running} value={fromDate} onChange={(e) => { setFromDate(e.target.value); setDateMode('settings'); }} className={fieldCls + ' w-full'} /></div>
+                  <div><Lbl>{dateMode === 'prompt' ? 'To (only if prompt has no date)' : 'To'}</Lbl><input type="date" disabled={running} value={toDate} onChange={(e) => { setToDate(e.target.value); setDateMode('settings'); }} className={fieldCls + ' w-full'} /></div>
                   <div>
                     <Lbl>Timeframe</Lbl>
                     <select disabled={running} value={timeframe} onChange={(e) => setTimeframe(e.target.value)} className={fieldCls + ' w-full'}>
@@ -1216,7 +1223,7 @@ export default function BulkStrategyRunner({ user, isSubscribed, userCredits }) 
                                 <td className="px-2 py-1.5" onClick={(e) => e.stopPropagation()}><input type="checkbox" checked={sel.has(s.no)} onChange={() => toggleOne(s.no)} /></td>
                                 <td className="px-2 py-1.5 font-semibold">{s.no}</td>
                                 <td className={'px-2 py-1.5 font-semibold ' + (f.ticker === '?' ? 'text-rose-600' : 'text-slate-800')} title={f.ticker === '?' ? 'Index not written in this strategy. The AI will guess.' : ''}>{f.ticker}</td>
-                                <td className="whitespace-nowrap px-2 py-1.5">{f.period}</td>
+                                <td className="whitespace-nowrap px-2 py-1.5" title={r.ai ? 'Date this strategy was read / run with' : dateMode === 'settings' ? 'From / To of run settings' : 'Date written in the strategy'}>{periodOf(s, r)}</td>
                                 <td className="px-2 py-1.5">{f.entry}</td>
                                 <td className="px-2 py-1.5">{f.exit}</td>
                                 <td className="max-w-[300px] truncate whitespace-nowrap px-2 py-1.5" title={f.legsTxt}>{f.legsTxt || '-'}</td>
