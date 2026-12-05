@@ -15,6 +15,15 @@ const INDEX_STEP_SIZES = {
   "BANKEX": 100
 };
 
+// PATCH_CUTOFF_V1: an entry at or after the cutoff (default 15:00) was blocked, giving 0 trades. Cutoff now moves to 15:29.
+const cutoffFor = (cut, entryT) => {
+  const c = String(cut || '15:00');
+  const m = String(entryT || '').match(/^(\d{1,2}):(\d{2})$/);
+  if (!m) return c;
+  const e = String(m[1]).padStart(2, '0') + ':' + m[2];
+  return /^\d{2}:\d{2}$/.test(c) && c <= e ? '15:29' : c;
+};
+
 const DEFAULT_RISK_EXTRA = {
   overallLockTrigger: '', overallLockProfit: '', overallLockTrailX: '', overallLockTrailY: '', overallLockUnit: 'Rs', overallIntrabar: false,
   combinedLockTrigger: '', combinedLockProfit: '', combinedLockTrailX: '', combinedLockTrailY: '', combinedTrailX: '', combinedTrailY: '', combinedLockUnit: 'Pts'
@@ -440,7 +449,7 @@ export const useAppLogic = () => {
           condition: leg.condition || leg.trigger_condition || '',
           trigger_condition: leg.trigger_condition || leg.condition || '',
           is_recurring: leg.is_recurring !== undefined ? leg.is_recurring : (Boolean(leg.condition || leg.trigger_condition)),
-          cutoff_time: leg.cutoff_time || '15:00',
+          cutoff_time: cutoffFor(leg.cutoff_time, leg.entryTime || leg.entry_time || entry.entryTime),
           entry_on_open: leg.entry_on_open !== undefined ? leg.entry_on_open : (Boolean(leg.condition || leg.trigger_condition))
         };
       });
@@ -739,7 +748,7 @@ export const useAppLogic = () => {
         condition: leg.condition || leg.trigger_condition || '',
         trigger_condition: leg.trigger_condition || leg.condition || '',
         is_recurring: leg.is_recurring !== undefined ? leg.is_recurring : (Boolean(leg.condition || leg.trigger_condition)),
-        cutoff_time: leg.cutoff_time || '15:00',
+        cutoff_time: cutoffFor(leg.cutoff_time, leg.entryTime || entryTime),
         entry_on_open: leg.entry_on_open !== undefined ? leg.entry_on_open : (Boolean(leg.condition || leg.trigger_condition))
     }));
 
