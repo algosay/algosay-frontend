@@ -42,10 +42,18 @@ const isoDate = (y, m, d) => {
 };
 
 // reads the "Period: ..." (or "Date: ...") line of a strategy. returns { from, to } as yyyy-mm-dd, or null
-export function extractPeriod(raw) {
+// [bulk v7] a date range written inside the sentence, e.g. "... 01.01.2026 to 03.12.2026 ..." (no "Period:" word needed)
+const DATE_TOK = '(?:\\d{4}[-/.]\\d{1,2}[-/.]\\d{1,2}|\\d{1,2}[-/.]\\d{1,2}[-/.]\\d{4}|\\d{1,2}(?:st|nd|rd|th)?[ \\t]+[A-Za-z]{3,9}\\.?,?[ \\t]+\\d{4}|[A-Za-z]{3,9}\\.?[ \\t]+\\d{1,2}(?:st|nd|rd|th)?,?[ \\t]+\\d{4})';
+function extractRange(t) { // [bulk v7]
+  const re = new RegExp('(' + DATE_TOK + ')[ \\t]*(?:to|till|until|through|-|\\u2013)[ \\t]*(' + DATE_TOK + ')', 'i');
+  const m = t.match(re);
+  return m ? extractPeriod('Period: ' + m[0], true) : null;
+}
+
+export function extractPeriod(raw, nf) {
   const t = String(raw || '').replace(/[\u00a0\u2007\u202f]/g, ' ');
   const lm = t.match(/^[ \t#*]*(?:backtest[ \t]+)?(?:period|date[ \t]*range|dates?)\b[^\n]*$/im);
-  if (!lm) return null;
+  if (!lm) return nf ? null : extractRange(t);
   const line = lm[0];
   const found = [];
   let m;
@@ -64,7 +72,7 @@ export function extractPeriod(raw) {
     if (mo) found.push({ i: m.index, v: isoDate(m[3], mo, m[2]) });
   }
   const vals = found.filter((x) => x.v).sort((a, b) => a.i - b.i).map((x) => x.v);
-  if (!vals.length) return null;
+  if (!vals.length) return nf ? null : extractRange(t);
   let from = vals[0];
   let to = vals[1] || vals[0];
   if (from > to) { const x = from; from = to; to = x; }

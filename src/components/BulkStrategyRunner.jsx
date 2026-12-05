@@ -68,14 +68,40 @@ export function parseStrategies(text) {
   starts.sort((a, b) => a - b);
   for (let si = starts.length - 1; si > 0; si--) { if (starts[si] === starts[si - 1]) starts.splice(si, 1); }
 
+  // [bulk v7] free-form text with NO "Entry Rule:" line: one strategy per paragraph (blank line / "Strategy 2" / "---" between them)
+  if (!/Entry Rule:/i.test(t)) {
+    starts.length = 0;
+    const isSep = (l) => { const x = l.trim(); return !x || /^[-=_*#~\s]{3,}$/.test(x) || /^[#*\s]*(strategy|strat|test|case|set|no\.?)\s*[#:.\-]?\s*\d+\s*[:.\-)]?\s*$/i.test(x); };
+    const kw = /\b(?:sell|buy|short|long|leg|entry|CE|PE|ATM|ITM|OTM|straddle|strangle)\b/i;
+    const closedRe = /square[- ]?off|\bexit\b|\bperiod\b|\d{1,2}[./-]\d{1,2}[./-]\d{4}|\d{4}-\d{2}-\d{2}/i;
+    const blocks = [];
+    let off = 0;
+    let inBlock = false;
+    let bStart = 0;
+    t.split('\n').forEach((ln) => {
+      const sep = isSep(ln);
+      if (!sep && !inBlock) { inBlock = true; bStart = off; }
+      if (sep && inBlock) { blocks.push([bStart, off]); inBlock = false; }
+      off += ln.length + 1;
+    });
+    if (inBlock) blocks.push([bStart, t.length]);
+    let cur = '';
+    blocks.forEach((b) => {
+      const bt = t.slice(b[0], b[1]);
+      if (starts.length && !closedRe.test(cur)) { cur += '\n' + bt; return; }
+      if (kw.test(bt)) { starts.push(b[0]); cur = bt; }
+      else if (starts.length) cur += '\n' + bt;
+    });
+  }
+
   return starts.map((st, k) => {
     const chunk = t.slice(st, k + 1 < starts.length ? starts[k + 1] : t.length);
     const warn = [];
 
     const em = chunk.match(/entry at\s*(\d{1,2}):(\d{2})/i) || chunk.match(/(?:starts?\s+checking\s+from|checking\s+from)\s*(\d{1,2}):(\d{2})/i) || chunk.match(/entry\s+(?:starts?\s+)?at\s*(\d{1,2}):(\d{2})/i) || chunk.match(/from\s+(\d{1,2}):(\d{2})\s*(?:am|pm)?\s+to/i);
     const xm = chunk.match(/Square-off all open positions at\s*(\d{1,2}):(\d{2})/i) || chunk.match(/square-?\s?off[^\n]*?\bat\s*(\d{1,2}):(\d{2})/i);
-    const mm = chunk.match(/Overall MTM Stop Loss\s*(?:Rs\.?|INR)\s*([\d,]+(?:\.\d+)?)/i);
-    const mt = chunk.match(/Overall MTM Target\s*(?:Rs\.?|INR)\s*([\d,]+(?:\.\d+)?)/i);
+    const mm = chunk.match(/Overall MTM Stop Loss\s*(?:Rs\.?|INR)\s*([\d,]+(?:\.\d+)?)/i) || chunk.match(/(?:total|overall)\s+mtm\s+stop\s*loss\s*(?:of|:|=)?\s*(?:Rs\.?|INR)?\s*([\d,]+(?:\.\d+)?)/i);
+    const mt = chunk.match(/Overall MTM Target\s*(?:Rs\.?|INR)\s*([\d,]+(?:\.\d+)?)/i) || chunk.match(/(?:total|overall)\s+mtm\s+target\s*(?:of|:|=)?\s*(?:Rs\.?|INR)?\s*([\d,]+(?:\.\d+)?)/i);
     const sp = chunk.match(/slippage\s*(?:of|:|=)?\s*(\d+(?:\.\d+)?)\s*%?/i);
     const entry = em ? pad2(em[1]) + ':' + em[2] : '';
     const exit = xm ? pad2(xm[1]) + ':' + xm[2] : '';
@@ -123,6 +149,12 @@ export function parseStrategies(text) {
     });
     if (!legs.length && /ATM/i.test(chunk) && /\bCE\b/.test(chunk) && /\bPE\b/.test(chunk)) {
       ['CE', 'PE'].forEach((tp) => legs.push({ type: tp, strikeType: 'ATM', steps: 0, target: 0, stopLoss: 0, slReentry: 0, tgtReexecute: 0, label: 'SELL ATM ' + tp }));
+    }
+    if (!legs.length) {
+      const seen = [];
+      chunk.replace(/\b(CE|PE)\b/g, (x) => { if (seen.indexOf(x) < 0) seen.push(x); return x; });
+      const pos = /\b(?:sell|short)\b/i.test(chunk) ? 'SELL' : /\b(?:buy|long)\b/i.test(chunk) ? 'BUY' : 'SELL';
+      seen.forEach((tp) => legs.push({ type: tp, strikeType: 'ATM', steps: 0, target: 0, stopLoss: 0, slReentry: 0, tgtReexecute: 0, label: pos + ' ' + tp }));
     }
     if (!legs.length) warn.push('no legs found');
     if (!detectIndex(chunk)) warn.push('index not written in this strategy (AI will guess)');
@@ -613,7 +645,7 @@ export default function BulkStrategyRunner({ user, isSubscribed, userCredits }) 
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [detailNo]);
 
-  const detected = useMemo(() => (text.match(/Entry Rule:/gi) || []).length, [text]);
+  const detected = useMemo(() => parseStrategies(text).length, [text]);
 
   const stats = useMemo(() => {
     const c = { done: 0, error: 0, active: 0, stopped: 0, bestNo: null, bestPnl: -Infinity, worstNo: null, worstPnl: Infinity };
@@ -695,7 +727,7 @@ export default function BulkStrategyRunner({ user, isSubscribed, userCredits }) 
     setRows({}); setSel(new Set()); setPage(0); setStatusF('all'); setSearch(''); setScope('all'); setDetailNo(null);
     if (!list.length) {
       setParsed([]);
-      flash('err', 'No "Entry Rule:" found, so nothing could be split. Each strategy must start with Entry Rule:');
+      flash('err', 'No strategy found in this text. Write each strategy as its own paragraph and leave a blank line between strategies.');
       return;
     }
     const cut = list.length > MAX_STRATEGIES;
@@ -974,13 +1006,13 @@ export default function BulkStrategyRunner({ user, isSubscribed, userCredits }) 
                 </div>
               ) : null}
 
-              <Section n="1" title="Load strategies" right={<span className="text-[11px] text-slate-500">{detected} Entry Rule block(s) in the text</span>}>
+              <Section n="1" title="Load strategies" right={<span className="text-[11px] text-slate-500">{detected} strategy block(s) found in the text</span>}>
                 <div onDragOver={(e) => e.preventDefault()} onDrop={(e) => { e.preventDefault(); handleFiles(e.dataTransfer.files); }}>
                   <textarea
                     value={text}
                     onChange={(e) => setText(e.target.value)}
                     rows={full ? 9 : 6}
-                    placeholder="Paste strategies here (each one starts with Entry Rule:) or drop a file here..."
+                    placeholder="Paste strategies here (one paragraph per strategy, blank line between them) or drop a file here..."
                     className="w-full rounded-lg border border-slate-300 p-2.5 font-mono text-[11px] text-slate-800 outline-none focus:border-indigo-400"
                   />
                 </div>
