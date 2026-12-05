@@ -1,5 +1,6 @@
-// PORTFOLIO_REPLAY_V1: minute-by-minute replay of every strategy in a portfolio (one day at a time)
-import React, { useState, useEffect, useMemo } from 'react';
+// PORTFOLIO_REPLAY_V2: Portfolio Replay Studio (full view, portfolio only / selected / all, captions, voice, video download)
+import React, { useState, useEffect, useMemo, useRef } from 'react';
+import { pickMime, QUALITY } from './ReplayPlayer';
 
 const RS = '\u20B9';
 const NAVY = '#0B1530';
@@ -7,190 +8,688 @@ const GREEN = '#1F9D6B';
 const RED = '#D64545';
 const GREY = '#CBD5E1';
 const PAL = ['#2563EB', '#F59E0B', '#10B981', '#8B5CF6', '#EF4444', '#0EA5E9'];
-const colorFor = (k) => (k < PAL.length ? PAL[k] : 'hsl(' + ((k * 47) % 360) + ',62%,46%)');
+const colorFor = (k) => (k < PAL.length ? PAL[k] : 'hsl(' + ((k * 47) % 360) + ',62%,52%)');
 const inr = (n) => (n < 0 ? '-' : n > 0 ? '+' : '') + RS + Math.round(Math.abs(n)).toLocaleString('en-IN');
+const SIZES = { '16:9': { w: 1920, h: 1080 }, '9:16': { w: 1080, h: 1920 }, '1:1': { w: 1080, h: 1080 } };
+const SECS = [15, 30, 60, 90];
+const SPEEDS = [1, 2, 5, 10, 20];
+const INTRO = 1800;
+const OUTRO = 3500;
 const W = 900;
 const H = 360;
 const PL = 58;
 const PR = 12;
 const PT = 12;
 const PB = 26;
-const SPEEDS = [1, 2, 5, 10, 20];
-const btn = (on) => 'px-3 py-1.5 rounded-full text-[12px] font-semibold border cursor-pointer transition ' + (on ? 'text-white border-transparent' : 'bg-white text-slate-600 border-slate-300 hover:bg-slate-100');
+const btn = (on) => 'px-3 py-1.5 rounded-full text-[12px] font-semibold border cursor-pointer transition disabled:opacity-50 ' + (on ? 'text-white border-transparent' : 'bg-white text-slate-600 border-slate-300 hover:bg-slate-100');
+const sel0 = 'px-2 py-1.5 rounded-lg border border-slate-300 bg-white text-[12px] font-semibold text-slate-700';
 
-export default function PortfolioReplay({ A }) {
+// ---------- pure helpers ----------
+const viewOf = (m, mode, sel) => {
+  if (!m) return { lines: [], comb: [] };
+  if (mode === 'port') return { lines: [], comb: m.total };
+  const lines = mode === 'sel' ? m.lines.filter((l) => sel.has(l.si)) : m.lines;
+  const comb = mode === 'sel' ? m.times.map((_, k) => lines.reduce((a, l) => a + l.v[k], 0)) : m.total;
+  return { lines, comb };
+};
+const rangeOf = (lines, comb) => {
+  let lo = 0;
+  let hi = 0;
+  lines.forEach((l) => l.v.forEach((v) => { if (v < lo) lo = v; if (v > hi) hi = v; }));
+  comb.forEach((v) => { if (v < lo) lo = v; if (v > hi) hi = v; });
+  const pad = (hi - lo) * 0.06 || 1;
+  return { lo: lo - pad, hi: hi + pad };
+};
+const classify = (lines, k, hl, mode) => {
+  const on = mode === 'all' && hl === 'extremes' && lines.length > 5;
+  if (!on) return { on: false, top: new Set(), bot: new Set() };
+  const cur = lines.map((l) => ({ si: l.si, v: l.v[k] || 0 })).sort((a, b) => b.v - a.v);
+  const k10 = Math.min(10, Math.floor(cur.length / 3));
+  return { on: true, top: new Set(cur.slice(0, k10).map((x) => x.si)), bot: new Set(cur.slice(cur.length - k10).map((x) => x.si)) };
+};
+const statsOf = (comb) => {
+  let peak = 0;
+  let mdd = 0;
+  comb.forEach((v) => { if (v > peak) peak = v; if (v - peak < mdd) mdd = v - peak; });
+  return { final: comb.length ? comb[comb.length - 1] : 0, peak, maxDd: mdd };
+};
+const buildEvents = (times, comb) => {
+  const n = comb.length;
+  if (!n) return [];
+  let imax = 0;
+  let imin = 0;
+  comb.forEach((v, k) => { if (v > comb[imax]) imax = k; if (v < comb[imin]) imin = k; });
+  const ev = [{ at: 0, tone: 'flat', text: 'Replay starts at ' + times[0] + '. Portfolio P&L starts from zero.' }];
+  if (imin > 0 && comb[imin] < 0) ev.push({ at: imin, tone: 'down', text: 'Deepest point so far: ' + inr(comb[imin]) + ' at ' + times[imin] + '.' });
+  if (imax > 0 && comb[imax] > 0) ev.push({ at: imax, tone: 'up', text: 'Best point so far: ' + inr(comb[imax]) + ' at ' + times[imax] + '.' });
+  ev.push({ at: n - 1, tone: comb[n - 1] >= 0 ? 'up' : 'down', text: 'Day ends at ' + times[n - 1] + ' with ' + inr(comb[n - 1]) + '.' });
+  ev.sort((a, b) => a.at - b.at);
+  return ev.filter((e, k) => !(k < ev.length - 1 && ev[k + 1].at === e.at));
+};
+const capAt = (ev, i) => { let c = null; ev.forEach((e) => { if (e.at <= i) c = e; }); return c; };
+const sayText = (t) => String(t).replace(/\u20B9/g, ' rupees ').replace(/-/g, 'minus ').replace(/\+/g, '');
+const speak = (text, voiceName) => {
+  try {
+    const ss = window.speechSynthesis;
+    if (!ss) return;
+    const u = new SpeechSynthesisUtterance(sayText(text));
+    const v = ss.getVoices().find((x) => x.name === voiceName);
+    if (v) { u.voice = v; u.lang = v.lang; } else u.lang = 'en-IN';
+    ss.cancel();
+    ss.speak(u);
+  } catch (e) { /* ignore */ }
+};
+const cancelSpeech = () => { try { if (window.speechSynthesis) window.speechSynthesis.cancel(); } catch (e) { /* ignore */ } };
+
+// ---------- canvas drawing (used for the downloaded video) ----------
+const wrapText = (ctx, text, maxW) => {
+  const words = String(text).split(' ');
+  const out = [];
+  let line = '';
+  words.forEach((w) => {
+    const t = line ? line + ' ' + w : w;
+    if (ctx.measureText(t).width > maxW && line) { out.push(line); line = w; } else line = t;
+  });
+  if (line) out.push(line);
+  return out;
+};
+const rrect = (ctx, x, y, w, h, r) => {
+  ctx.beginPath();
+  if (ctx.roundRect) ctx.roundRect(x, y, w, h, r); else ctx.rect(x, y, w, h);
+};
+const FONT = 'Inter, Segoe UI, Arial, sans-serif';
+
+export const drawVideoFrame = (ctx, Wd, Hd, S) => {
+  const s = Math.min(Wd, Hd) / 1080;
+  ctx.fillStyle = NAVY;
+  ctx.fillRect(0, 0, Wd, Hd);
+  ctx.textBaseline = 'alphabetic';
+  const white = '#FFFFFF';
+  const muted = '#94A3B8';
+  const view = S.view;
+  const n = view.comb.length;
+
+  if (S.phase === 'intro') {
+    ctx.textAlign = 'center';
+    ctx.fillStyle = white;
+    ctx.font = '700 ' + 84 * s + 'px ' + FONT;
+    ctx.fillText('Portfolio Replay', Wd / 2, Hd * 0.42);
+    ctx.fillStyle = '#7DD3FC';
+    ctx.font = '600 ' + 44 * s + 'px ' + FONT;
+    ctx.fillText(S.day, Wd / 2, Hd * 0.42 + 80 * s);
+    ctx.fillStyle = muted;
+    ctx.font = '500 ' + 32 * s + 'px ' + FONT;
+    ctx.fillText(S.modeLabel, Wd / 2, Hd * 0.42 + 140 * s);
+    ctx.font = '500 ' + 24 * s + 'px ' + FONT;
+    ctx.fillText('algosay.com', Wd / 2, Hd - 60 * s);
+    return;
+  }
+
+  if (S.phase === 'outro') {
+    const st = S.stats;
+    ctx.textAlign = 'center';
+    ctx.fillStyle = muted;
+    ctx.font = '600 ' + 40 * s + 'px ' + FONT;
+    ctx.fillText(S.day + '  |  ' + S.modeLabel, Wd / 2, Hd * 0.30);
+    ctx.fillStyle = st.final >= 0 ? '#34D399' : '#FB7185';
+    ctx.font = '800 ' + 150 * s + 'px ' + FONT;
+    ctx.fillText(inr(st.final), Wd / 2, Hd * 0.30 + 190 * s);
+    ctx.fillStyle = white;
+    ctx.font = '600 ' + 38 * s + 'px ' + FONT;
+    ctx.fillText('Best point ' + inr(st.peak) + '   |   Worst drawdown ' + inr(st.maxDd), Wd / 2, Hd * 0.30 + 280 * s);
+    if (S.mode !== 'port') {
+      ctx.fillStyle = muted;
+      ctx.font = '500 ' + 34 * s + 'px ' + FONT;
+      ctx.fillText(S.greenN + ' strategies in profit, ' + S.redN + ' in loss', Wd / 2, Hd * 0.30 + 350 * s);
+    }
+    ctx.fillStyle = '#64748B';
+    ctx.font = '500 ' + 24 * s + 'px ' + FONT;
+    ctx.fillText('Backtest, not live trading. Not investment advice.   algosay.com', Wd / 2, Hd - 50 * s);
+    return;
+  }
+
+  // play phase
+  const p = Math.max(0, Math.min(n - 1, S.p));
+  const k = Math.floor(p);
+  const t = p - k;
+  const pad = 60 * s;
+  const left = pad + 120 * s;
+  const right = Wd - pad;
+  const top = 210 * s;
+  const bottom = Hd - 260 * s;
+  const X = (j) => left + (n > 1 ? j / (n - 1) : 0) * (right - left);
+  const Y = (v) => top + ((S.hi - v) / (S.hi - S.lo)) * (bottom - top);
+  const val = (arr) => (k + 1 < n ? arr[k] + (arr[k + 1] - arr[k]) * t : arr[k]);
+  const cv = val(view.comb);
+  let peak = 0;
+  for (let j = 0; j <= k; j += 1) if (view.comb[j] > peak) peak = view.comb[j];
+  if (cv > peak) peak = cv;
+
+  ctx.textAlign = 'left';
+  ctx.fillStyle = white;
+  ctx.font = '700 ' + 46 * s + 'px ' + FONT;
+  ctx.fillText('AlgoSay Portfolio Replay', pad, 85 * s);
+  ctx.fillStyle = muted;
+  ctx.font = '500 ' + 28 * s + 'px ' + FONT;
+  ctx.fillText(S.day + '  |  ' + S.modeLabel + '  |  ' + S.times[k], pad, 132 * s);
+  ctx.textAlign = 'right';
+  ctx.fillStyle = cv >= 0 ? '#34D399' : '#FB7185';
+  ctx.font = '800 ' + 76 * s + 'px ' + FONT;
+  ctx.fillText(inr(cv), Wd - pad, 100 * s);
+  ctx.fillStyle = muted;
+  ctx.font = '500 ' + 24 * s + 'px ' + FONT;
+  ctx.fillText('Peak ' + inr(peak) + '   |   Drawdown ' + inr(cv - peak), Wd - pad, 140 * s);
+
+  // grid
+  ctx.font = '500 ' + 22 * s + 'px ' + FONT;
+  for (let g = 0; g <= 4; g += 1) {
+    const v = S.lo + ((S.hi - S.lo) * g) / 4;
+    ctx.strokeStyle = '#1E2A4A';
+    ctx.lineWidth = 1.5 * s;
+    ctx.beginPath();
+    ctx.moveTo(left, Y(v));
+    ctx.lineTo(right, Y(v));
+    ctx.stroke();
+    ctx.textAlign = 'right';
+    ctx.fillStyle = muted;
+    ctx.fillText(inr(v), left - 12 * s, Y(v) + 7 * s);
+  }
+  ctx.textAlign = 'center';
+  for (let g = 0; g <= 5; g += 1) {
+    const j = Math.round(((n - 1) * g) / 5);
+    ctx.fillStyle = muted;
+    ctx.fillText(S.times[j] || '', X(j), bottom + 34 * s);
+  }
+  if (ctx.setLineDash) ctx.setLineDash([10 * s, 8 * s]);
+  ctx.strokeStyle = '#64748B';
+  ctx.lineWidth = 2 * s;
+  ctx.beginPath();
+  ctx.moveTo(left, Y(0));
+  ctx.lineTo(right, Y(0));
+  ctx.stroke();
+  if (ctx.setLineDash) ctx.setLineDash([]);
+
+  const trace = (arr) => {
+    ctx.beginPath();
+    for (let j = 0; j <= k; j += 1) { if (j) ctx.lineTo(X(j), Y(arr[j])); else ctx.moveTo(X(j), Y(arr[j])); }
+    if (t > 0 && k + 1 < n) ctx.lineTo(X(k + t), Y(val(arr)));
+    ctx.stroke();
+  };
+  ctx.lineJoin = 'round';
+  const cls = classify(view.lines, k, S.hl, S.mode);
+  ctx.globalAlpha = 0.55;
+  view.lines.forEach((l) => {
+    if (cls.on && !cls.top.has(l.si) && !cls.bot.has(l.si)) { ctx.strokeStyle = '#475569'; ctx.lineWidth = 1.4 * s; trace(l.v); }
+  });
+  ctx.globalAlpha = 1;
+  view.lines.forEach((l) => {
+    if (cls.on && !cls.top.has(l.si) && !cls.bot.has(l.si)) return;
+    ctx.strokeStyle = cls.on ? (cls.top.has(l.si) ? '#34D399' : '#FB7185') : colorFor(l.si);
+    ctx.lineWidth = (cls.on ? 3 : 2.2) * s;
+    trace(l.v);
+  });
+  ctx.strokeStyle = white;
+  ctx.lineWidth = 6 * s;
+  trace(view.comb);
+  ctx.fillStyle = white;
+  ctx.beginPath();
+  ctx.arc(X(p), Y(cv), 10 * s, 0, Math.PI * 2);
+  ctx.fill();
+
+  // best / worst now
+  if (S.mode !== 'port' && view.lines.length > 1) {
+    const cur = view.lines.map((l) => ({ si: l.si, v: val(l.v) })).sort((a, b) => b.v - a.v);
+    const b = cur[0];
+    const w = cur[cur.length - 1];
+    ctx.textAlign = 'left';
+    ctx.font = '600 ' + 26 * s + 'px ' + FONT;
+    ctx.fillStyle = '#34D399';
+    ctx.fillText('Best now: ' + String(S.nm(b.si)).slice(0, 34) + '  ' + inr(b.v), pad, Hd - 205 * s);
+    ctx.fillStyle = '#FB7185';
+    ctx.fillText('Worst now: ' + String(S.nm(w.si)).slice(0, 34) + '  ' + inr(w.v), pad, Hd - 170 * s);
+  }
+  // caption
+  if (S.cap) {
+    ctx.font = '600 ' + 30 * s + 'px ' + FONT;
+    const lines = wrapText(ctx, S.cap, Wd - 2 * pad - 60 * s).slice(0, 2);
+    const bh = (lines.length * 42 + 30) * s;
+    const by = Hd - 130 * s - bh / 2;
+    ctx.fillStyle = '#13204A';
+    rrect(ctx, pad, by, Wd - 2 * pad, bh, 16 * s);
+    ctx.fill();
+    ctx.fillStyle = white;
+    ctx.textAlign = 'left';
+    lines.forEach((ln, q) => ctx.fillText(ln, pad + 30 * s, by + (42 * (q + 1) + 4) * s));
+  }
+  ctx.textAlign = 'center';
+  ctx.fillStyle = '#64748B';
+  ctx.font = '500 ' + 22 * s + 'px ' + FONT;
+  ctx.fillText('Backtest, not live trading. Not investment advice.   algosay.com', Wd / 2, Hd - 30 * s);
+};
+
+const beep = (actx, dest, freq, at, dur, vol) => {
+  try {
+    const o = actx.createOscillator();
+    const g = actx.createGain();
+    o.type = 'sine';
+    o.frequency.value = freq;
+    g.gain.setValueAtTime(0.0001, at);
+    g.gain.exponentialRampToValueAtTime(vol, at + 0.02);
+    g.gain.exponentialRampToValueAtTime(0.0001, at + dur);
+    o.connect(g);
+    g.connect(dest);
+    o.start(at);
+    o.stop(at + dur + 0.05);
+  } catch (e) { /* ignore */ }
+};
+const toneBeep = (actx, dest, tone) => {
+  const t0 = actx.currentTime;
+  if (tone === 'up') { beep(actx, dest, 660, t0, 0.18, 0.12); beep(actx, dest, 880, t0 + 0.16, 0.25, 0.12); }
+  else if (tone === 'down') { beep(actx, dest, 440, t0, 0.18, 0.12); beep(actx, dest, 330, t0 + 0.16, 0.3, 0.12); }
+  else beep(actx, dest, 550, t0, 0.15, 0.08);
+};
+
+const recordVideo = (o) => new Promise((resolve, reject) => {
+  const mime = typeof pickMime === 'function' ? pickMime() : '';
+  if (!mime || typeof MediaRecorder === 'undefined') { reject(new Error('This browser cannot record video. Use Chrome or Edge on a computer.')); return; }
+  const dim = SIZES[o.aspect] || SIZES['16:9'];
+  const Q = (QUALITY && (QUALITY[o.quality] || QUALITY['1080p'])) || { br: 8000000 };
+  const canvas = document.createElement('canvas');
+  canvas.width = dim.w;
+  canvas.height = dim.h;
+  const ctx = canvas.getContext('2d');
+  const view = viewOf(o.m, o.mode, o.sel);
+  const n = view.comb.length;
+  if (n < 2) { reject(new Error('Nothing to record for this selection.')); return; }
+  const rg = rangeOf(view.lines, view.comb);
+  const stats = statsOf(view.comb);
+  const ev = buildEvents(o.m.times, view.comb);
+  const fin = o.m.lines.map((l) => l.v[n - 1] || 0);
+  const greenN = fin.filter((v) => v > 0).length;
+  const redN = fin.filter((v) => v < 0).length;
+  const base = { day: o.day, modeLabel: o.modeLabel, times: o.m.times, view, lo: rg.lo, hi: rg.hi, hl: o.hl, mode: o.mode, nm: o.nm, stats, greenN, redN };
+
+  let actx = null;
+  let dest = null;
+  if (o.sound !== 'off') {
+    try {
+      actx = new (window.AudioContext || window.webkitAudioContext)();
+      dest = actx.createMediaStreamDestination();
+    } catch (e) { actx = null; dest = null; }
+  }
+  const cleanup = () => { try { if (actx) actx.close(); } catch (e) { /* ignore */ } };
+
+  const stream = canvas.captureStream(o.fps);
+  if (dest) dest.stream.getAudioTracks().forEach((t) => stream.addTrack(t));
+  let rec;
+  try {
+    const opts = { mimeType: mime, videoBitsPerSecond: Q.br };
+    if (dest) opts.audioBitsPerSecond = 128000;
+    rec = new MediaRecorder(stream, opts);
+  } catch (e) { cleanup(); reject(e); return; }
+  const chunks = [];
+  let cancelled = false;
+  rec.ondataavailable = (e) => { if (e.data && e.data.size) chunks.push(e.data); };
+  rec.onerror = (e) => { cleanup(); reject((e && e.error) || new Error('Recorder error')); };
+  rec.onstop = () => {
+    cleanup();
+    if (cancelled) { reject(new Error('Cancelled')); return; }
+    const type = mime.split(';')[0];
+    const blob = new Blob(chunks, { type });
+    const ext = type.indexOf('mp4') >= 0 ? 'mp4' : 'webm';
+    const name = 'AlgoSay_portfolio_' + o.day + '_' + o.aspect.replace(':', 'x') + '_' + o.quality + '.' + ext;
+    resolve({ url: URL.createObjectURL(blob), name, file: new File([blob], name, { type }) });
+  };
+  const stopAll = () => {
+    try { rec.stop(); } catch (e) { /* ignore */ }
+    stream.getTracks().forEach((t) => t.stop());
+  };
+
+  const playMs = o.seconds * 1000;
+  const total = INTRO + playMs + OUTRO;
+  let last = 0;
+  let introEl = 0;
+  let pv = 0;
+  let outroEl = 0;
+  let lastPct = -1;
+  let lastUi = 0;
+  let evI = 0;
+  let outroFired = false;
+  const frame = (now) => {
+    if (!last) last = now;
+    const dt = Math.min(1000, now - last);
+    last = now;
+    if (o.shouldStop && o.shouldStop()) { cancelled = true; stopAll(); return; }
+    try {
+      if (introEl < INTRO) {
+        introEl += dt;
+        drawVideoFrame(ctx, dim.w, dim.h, { ...base, phase: 'intro' });
+      } else if (pv < playMs) {
+        pv = Math.min(playMs, pv + dt);
+        const p = (pv / playMs) * (n - 1);
+        while (evI < ev.length && ev[evI].at <= p + 1e-9) { if (actx && dest) toneBeep(actx, dest, ev[evI].tone); evI += 1; }
+        const c = o.caps ? capAt(ev, p) : null;
+        if (o.onFrame && now - lastUi > 400) { lastUi = now; o.onFrame(p); }
+        drawVideoFrame(ctx, dim.w, dim.h, { ...base, phase: 'play', p, cap: c ? c.text : '' });
+      } else {
+        outroEl += dt;
+        if (!outroFired) { outroFired = true; if (actx && dest) toneBeep(actx, dest, stats.final >= 0 ? 'up' : 'down'); }
+        drawVideoFrame(ctx, dim.w, dim.h, { ...base, phase: 'outro' });
+      }
+    } catch (err) { cancelled = true; stopAll(); cleanup(); reject(err); return; }
+    const pct = Math.min(99, Math.round(((introEl + pv + outroEl) / total) * 100));
+    if (pct !== lastPct) { lastPct = pct; if (o.onProgress) o.onProgress(pct); }
+    if (outroEl >= OUTRO) { stopAll(); return; }
+    requestAnimationFrame(frame);
+  };
+  drawVideoFrame(ctx, dim.w, dim.h, { ...base, phase: 'intro' });
+  rec.start(250);
+  requestAnimationFrame(frame);
+});
+
+// ---------- component ----------
+export default function PortfolioReplay({ A, defaultOpen }) {
   const dates = useMemo(() => Array.from(new Set(Object.keys(A.mtmDay || {}).concat(Object.keys(A.estDay || {})))).sort(), [A]);
+  const [studio, setStudio] = useState(!!defaultOpen);
   const [day, setDay] = useState('');
-  const [mode, setMode] = useState('all');
+  const [mode, setMode] = useState('port');
   const [hl, setHl] = useState('extremes');
   const [sel, setSel] = useState(() => new Set());
   const [q, setQ] = useState('');
   const [idx, setIdx] = useState(0);
   const [playing, setPlaying] = useState(false);
   const [speed, setSpeed] = useState(5);
+  const [seconds, setSeconds] = useState(30);
+  const [aspect, setAspect] = useState('16:9');
+  const [quality, setQuality] = useState('1080p');
+  const [fps, setFps] = useState(30);
+  const [sound, setSound] = useState('soft');
+  const [caps, setCaps] = useState(true);
+  const [voiceOn, setVoiceOn] = useState(false);
+  const [voiceName, setVoiceName] = useState('');
+  const [voices, setVoices] = useState([]);
+  const [exp, setExp] = useState({ busy: false, pct: 0, url: '', name: '', err: '', file: null });
+  const stopRef = useRef(false);
+  const spokenRef = useRef(-1);
 
   const d = dates.includes(day) ? day : (dates[0] || '');
   const m = useMemo(() => ((A.mtmDay && A.mtmDay[d]) || (A.estDay && A.estDay[d]) || null), [A, d]);
   const n = m ? m.times.length : 0;
-  const i = Math.max(0, Math.min(idx, Math.max(0, n - 1)));
+  const ii = Math.max(0, Math.min(Math.floor(idx), Math.max(0, n - 1)));
   const nm = (si) => (A.strats && A.strats[si] && A.strats[si].name) || ('Strategy ' + (si + 1));
+  const view = useMemo(() => viewOf(m, mode, sel), [m, mode, sel]);
+  const rg = useMemo(() => rangeOf(view.lines, view.comb), [view]);
+  const evs = useMemo(() => (m ? buildEvents(m.times, view.comb) : []), [m, view]);
+  const modeLabel = mode === 'port' ? 'Portfolio only' : mode === 'sel' ? 'Selected strategies (' + sel.size + ')' : 'All strategies (' + (m ? m.lines.length : 0) + ')';
 
-  useEffect(() => { setIdx(0); setPlaying(false); }, [d]);
+  useEffect(() => { setIdx(0); setPlaying(false); spokenRef.current = -1; cancelSpeech(); }, [d]);
   useEffect(() => {
-    if (!playing) return undefined;
-    const id = setInterval(() => setIdx((p) => Math.min(Math.max(0, n - 1), p + speed)), 120);
-    return () => clearInterval(id);
-  }, [playing, speed, n]);
+    if (!studio || !playing || n < 2) return undefined;
+    let raf = 0;
+    let last = 0;
+    const step = (now) => {
+      const dt = last ? Math.min(100, now - last) : 0;
+      last = now;
+      setIdx((p) => Math.min(n - 1, p + (dt / (seconds * 1000)) * (n - 1) * speed));
+      raf = requestAnimationFrame(step);
+    };
+    raf = requestAnimationFrame(step);
+    return () => cancelAnimationFrame(raf);
+  }, [studio, playing, seconds, speed, n]);
   useEffect(() => { if (playing && n > 0 && idx >= n - 1) setPlaying(false); }, [playing, idx, n]);
-
-  const visible = useMemo(() => {
-    if (!m) return [];
-    return mode === 'sel' ? m.lines.filter((l) => sel.has(l.si)) : m.lines;
-  }, [m, mode, sel]);
-
-  const comb = useMemo(() => {
-    if (!m) return [];
-    if (mode !== 'sel') return m.total;
-    return m.times.map((_, k) => visible.reduce((a, l) => a + l.v[k], 0));
-  }, [m, mode, visible]);
-
-  const range = useMemo(() => {
-    let lo = 0;
-    let hi = 0;
-    visible.forEach((l) => l.v.forEach((v) => { if (v < lo) lo = v; if (v > hi) hi = v; }));
-    comb.forEach((v) => { if (v < lo) lo = v; if (v > hi) hi = v; });
-    const pad = (hi - lo) * 0.06 || 1;
-    return { lo: lo - pad, hi: hi + pad };
-  }, [visible, comb]);
-
-  const xs = (k) => PL + (n > 1 ? k / (n - 1) : 0) * (W - PL - PR);
-  const ys = (v) => PT + ((range.hi - v) / (range.hi - range.lo)) * (H - PT - PB);
-
-  const paths = useMemo(() => {
-    const mk = (arr) => arr.map((v, k) => (k ? 'L' : 'M') + (PL + (n > 1 ? k / (n - 1) : 0) * (W - PL - PR)).toFixed(1) + ' ' + (PT + ((range.hi - v) / (range.hi - range.lo)) * (H - PT - PB)).toFixed(1)).join(' ');
-    const o = {};
-    visible.forEach((l) => { o[l.si] = mk(l.v); });
-    return { lines: o, comb: mk(comb) };
-  }, [visible, comb, range, n]);
+  useEffect(() => {
+    const load = () => { try { setVoices((window.speechSynthesis.getVoices() || []).filter((v) => /^en/i.test(v.lang)).sort((a, b) => (/IN/i.test(b.lang) ? 1 : 0) - (/IN/i.test(a.lang) ? 1 : 0))); } catch (e) { /* ignore */ } };
+    load();
+    try { window.speechSynthesis.addEventListener('voiceschanged', load); } catch (e) { /* ignore */ }
+    return () => { try { window.speechSynthesis.removeEventListener('voiceschanged', load); } catch (e) { /* ignore */ } };
+  }, []);
+  useEffect(() => {
+    if (!voiceOn || !playing) return;
+    const c = capAt(evs, ii);
+    if (c && c.at > spokenRef.current) { spokenRef.current = c.at; speak(c.text, voiceName); }
+  }, [ii, voiceOn, playing, evs, voiceName]);
+  useEffect(() => { if (!voiceOn) cancelSpeech(); }, [voiceOn]);
+  useEffect(() => { stopRef.current = false; return () => { stopRef.current = true; cancelSpeech(); }; }, []);
+  useEffect(() => () => { if (exp.url) URL.revokeObjectURL(exp.url); }, [exp.url]);
+  useEffect(() => {
+    if (!studio) return undefined;
+    const onKey = (e) => {
+      const tag = (e.target && e.target.tagName) || '';
+      if (tag === 'SELECT' || tag === 'TEXTAREA' || tag === 'INPUT') return;
+      if (e.key === 'Escape' && !exp.busy) { setPlaying(false); setStudio(false); }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [studio, exp.busy]);
 
   if (!dates.length) {
     return <div className="rounded-xl border border-slate-200 bg-white py-14 px-6 text-center text-[13px] text-slate-500">Replay needs trades with a time. Nothing to replay for this selection.</div>;
   }
-  if (!m) return null;
 
-  const cur = visible.map((l) => ({ si: l.si, v: l.v[i] || 0 })).sort((a, b) => b.v - a.v);
-  const extremes = mode === 'all' && hl === 'extremes' && cur.length > 5;
-  const k10 = Math.min(10, Math.floor(cur.length / 3));
-  const topSet = new Set(extremes ? cur.slice(0, k10).map((x) => x.si) : []);
-  const botSet = new Set(extremes ? cur.slice(cur.length - k10).map((x) => x.si) : []);
-  const estSet = new Set(m.est && m.names ? m.names : []);
-  const cv = comb[i] || 0;
-  let peak = 0;
-  for (let k = 0; k <= i; k += 1) if (comb[k] > peak) peak = comb[k];
-  const dd = cv - peak;
-  const strokeOf = (si) => (extremes ? (topSet.has(si) ? GREEN : botSet.has(si) ? RED : GREY) : colorFor(si));
-  const widthOf = (si) => (extremes ? (topSet.has(si) || botSet.has(si) ? 1.8 : 0.8) : 1.2);
-  const grey = visible.filter((l) => extremes && !topSet.has(l.si) && !botSet.has(l.si));
-  const bold = visible.filter((l) => !(extremes && !topSet.has(l.si) && !botSet.has(l.si)));
-  const ticks = [0, 1, 2, 3, 4].map((t) => range.lo + ((range.hi - range.lo) * t) / 4);
-  const xt = n > 1 ? [0, 1, 2, 3, 4, 5].map((t) => Math.round(((n - 1) * t) / 5)) : [0];
-
-  const list = m.lines
-    .map((l) => ({ si: l.si, name: nm(l.si), fin: l.v[n - 1] || 0 }))
-    .sort((a, b) => b.fin - a.fin);
-  const shown = list.filter((x) => !q || x.name.toLowerCase().includes(q.toLowerCase()));
+  const closeStudio = () => { if (exp.busy) return; setPlaying(false); cancelSpeech(); setStudio(false); };
+  const onPlay = () => {
+    if (playing) { setPlaying(false); cancelSpeech(); return; }
+    if (ii >= n - 1) { setIdx(0); spokenRef.current = -1; }
+    setPlaying(true);
+  };
   const toggle = (si) => {
     setSel((p) => { const s = new Set(p); if (s.has(si)) s.delete(si); else s.add(si); return s; });
     setMode('sel');
   };
   const pickSet = (arr) => { setSel(new Set(arr.map((x) => x.si))); setMode('sel'); };
-  const onPlay = () => { if (playing) { setPlaying(false); return; } if (i >= n - 1) setIdx(0); setPlaying(true); };
-  const board = mode === 'sel' ? cur : cur.slice(0, 5).concat(cur.length > 10 ? cur.slice(cur.length - 5) : []);
+  const goFull = () => {
+    try {
+      if (document.fullscreenElement) document.exitFullscreen();
+      else document.documentElement.requestFullscreen();
+    } catch (e) { /* ignore */ }
+  };
+  const makeVideo = async () => {
+    if (exp.busy || !m) return;
+    setPlaying(false);
+    cancelSpeech();
+    stopRef.current = false;
+    setExp({ busy: true, pct: 0, url: '', name: '', err: '', file: null });
+    try {
+      const out = await recordVideo({
+        m, mode, sel, hl, nm, day: d, modeLabel, aspect, seconds, quality, fps, sound, caps,
+        onProgress: (pct) => setExp((x) => (x.pct === pct ? x : { ...x, pct })),
+        onFrame: (p) => setIdx(p),
+        shouldStop: () => stopRef.current,
+      });
+      setExp({ busy: false, pct: 100, url: out.url, name: out.name, err: '', file: out.file });
+    } catch (e) {
+      const msg = String((e && e.message) || e);
+      setExp({ busy: false, pct: 0, url: '', name: '', err: msg === 'Cancelled' ? '' : msg, file: null });
+    }
+  };
+  const saveVideo = () => {
+    if (!exp.file) return;
+    try {
+      const u = URL.createObjectURL(exp.file);
+      const a = document.createElement('a');
+      a.href = u;
+      a.download = exp.name;
+      a.style.display = 'none';
+      document.body.appendChild(a);
+      a.click();
+      setTimeout(() => { try { document.body.removeChild(a); URL.revokeObjectURL(u); } catch (e) { /* ignore */ } }, 60000);
+    } catch (e) { /* ignore */ }
+  };
+
+  const card = (
+    <div className="rounded-xl border border-slate-200 bg-white px-6 py-10 text-center">
+      <div className="text-[16px] font-semibold" style={{ color: NAVY }}>Portfolio Replay Studio</div>
+      <p className="mx-auto mt-2 max-w-xl text-[12.5px] leading-relaxed text-slate-500">
+        Watch the whole portfolio move minute by minute (or every strategy, or only the ones you pick). Full screen view with captions, voice and a downloadable video.
+      </p>
+      <button type="button" onClick={() => setStudio(true)} className="mt-4 px-5 py-2 rounded-full text-[13px] font-semibold text-white cursor-pointer" style={{ background: NAVY }}>Open Replay Studio</button>
+      <div className="mt-3 text-[11px] text-slate-400">{dates.length + ' day(s) with replay data'}</div>
+    </div>
+  );
+  if (!studio) return card;
+  if (!m) return null;
+
+  // ---------- studio view ----------
+  const cv = view.comb[ii] || 0;
+  let peak = 0;
+  for (let k = 0; k <= ii; k += 1) if ((view.comb[k] || 0) > peak) peak = view.comb[k];
+  const dd = cv - peak;
+  const cls = classify(view.lines, ii, hl, mode);
+  const estSet = new Set(m.est && m.names ? m.names : []);
+  const xs = (k) => PL + (n > 1 ? k / (n - 1) : 0) * (W - PL - PR);
+  const ys = (v) => PT + ((rg.hi - v) / (rg.hi - rg.lo)) * (H - PT - PB);
+  const mk = (arr) => arr.map((v, k) => (k ? 'L' : 'M') + xs(k).toFixed(1) + ' ' + ys(v).toFixed(1)).join(' ');
+  const grey = view.lines.filter((l) => cls.on && !cls.top.has(l.si) && !cls.bot.has(l.si));
+  const bold = view.lines.filter((l) => !(cls.on && !cls.top.has(l.si) && !cls.bot.has(l.si)));
+  const strokeOf = (si) => (cls.on ? (cls.top.has(si) ? GREEN : RED) : colorFor(si));
+  const ticks = [0, 1, 2, 3, 4].map((t) => rg.lo + ((rg.hi - rg.lo) * t) / 4);
+  const xt = [0, 1, 2, 3, 4, 5].map((t) => Math.round(((n - 1) * t) / 5));
+  const curAll = m.lines.map((l) => ({ si: l.si, v: l.v[ii] || 0 })).sort((a, b) => b.v - a.v);
+  const winN = curAll.filter((x) => x.v > 0).length;
+  const loseN = curAll.filter((x) => x.v < 0).length;
+  const board = mode === 'port' ? [] : (mode === 'sel' ? curAll.filter((x) => sel.has(x.si)) : curAll.slice(0, 5).concat(curAll.length > 10 ? curAll.slice(curAll.length - 5) : []));
+  const list = m.lines.map((l) => ({ si: l.si, name: nm(l.si), fin: l.v[n - 1] || 0 })).sort((a, b) => b.fin - a.fin);
+  const shown = list.filter((x) => !q || x.name.toLowerCase().includes(q.toLowerCase()));
+  const cap = capAt(evs, ii);
+  const qKeys = QUALITY ? Object.keys(QUALITY) : ['1080p'];
 
   return (
-    <div className="space-y-3">
-      <div className="rounded-xl border border-slate-200 bg-white px-4 py-3 flex flex-wrap items-center gap-2">
-        <select value={d} onChange={(e) => setDay(e.target.value)} className="px-2 py-1.5 rounded-lg border border-slate-300 text-[12px] font-semibold text-slate-700">
-          {dates.map((x) => <option key={x} value={x}>{x}</option>)}
-        </select>
-        <button type="button" onClick={() => setMode('all')} className={btn(mode === 'all')} style={mode === 'all' ? { background: NAVY } : null}>{'All strategies (' + m.lines.length + ')'}</button>
-        <button type="button" onClick={() => setMode('sel')} className={btn(mode === 'sel')} style={mode === 'sel' ? { background: NAVY } : null}>{'Selected (' + sel.size + ')'}</button>
-        {mode === 'all' ? (
-          <button type="button" onClick={() => setHl(hl === 'extremes' ? 'colors' : 'extremes')} className={btn(false)}>{hl === 'extremes' ? 'Top/Bottom highlight' : 'Colour per strategy'}</button>
-        ) : null}
-        <span className="mx-1 text-slate-300">|</span>
-        <button type="button" onClick={onPlay} className="px-4 py-1.5 rounded-full text-[12px] font-semibold text-white cursor-pointer" style={{ background: NAVY }}>{playing ? 'Pause' : i >= n - 1 ? 'Replay' : 'Play'}</button>
-        {SPEEDS.map((s) => <button key={s} type="button" onClick={() => setSpeed(s)} className={btn(speed === s)} style={speed === s ? { background: '#2563EB' } : null}>{s + 'x'}</button>)}
-      </div>
-
-      {m.est ? (
-        <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] text-amber-800">
-          {'Minute MTM was not saved for ' + (m.names ? m.names.length : 0) + ' strategy(ies) on this day. Their dotted lines are estimated from closed trades (realised only, before charges).'}
-        </div>
-      ) : null}
-
-      <div className="grid gap-3 lg:grid-cols-[1fr_300px]">
-        <div className="rounded-xl border border-slate-200 bg-white p-3">
-          <div className="flex flex-wrap items-baseline justify-between gap-2 px-1 pb-2">
-            <div className="text-[13px] font-semibold" style={{ color: NAVY }}>{m.times[i] + '  |  ' + (mode === 'sel' ? 'Selected combined ' : 'Portfolio ') + inr(cv)}</div>
-            <div className="text-[11px] text-slate-500">{'Peak so far ' + inr(peak) + '  |  Drawdown from peak ' + inr(dd)}</div>
+    <div className="fixed inset-0 z-[100] overflow-auto bg-white text-slate-800">
+      <div className="h-[3px] w-full bg-gradient-to-r from-emerald-400 via-sky-500 to-indigo-500" />
+      <div className="mx-auto max-w-[1500px] space-y-3 p-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <div className="text-[16px] font-semibold" style={{ color: NAVY }}>Portfolio Replay Studio</div>
+            <div className="text-[11px] text-slate-500">{d + '  |  ' + modeLabel}</div>
           </div>
-          {mode === 'sel' && !sel.size ? (
-            <div className="py-16 text-center text-[12px] text-slate-500">Tick strategies on the right to replay only those.</div>
+          <div className="flex gap-2">
+            <button type="button" onClick={goFull} className={btn(false)}>Fullscreen</button>
+            <button type="button" onClick={closeStudio} disabled={exp.busy} className={btn(false)}>Close (Esc)</button>
+          </div>
+        </div>
+
+        <div className="rounded-xl border border-slate-200 bg-white px-4 py-3 flex flex-wrap items-center gap-2">
+          <select value={d} disabled={exp.busy} onChange={(e) => setDay(e.target.value)} className={sel0}>
+            {dates.map((x) => <option key={x} value={x}>{x}</option>)}
+          </select>
+          <button type="button" disabled={exp.busy} onClick={() => setMode('port')} className={btn(mode === 'port')} style={mode === 'port' ? { background: NAVY } : null}>Portfolio only</button>
+          <button type="button" disabled={exp.busy} onClick={() => setMode('all')} className={btn(mode === 'all')} style={mode === 'all' ? { background: NAVY } : null}>{'All strategies (' + m.lines.length + ')'}</button>
+          <button type="button" disabled={exp.busy} onClick={() => setMode('sel')} className={btn(mode === 'sel')} style={mode === 'sel' ? { background: NAVY } : null}>{'Selected (' + sel.size + ')'}</button>
+          {mode === 'all' ? (
+            <button type="button" disabled={exp.busy} onClick={() => setHl(hl === 'extremes' ? 'colors' : 'extremes')} className={btn(false)}>{hl === 'extremes' ? 'Top/Bottom highlight' : 'Colour per strategy'}</button>
+          ) : null}
+          <span className="mx-1 text-slate-300">|</span>
+          <button type="button" disabled={exp.busy} onClick={onPlay} className="px-4 py-1.5 rounded-full text-[12px] font-semibold text-white cursor-pointer disabled:opacity-50" style={{ background: NAVY }}>{playing ? 'Pause' : ii >= n - 1 ? 'Replay' : 'Play'}</button>
+          {SPEEDS.map((s) => <button key={s} type="button" disabled={exp.busy} onClick={() => setSpeed(s)} className={btn(speed === s)} style={speed === s ? { background: '#2563EB' } : null}>{s + 'x'}</button>)}
+        </div>
+
+        <div className="rounded-xl border border-slate-200 bg-slate-50/50 px-4 py-3 flex flex-wrap items-center gap-2 text-[11px] font-semibold text-slate-600">
+          <span>Length</span>
+          <select className={sel0} value={seconds} disabled={exp.busy} onChange={(e) => setSeconds(Number(e.target.value))}>{SECS.map((s) => <option key={s} value={s}>{s + ' sec'}</option>)}</select>
+          <span>Shape</span>
+          <select className={sel0} value={aspect} disabled={exp.busy} onChange={(e) => setAspect(e.target.value)}>
+            <option value="16:9">16:9 (YouTube)</option>
+            <option value="9:16">9:16 (Reels / Shorts)</option>
+            <option value="1:1">1:1 (Square)</option>
+          </select>
+          <span>Quality</span>
+          <select className={sel0} value={quality} disabled={exp.busy} onChange={(e) => setQuality(e.target.value)}>{qKeys.map((k) => <option key={k} value={k}>{k}</option>)}</select>
+          <span>FPS</span>
+          <select className={sel0} value={fps} disabled={exp.busy} onChange={(e) => setFps(Number(e.target.value))}><option value={24}>24</option><option value={30}>30</option><option value={60}>60</option></select>
+          <span>Sound</span>
+          <select className={sel0} value={sound} disabled={exp.busy} onChange={(e) => setSound(e.target.value)}><option value="soft">Soft beeps</option><option value="off">Off</option></select>
+          <label className="flex items-center gap-1 cursor-pointer"><input type="checkbox" checked={caps} onChange={(e) => setCaps(e.target.checked)} />Captions</label>
+          <label className="flex items-center gap-1 cursor-pointer"><input type="checkbox" checked={voiceOn} onChange={(e) => setVoiceOn(e.target.checked)} />Voice (live replay only)</label>
+          {voiceOn && voices.length ? (
+            <select className={sel0 + ' max-w-[200px]'} value={voiceName} onChange={(e) => setVoiceName(e.target.value)}>
+              <option value="">Default voice</option>
+              {voices.map((v) => <option key={v.name} value={v.name}>{v.name}</option>)}
+            </select>
+          ) : null}
+          <span className="mx-1 text-slate-300">|</span>
+          {!exp.busy ? (
+            <button type="button" onClick={makeVideo} disabled={mode === 'sel' && !sel.size} className="px-4 py-1.5 rounded-full text-[12px] font-semibold text-white cursor-pointer disabled:opacity-50" style={{ background: '#7C3AED' }}>Make video</button>
           ) : (
-            <svg viewBox={'0 0 ' + W + ' ' + H} className="w-full h-auto" role="img" aria-label="Strategy equity replay">
-              <defs><clipPath id="pr-clip"><rect x={PL} y={0} width={Math.max(0, xs(i) - PL)} height={H} /></clipPath></defs>
-              {ticks.map((t, k) => (
-                <g key={k}>
-                  <line x1={PL} x2={W - PR} y1={ys(t)} y2={ys(t)} stroke="#E2E8F0" strokeWidth="1" />
-                  <text x={PL - 6} y={ys(t) + 3} textAnchor="end" fontSize="10" fill="#64748B">{inr(t)}</text>
-                </g>
-              ))}
-              <line x1={PL} x2={W - PR} y1={ys(0)} y2={ys(0)} stroke="#94A3B8" strokeWidth="1.2" strokeDasharray="4 3" />
-              {xt.map((k) => <text key={k} x={xs(k)} y={H - 8} textAnchor="middle" fontSize="10" fill="#64748B">{m.times[k]}</text>)}
-              <g clipPath="url(#pr-clip)">
-                {grey.map((l) => <path key={l.si} d={paths.lines[l.si]} fill="none" stroke={GREY} strokeWidth="0.8" opacity="0.7" strokeDasharray={estSet.has(nm(l.si)) ? '3 3' : null} />)}
-                {bold.map((l) => <path key={l.si} d={paths.lines[l.si]} fill="none" stroke={strokeOf(l.si)} strokeWidth={widthOf(l.si)} strokeDasharray={estSet.has(nm(l.si)) ? '3 3' : null} />)}
-                <path d={paths.comb} fill="none" stroke={NAVY} strokeWidth="3" />
-              </g>
-              <line x1={xs(i)} x2={xs(i)} y1={PT} y2={H - PB} stroke={NAVY} strokeWidth="1" opacity="0.35" />
-              <circle cx={xs(i)} cy={ys(cv)} r="4.5" fill={NAVY} />
-            </svg>
+            <button type="button" onClick={() => { stopRef.current = true; }} className="px-4 py-1.5 rounded-full text-[12px] font-semibold text-white cursor-pointer" style={{ background: RED }}>{'Recording ' + exp.pct + '%  (click to cancel)'}</button>
           )}
-          <input type="range" min="0" max={Math.max(0, n - 1)} value={i} onChange={(e) => { setPlaying(false); setIdx(Number(e.target.value)); }} className="w-full mt-1" />
-          <div className="flex justify-between text-[10px] text-slate-400"><span>{m.times[0]}</span><span>{m.times[n - 1]}</span></div>
+          {exp.file && !exp.busy ? <button type="button" onClick={saveVideo} className="px-4 py-1.5 rounded-full text-[12px] font-semibold text-white cursor-pointer" style={{ background: GREEN }}>{'Download ' + exp.name}</button> : null}
+          {exp.err ? <span className="text-rose-600">{exp.err}</span> : null}
         </div>
 
-        <div className="space-y-3">
+        {m.est ? (
+          <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] text-amber-800">
+            {'Minute MTM was not saved for ' + (m.names ? m.names.length : 0) + ' strategy(ies) on this day. Their dotted lines are estimated from closed trades (realised only, before charges).'}
+          </div>
+        ) : null}
+
+        <div className="grid gap-3 lg:grid-cols-[1fr_320px]">
           <div className="rounded-xl border border-slate-200 bg-white p-3">
-            <div className="text-[12px] font-semibold mb-1" style={{ color: NAVY }}>{mode === 'sel' ? 'Live P&L (selected)' : 'Live leaders (top 5 / bottom 5)'}</div>
-            <div className="max-h-[200px] overflow-auto">
-              {board.map((x) => (
-                <div key={x.si} className="flex items-center justify-between gap-2 py-0.5 text-[11px]">
-                  <span className="truncate text-slate-700" title={nm(x.si)}>{nm(x.si)}</span>
-                  <span className="font-semibold whitespace-nowrap" style={{ color: x.v > 0 ? GREEN : x.v < 0 ? RED : '#64748B' }}>{inr(x.v)}</span>
-                </div>
-              ))}
+            <div className="flex flex-wrap items-baseline justify-between gap-2 px-1 pb-2">
+              <div className="text-[14px] font-semibold" style={{ color: NAVY }}>{m.times[ii] + '  |  ' + (mode === 'port' ? 'Portfolio ' : mode === 'sel' ? 'Selected combined ' : 'Portfolio ') + inr(mode === 'all' ? (m.total[ii] || 0) : cv)}</div>
+              <div className="text-[11px] text-slate-500">{'Peak so far ' + inr(peak) + '  |  Drawdown from peak ' + inr(dd)}</div>
             </div>
+            {mode === 'sel' && !sel.size ? (
+              <div className="py-20 text-center text-[12px] text-slate-500">Tick strategies on the right to replay only those.</div>
+            ) : (
+              <svg viewBox={'0 0 ' + W + ' ' + H} className="w-full h-auto" role="img" aria-label="Portfolio replay chart">
+                <defs><clipPath id="pr-clip"><rect x={PL} y={0} width={Math.max(0, xs(ii) - PL)} height={H} /></clipPath></defs>
+                {ticks.map((t, k) => (
+                  <g key={k}>
+                    <line x1={PL} x2={W - PR} y1={ys(t)} y2={ys(t)} stroke="#E2E8F0" strokeWidth="1" />
+                    <text x={PL - 6} y={ys(t) + 3} textAnchor="end" fontSize="10" fill="#64748B">{inr(t)}</text>
+                  </g>
+                ))}
+                <line x1={PL} x2={W - PR} y1={ys(0)} y2={ys(0)} stroke="#94A3B8" strokeWidth="1.2" strokeDasharray="4 3" />
+                {xt.map((k) => <text key={k} x={xs(k)} y={H - 8} textAnchor="middle" fontSize="10" fill="#64748B">{m.times[k]}</text>)}
+                <g clipPath="url(#pr-clip)">
+                  {grey.map((l) => <path key={l.si} d={mk(l.v)} fill="none" stroke={GREY} strokeWidth="0.8" opacity="0.7" strokeDasharray={estSet.has(nm(l.si)) ? '3 3' : null} />)}
+                  {bold.map((l) => <path key={l.si} d={mk(l.v)} fill="none" stroke={strokeOf(l.si)} strokeWidth={cls.on ? 1.8 : 1.2} strokeDasharray={estSet.has(nm(l.si)) ? '3 3' : null} />)}
+                  <path d={mk(view.comb)} fill="none" stroke={NAVY} strokeWidth="3" />
+                </g>
+                <line x1={xs(ii)} x2={xs(ii)} y1={PT} y2={H - PB} stroke={NAVY} strokeWidth="1" opacity="0.35" />
+                <circle cx={xs(ii)} cy={ys(cv)} r="4.5" fill={NAVY} />
+              </svg>
+            )}
+            <input type="range" min="0" max={Math.max(0, n - 1)} value={ii} disabled={exp.busy} onChange={(e) => { setPlaying(false); cancelSpeech(); spokenRef.current = -1; setIdx(Number(e.target.value)); }} className="w-full mt-1" />
+            <div className="flex justify-between text-[10px] text-slate-400"><span>{m.times[0]}</span><span>{m.times[n - 1]}</span></div>
+            {caps && cap ? <div className="mt-2 rounded-lg px-3 py-2 text-[12.5px] font-semibold text-white" style={{ background: NAVY }}>{cap.text}</div> : null}
           </div>
 
-          <div className="rounded-xl border border-slate-200 bg-white p-3">
-            <div className="text-[12px] font-semibold mb-1" style={{ color: NAVY }}>Pick strategies</div>
-            <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search strategy..." className="w-full px-2 py-1 mb-2 rounded border border-slate-300 text-[11px]" />
-            <div className="flex flex-wrap gap-1 mb-2">
-              <button type="button" onClick={() => pickSet(list.slice(0, 5))} className={btn(false)}>Best 5</button>
-              <button type="button" onClick={() => pickSet(list.slice(-5))} className={btn(false)}>Worst 5</button>
-              <button type="button" onClick={() => pickSet(shown)} className={btn(false)}>All shown</button>
-              <button type="button" onClick={() => setSel(new Set())} className={btn(false)}>Clear</button>
+          <div className="space-y-3">
+            <div className="rounded-xl border border-slate-200 bg-white p-3">
+              <div className="text-[12px] font-semibold mb-1" style={{ color: NAVY }}>Right now</div>
+              <div className="text-[11px] text-slate-600">{'Strategies in profit: '}<b style={{ color: GREEN }}>{winN}</b>{'   in loss: '}<b style={{ color: RED }}>{loseN}</b>{'   of ' + m.lines.length}</div>
+              {mode !== 'port' ? (
+                <div className="mt-2 max-h-[200px] overflow-auto">
+                  <div className="text-[11px] font-semibold text-slate-500 mb-1">{mode === 'sel' ? 'Selected strategies' : 'Top 5 / bottom 5'}</div>
+                  {board.map((x) => (
+                    <div key={x.si} className="flex items-center justify-between gap-2 py-0.5 text-[11px]">
+                      <span className="truncate text-slate-700" title={nm(x.si)}>{nm(x.si)}</span>
+                      <span className="font-semibold whitespace-nowrap" style={{ color: x.v > 0 ? GREEN : x.v < 0 ? RED : '#64748B' }}>{inr(x.v)}</span>
+                    </div>
+                  ))}
+                </div>
+              ) : null}
             </div>
-            <div className="max-h-[260px] overflow-auto">
-              {shown.map((x) => (
-                <label key={x.si} className="flex items-center gap-2 py-0.5 text-[11px] cursor-pointer">
-                  <input type="checkbox" checked={sel.has(x.si)} onChange={() => toggle(x.si)} />
-                  <span className="truncate flex-1 text-slate-700" title={x.name}>{x.name}</span>
-                  <span className="whitespace-nowrap" style={{ color: x.fin > 0 ? GREEN : x.fin < 0 ? RED : '#64748B' }}>{inr(x.fin)}</span>
-                </label>
-              ))}
+
+            <div className="rounded-xl border border-slate-200 bg-white p-3">
+              <div className="text-[12px] font-semibold mb-1" style={{ color: NAVY }}>Pick strategies</div>
+              <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search strategy..." className="w-full px-2 py-1 mb-2 rounded border border-slate-300 text-[11px]" />
+              <div className="flex flex-wrap gap-1 mb-2">
+                <button type="button" onClick={() => pickSet(list.slice(0, 5))} className={btn(false)}>Best 5</button>
+                <button type="button" onClick={() => pickSet(list.slice(-5))} className={btn(false)}>Worst 5</button>
+                <button type="button" onClick={() => pickSet(shown)} className={btn(false)}>All shown</button>
+                <button type="button" onClick={() => setSel(new Set())} className={btn(false)}>Clear</button>
+              </div>
+              <div className="max-h-[300px] overflow-auto">
+                {shown.map((x) => (
+                  <label key={x.si} className="flex items-center gap-2 py-0.5 text-[11px] cursor-pointer">
+                    <input type="checkbox" checked={sel.has(x.si)} onChange={() => toggle(x.si)} />
+                    <span className="truncate flex-1 text-slate-700" title={x.name}>{x.name}</span>
+                    <span className="whitespace-nowrap" style={{ color: x.fin > 0 ? GREEN : x.fin < 0 ? RED : '#64748B' }}>{inr(x.fin)}</span>
+                  </label>
+                ))}
+              </div>
             </div>
           </div>
         </div>
