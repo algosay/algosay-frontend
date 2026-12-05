@@ -436,7 +436,8 @@ const drawBase = (ctx, Wd, Hd, S, p, outroT, introT) => {
     const cls = classify(view.lines, k, S.hl, S.mode);
     const trace = (arr) => {
       ctx.beginPath();
-      for (let j = 0; j <= k; j += 1) { if (j) ctx.lineTo(xs(j), ys(arr[j])); else ctx.moveTo(xs(j), ys(arr[j])); }
+      const ST = view.lines.length > 20 ? 3 : 1;
+      for (let j = 0; j <= k; j += ST) { if (j) ctx.lineTo(xs(j), ys(arr[j])); else ctx.moveTo(xs(j), ys(arr[j])); }
       if (fr > 0) ctx.lineTo(xs(pcl), ys(val(arr)));
       ctx.stroke();
     };
@@ -477,8 +478,6 @@ const drawBase = (ctx, Wd, Hd, S, p, outroT, introT) => {
     ctx.fillStyle = areaG;
     ctx.fill();
     ctx.save();
-    ctx.shadowColor = curV >= 0 ? 'rgba(52,211,153,0.55)' : 'rgba(251,113,133,0.55)';
-    ctx.shadowBlur = 12;
     ctx.lineWidth = 5;
     ctx.lineJoin = 'round';
     ctx.lineCap = 'round';
@@ -810,6 +809,8 @@ const recordVideo = (o) => new Promise((resolve, reject) => {
   const finalV = view.comb[n - 1] || 0;
   let last = 0;
   let clock = 0;
+  // PATCH_PERF_V1
+  let lastDraw = 0;
   let introEl = 0;
   let pv = 0;
   let outroEl = 0;
@@ -820,6 +821,8 @@ const recordVideo = (o) => new Promise((resolve, reject) => {
   let tailEl = 0;
   const TAIL = 900;
   const frame = (now) => {
+    if (lastDraw && now - lastDraw < 1000 / (o.fps || 30) - 3) { requestAnimationFrame(frame); return; }
+    lastDraw = now;
     if (!last) last = now;
     const dt = Math.min(1000, now - last);
     last = now;
