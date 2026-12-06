@@ -57,7 +57,7 @@ export function parseStrategies(text) {
     for (let li = 0; li < regionLines.length; li++) {
       const ln = regionLines[li];
       const tl = ln.trim();
-      const noise = !tl || /^[-=_*#~\s]{3,}$/.test(tl) || /^[#*\s]*(strategy|strat|test|case|set|no\.?)\s*[#:.\-]?\s*\d+\s*[:.\-)]?\s*$/i.test(tl);
+      const noise = !tl || /^[-=_*#~\s]{2,}$/.test(tl) || /^[#*\s]*(strategy|strat|test|case|set|no\.?)\s*[#:.\-]?\s*\d+\s*[:.\-)]?\s*$/i.test(tl);
       if (!noise) {
         if (!/^(entry|leg|risk|exit|stop|target|square|re-?entry|re-?execute)\b/i.test(tl)) starts.push(pEnd + off);
         break;
@@ -68,30 +68,48 @@ export function parseStrategies(text) {
   starts.sort((a, b) => a - b);
   for (let si = starts.length - 1; si > 0; si--) { if (starts[si] === starts[si - 1]) starts.splice(si, 1); }
 
-  // [bulk v7] free-form text with NO "Entry Rule:" line: one strategy per paragraph (blank line / "Strategy 2" / "---" between them)
-  if (!/Entry Rule:/i.test(t)) {
-    starts.length = 0;
-    const isSep = (l) => { const x = l.trim(); return !x || /^[-=_*#~\s]{3,}$/.test(x) || /^[#*\s]*(strategy|strat|test|case|set|no\.?)\s*[#:.\-]?\s*\d+\s*[:.\-)]?\s*$/i.test(x); };
+  // PATCH_SPLIT_V9: paragraphs written WITHOUT an Entry Rule line are split one strategy per paragraph (blank line, --, Strategy 2, 2. between them), alone or mixed with Entry Rule strategies in any order
+  {
+    const hasEntry = /Entry Rule:/i.test(t);
+    const isSep = (l) => { const x = l.trim(); return !x || /^[-=_*#~]{2,}$/.test(x.replace(/\s+/g, '')) || /^\d{1,3}\s*[.):\-]?\s*$/.test(x) || /^[#*\s]*(strategy|strat|test|case|set|no\.?)\s*[#:.\-]?\s*\d+\s*[:.\-)]?\s*$/i.test(x); };
     const kw = /\b(?:sell|buy|short|long|leg|entry|CE|PE|ATM|ITM|OTM|straddle|strangle)\b/i;
     const closedRe = /square[- ]?off|\bexit\b|\bperiod\b|\d{1,2}[./-]\d{1,2}[./-]\d{4}|\d{4}-\d{2}-\d{2}/i;
-    const blocks = [];
-    let off = 0;
-    let inBlock = false;
-    let bStart = 0;
-    t.split('\n').forEach((ln) => {
-      const sep = isSep(ln);
-      if (!sep && !inBlock) { inBlock = true; bStart = off; }
-      if (sep && inBlock) { blocks.push([bStart, off]); inBlock = false; }
-      off += ln.length + 1;
-    });
-    if (inBlock) blocks.push([bStart, t.length]);
-    let cur = '';
-    blocks.forEach((b) => {
-      const bt = t.slice(b[0], b[1]);
-      if (starts.length && !closedRe.test(cur)) { cur += '\n' + bt; return; }
-      if (kw.test(bt)) { starts.push(b[0]); cur = bt; }
-      else if (starts.length) cur += '\n' + bt;
-    });
+    const sectionRe = /^[#*\s]*(?:entry|leg|risk|exit|stop|target|square|re-?entry|re-?execute|period|date)\b/i;
+    const splitFree = (lo, hi, seeded) => {
+      const out = [];
+      const blocks = [];
+      let off = lo;
+      let inBlock = false;
+      let bStart = lo;
+      t.slice(lo, hi).split('\n').forEach((ln) => {
+        const sep = isSep(ln);
+        if (!sep && !inBlock) { inBlock = true; bStart = off; }
+        if (sep && inBlock) { blocks.push([bStart, off]); inBlock = false; }
+        off += ln.length + 1;
+      });
+      if (inBlock) blocks.push([bStart, hi]);
+      let cur = '';
+      let have = seeded;
+      blocks.forEach((b) => {
+        const bt = t.slice(b[0], b[1]);
+        if (have && !closedRe.test(cur)) { cur += '\n' + bt; return; }
+        if (seeded && sectionRe.test(bt)) { cur += '\n' + bt; return; }
+        if (kw.test(bt)) { out.push(b[0]); cur = bt; have = true; }
+        else if (have) cur += '\n' + bt;
+      });
+      return out;
+    };
+    if (!hasEntry) {
+      starts.length = 0;
+      splitFree(0, t.length, false).forEach((x) => starts.push(x));
+    } else {
+      const firstS = Math.min.apply(null, starts);
+      const lastE = Math.max.apply(null, baseStarts);
+      splitFree(0, firstS, false).forEach((x) => starts.push(x));
+      splitFree(lastE, t.length, true).forEach((x) => starts.push(x));
+    }
+    starts.sort((a, b) => a - b);
+    for (let si = starts.length - 1; si > 0; si--) { if (starts[si] === starts[si - 1]) starts.splice(si, 1); }
   }
 
   return starts.map((st, k) => {

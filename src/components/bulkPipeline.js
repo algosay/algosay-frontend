@@ -99,7 +99,7 @@ export function promptFor(raw) {
   const isNoise = (l) => {
     const t = l.trim();
     if (!t) return true;
-    if (/^[-=_*#~\s]{3,}$/.test(t)) return true;
+    if (/^[-=_*#~\s]{2,}$/.test(t)) return true;
     if (/^[#*\s]*(strategy|strat|test|case|set|no\.?)\s*[#:.\-]?\s*\d+\s*[:.\-)]?\s*$/i.test(t)) return true;
     return false;
   };
