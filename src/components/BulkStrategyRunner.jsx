@@ -1340,7 +1340,8 @@ export default function BulkStrategyRunner({ user, isSubscribed, userCredits }) 
                   <div><Lbl>{dateMode === 'prompt' ? 'To (if prompt has no date)' : 'To'}</Lbl><input type="date" disabled={running} value={toDate} onChange={(e) => { setToDate(e.target.value); setDateMode('settings'); }} className={fieldCls + ' w-full'} /></div>
                   <div>
                     <Lbl>Timeframe</Lbl>
-                    <select disabled={running} value={timeframe} onChange={(e) => setTimeframe(e.target.value)} className                      <option value="auto">Auto (from prompt, else 1m)</option>
+                    <select disabled={running} value={timeframe} onChange={(e) => setTimeframe(e.target.value)} className={fieldCls + ' w-full'}>
+                      <option value="auto">Auto (from prompt, else 1m)</option>
                       <option value="1m">1 Min</option>
                       <option value="5m">5 Min</option>
                       <option value="15m">15 Min</option>
@@ -1349,7 +1350,7 @@ export default function BulkStrategyRunner({ user, isSubscribed, userCredits }) 
                       <option value="1h">1 Hour</option>
                       <option value="3h">3 Hours</option>
                       <option value="6h">6 Hours</option>
-                      <option value="12h">12 Hours</option>on value="5m">5m</option>
+                      <option value="12h">12 Hours</option>
                     </select>
                   </div>
                   <div>
