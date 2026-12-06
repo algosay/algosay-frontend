@@ -167,6 +167,70 @@ export const buildRun = (result) => {
   };
 };
 
+/* [PORTFOLIO_PEAK_CAP v1] time-aware peak concurrent margin of the combined portfolio (mirrors margin_calculator.py) */
+const PF_LOT = { NIFTY: 65, BANKNIFTY: 30, FINNIFTY: 60, MIDCPNIFTY: 120, MIDCAPNIFTY: 120, SENSEX: 20, BANKEX: 30 };
+const PF_NAKED = { NIFTY: 176042, BANKNIFTY: 165000, FINNIFTY: 135000, MIDCPNIFTY: 110000, MIDCAPNIFTY: 110000, SENSEX: 185000, BANKEX: 175000 };
+const PF_HEDGED = { NIFTY: 207238, BANKNIFTY: 195000, FINNIFTY: 155000, MIDCPNIFTY: 130000, MIDCAPNIFTY: 130000, SENSEX: 215000, BANKEX: 200000 };
+const PF_KEYS = Object.keys(PF_LOT).sort((a, b) => b.length - a.length);
+const pfIndex = (up) => {
+  for (let i = 0; i < PF_KEYS.length; i++) if (up.indexOf(PF_KEYS[i]) >= 0) return PF_KEYS[i];
+  return up.split(/\s+/)[0] || 'NIFTY';
+};
+const pfMargin = (legs) => {
+  const by = {};
+  legs.forEach((g) => { (by[g.tk] = by[g.tk] || []).push(g); });
+  let total = 0;
+  Object.keys(by).forEach((tk) => {
+    const lot = PF_LOT[tk] || 65;
+    const nk = PF_NAKED[tk] || 176042;
+    const hp = PF_HEDGED[tk] || 207238;
+    let ce = 0; let pe = 0;
+    by[tk].forEach((g) => {
+      if (g.sell) {
+        if (g.opt === 'PE') pe += g.lots;
+        else if (g.opt === 'CE') ce += g.lots;
+        else total += g.lots * nk;
+      } else {
+        total += g.prem > 0 ? g.prem * lot * g.lots : 5000 * g.lots;
+      }
+    });
+    const pairs = Math.min(ce, pe);
+    total += pairs * hp + (ce - pairs) * nk + (pe - pairs) * nk;
+  });
+  return total;
+};
+const pfPeakMargin = (strats) => {
+  try {
+    const byDay = {};
+    strats.forEach((s) => (s.trades || []).forEach((t) => {
+      const up = String(t[T_TICK] || '').trim().toUpperCase();
+      const tk = pfIndex(up);
+      const lot = PF_LOT[tk] || 65;
+      const raw = Math.abs(num(t[T_QTY]));
+      const lots = raw >= lot ? Math.floor(raw / lot) : raw;
+      const a = minsOf(t[T_ET]);
+      if (!lots || a === null) return;
+      const bx = minsOf(t[T_XT]);
+      const b = bx === null ? 1440 : Math.max(bx, a);
+      const opt = /(^|[^A-Z])(CE|CALL)([^A-Z]|$)/.test(up) ? 'CE' : (/(^|[^A-Z])(PE|PUT)([^A-Z]|$)/.test(up) ? 'PE' : '');
+      (byDay[t[T_DATE]] = byDay[t[T_DATE]] || []).push({ tk, opt, lots, a, b, sell: t[T_DIR] === 'S', prem: num(t[T_EP]) });
+    }));
+    let peak = 0;
+    Object.keys(byDay).forEach((d) => {
+      const legs = byDay[d];
+      const times = Array.from(new Set(legs.map((g) => g.a))).sort((x, y) => x - y);
+      times.forEach((T) => {
+        const open = legs.filter((g) => g.a <= T && (g.b > T || (g.b === g.a && g.a === T)));
+        const m = pfMargin(open);
+        if (m > peak) peak = m;
+      });
+    });
+    return peak;
+  } catch (e) {
+    return 0;
+  }
+};
+
 /* ---------- analytics ---------- */
 const pearson = (a, b) => {
   const n = Math.min(a.length, b.length);
@@ -346,7 +410,9 @@ export const analyze = (strats, common, capOverride) => {
   const net = sum(dayNets);
   const gross = sum(dayRows.map((r) => r.gross));
   const chg = sum(dayRows.map((r) => r.chg));
-  const capital = capOverride > 0 ? capOverride : sum(strats.map((s) => num(s.margin)));
+  const pfSum = sum(strats.map((s) => num(s.margin)));
+  const pfPeak = pfPeakMargin(strats);
+  const capital = capOverride > 0 ? capOverride : (pfPeak > 0 ? (pfSum > 0 ? Math.min(pfPeak, pfSum) : pfPeak) : pfSum); // [PORTFOLIO_PEAK_CAP v1]
   const roc = capital ? (100 * net) / capital : null;
 
   const dStats = tstats(dayNets);
@@ -2149,7 +2215,7 @@ export const ReportBody = ({ A, strats }) => {
       {tab === 'Simulator' ? <SimTab A={A} sl={slIn} tp={tpIn} setSl={setSlIn} setTp={setTpIn} /> : null}
                     {tab === 'Replay' ? <PortfolioReplay A={A} /> : null}
 
-      <p className="text-[11px] text-slate-400">Simulated backtest results. Past performance does not guarantee future results; slippage and liquidity limits are not included. Capital = sum of strategy margins unless you change it.</p>
+      <p className="text-[11px] text-slate-400">Simulated backtest results. Past performance does not guarantee future results; slippage and liquidity limits are not included. Capital = peak concurrent margin of the combined portfolio unless you change it.</p>
     </div>
   );
 };
@@ -2748,7 +2814,7 @@ const PortfolioView = ({ user, result, onUsePrompt }) => {
                     <label className="flex items-center gap-2 text-[12px] font-semibold text-slate-700 cursor-pointer"><input type="checkbox" checked={common} onChange={(e) => setCommon(e.target.checked)} />Common period only</label>
                     <div>
                       <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 mb-1">Capital for ROI (optional)</div>
-                      <input value={capInput} onChange={(e) => setCapInput(e.target.value.replace(/[^0-9.]/g, ''))} placeholder="Default = sum of strategy margins" className="w-full px-3 py-2 text-[13px] rounded-lg border border-slate-300 bg-white outline-none focus:border-indigo-400" />
+                      <input value={capInput} onChange={(e) => setCapInput(e.target.value.replace(/[^0-9.]/g, ''))} placeholder="Default = peak combined margin" className="w-full px-3 py-2 text-[13px] rounded-lg border border-slate-300 bg-white outline-none focus:border-indigo-400" />
                     </div>
                   </Card>
                 </div>
