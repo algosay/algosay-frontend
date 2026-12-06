@@ -15,7 +15,7 @@ const MAX_FOLDERS = 200; // keep equal to MAX_FOLDERS in PortfolioView
 const PORTFOLIO_CHUNK = 700000;
 const WEEKDAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri'];
 const DTE_LIST = [0, 1, 2, 3, 4];
-const SETTINGS_KEY = 'algosay_bulk_settings_v4'; /* PATCH_TF_V1 */
+const SETTINGS_KEY = 'algosay_bulk_settings_v5'; /* PATCH_TF_V1 */
 const ACCEPT = '.txt,.md,.csv,.json,.docx,.log,.text';
 
 // PARSE-START
@@ -591,7 +591,7 @@ export default function BulkStrategyRunner({ user, isSubscribed, userCredits }) 
   const [fromDate, setFromDate] = useState(init.fromDate || '2026-11-01');
   const [toDate, setToDate] = useState(init.toDate || '2026-11-27');
   const [dateMode, setDateMode] = useState(init.dateMode || 'prompt');
-  const [timeframe, setTimeframe] = useState(init.timeframe || '1m');
+  const [timeframe, setTimeframe] = useState(init.timeframe || 'auto'); /* PATCH_TF_AUTO_V2 */
   const [conc, setConc] = useState(init.conc || 2);
   const [slippage, setSlippage] = useState(init.slippage || '');
   const [weekdays, setWeekdays] = useState(Array.isArray(init.weekdays) ? init.weekdays : []);
@@ -1340,10 +1340,16 @@ export default function BulkStrategyRunner({ user, isSubscribed, userCredits }) 
                   <div><Lbl>{dateMode === 'prompt' ? 'To (if prompt has no date)' : 'To'}</Lbl><input type="date" disabled={running} value={toDate} onChange={(e) => { setToDate(e.target.value); setDateMode('settings'); }} className={fieldCls + ' w-full'} /></div>
                   <div>
                     <Lbl>Timeframe</Lbl>
-                    <select disabled={running} value={timeframe} onChange={(e) => setTimeframe(e.target.value)} className={fieldCls + ' w-full'}>
-                      <option value="auto">Auto (1m unless the prompt names one)</option>
-                      <option value="1m">1m</option>
-                      <option value="5m">5m</option>
+                    <select disabled={running} value={timeframe} onChange={(e) => setTimeframe(e.target.value)} className                      <option value="auto">Auto (from prompt, else 1m)</option>
+                      <option value="1m">1 Min</option>
+                      <option value="5m">5 Min</option>
+                      <option value="15m">15 Min</option>
+                      <option value="30m">30 Min</option>
+                      <option value="45m">45 Min</option>
+                      <option value="1h">1 Hour</option>
+                      <option value="3h">3 Hours</option>
+                      <option value="6h">6 Hours</option>
+                      <option value="12h">12 Hours</option>on value="5m">5m</option>
                     </select>
                   </div>
                   <div>

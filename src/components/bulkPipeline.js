@@ -794,12 +794,27 @@ export function summarizeAi(data, st) {
 }
 
 /* PATCH_TF_V1: timeframe default 1m + retry when the AI asks for confirmation */
-const hasTfInPrompt = (p) => /\b(?:1|3|5|10|15|30)\s?-?\s?(?:m|min|mins|minute|minutes)\b/i.test(String(p || '')) || /\b(?:timeframe|tf)\s*[:=]?\s*\d/i.test(String(p || ''));
+// TF_AUTO_BEGIN PATCH_TF_AUTO_V2: Auto timeframe = the one written in the prompt (same values as the normal screen), else 1m
+const TF_SUPPORTED = ['1m', '5m', '15m', '30m', '45m', '1h', '3h', '6h', '12h'];
+const TF_UNIT = '(minutes|minute|mins|min|hours|hour|hrs|hr|m|h)';
+const tfNorm = (n, u) => { const v = Number(n) + (/^h/i.test(u) ? 'h' : 'm'); return TF_SUPPORTED.indexOf(v) >= 0 ? v : ''; };
+const detectTf = (p) => {
+  const s = String(p || '');
+  const pats = [
+    new RegExp('\\b(?:time\\s?frame|tf)\\s*(?:is|of)?\\s*[:=\\-]?\\s*(\\d{1,2})\\s?-?\\s?' + TF_UNIT + '\\b', 'i'),
+    new RegExp('\\b(\\d{1,2})\\s?-?\\s?' + TF_UNIT + '\\s*(?:time\\s?frame|tf|candles?|chart|bars?)\\b', 'i'),
+  ];
+  for (let i = 0; i < pats.length; i++) { const m = s.match(pats[i]); if (m) return tfNorm(m[1], m[2]); }
+  return '';
+};
+const hasTfInPrompt = (p) => /\b(?:1|3|5|10|15|30|45)\s?-?\s?(?:m|min|mins|minute|minutes)\b/i.test(String(p || '')) || /\b(?:1|2|3|6|12)\s?-?\s?(?:h|hr|hrs|hour|hours)\b/i.test(String(p || '')) || /\b(?:timeframe|tf)\s*[:=]?\s*\d/i.test(String(p || ''));
+const pickTf = (sel, p) => ((sel && sel !== 'auto') ? sel : (detectTf(p) || (hasTfInPrompt(p) ? '' : '1m')));
+// TF_AUTO_END
 
 async function parseWithRetry(prompt, cancelRef) {
   const data = await fetchParse(prompt, cancelRef);
   if (data && data.status === 'success') return data;
-  const extra = '\n\nNote: Timeframe is 1m. The entry and exit times written above are exact and intentional (entries after 15:00 are allowed). Do not ask for confirmation, use these values as given.';
+  const extra = '\n\nNote: The entry and exit times written above are exact and intentional (entries after 15:00 are allowed). Do not ask for confirmation, use these values as given.';
   const d2 = await fetchParse(prompt + extra, cancelRef);
   return d2 && d2.status === 'success' ? d2 : (d2 || data);
 }
@@ -812,7 +827,7 @@ export async function prepareRun(raw, cfg, cancelRef) {
   postProcessParsed(data, prompt);
   const st = mapParsedToState(data, prompt);
   if (!st.legs.length) throw new Error('AI found no legs in this strategy');
-  const tfUse = (cfg.timeframe && cfg.timeframe !== 'auto') ? cfg.timeframe : (hasTfInPrompt(prompt) ? '' : '1m');
+  const tfUse = pickTf(cfg.timeframe, prompt);
   if (tfUse) {
     st.timeframe = tfUse;
     st.legs.forEach((l) => { l.timeframe = tfUse; });
