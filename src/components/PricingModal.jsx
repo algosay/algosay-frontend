@@ -1,6 +1,5 @@
 import React, { useState } from 'react';
-import { auth, db } from '../firebase'; // Update path if needed
-import { doc, updateDoc, increment } from 'firebase/firestore';
+import { auth } from '../firebase'; // Update path if needed
 
 // 🔴 Website full ah complete aana apram idha `true` nu maathunga
 const PAYMENTS_ENABLED = false;
@@ -72,7 +71,6 @@ const PricingModal = ({ isOpen, onClose }) => {
       let finalAmount = 0;
       let creditsToAdd = 0;
       let planName = "";
-      let daysToAdd = 0;
 
       // Calculate Price based on user selection
       if (activeTab === 'payg') {
@@ -88,12 +86,11 @@ const PricingModal = ({ isOpen, onClose }) => {
           const plan = unlimitedPlans.find(p => p.id === selectedPlan);
           finalAmount = plan.price;
           planName = plan.name;
-          daysToAdd = selectedPlan === 'u1' ? 7 : (selectedPlan === 'u2' ? 30 : (selectedPlan === 'u3' ? 90 : 180));
       }
 
       try {
           // 1. Backend-ku call panni Order ID vaangurathu
-          const orderResponse = await fetch(`${process.env.REACT_APP_API_URL || 'https://algosay-backend.onrender.com'}/create_razorpay_order`, {
+          const orderResponse = await fetch(`${process.env.REACT_APP_API_URL || 'https://api.algosay.com'}/create_razorpay_order`, {
               method: "POST",
               headers: { "Content-Type": "application/json" },
               body: JSON.stringify({
@@ -115,34 +112,27 @@ const PricingModal = ({ isOpen, onClose }) => {
               description: activeTab === 'payg' ? `Purchase of ${creditsToAdd} Credits` : `${planName} Unlimited Plan`,
               order_id: orderData.order_id,
               handler: async function (response) {
-                  // 3. Payment Success aana odane Firebase-la Update pandrom
+                  // [PAYVERIFY_V1] server verifies signature and updates credits/subscription
                   try {
-                      const userRef = doc(db, 'users', user.uid);
-
-                      if (activeTab === 'payg') {
-                          await updateDoc(userRef, {
-                              credits: increment(creditsToAdd)
-                          });
-                          alert(`✅ Payment Successful! ${creditsToAdd} Credits added to your account.`);
-                      } else {
-                          const expiryDate = new Date();
-                          expiryDate.setDate(expiryDate.getDate() + daysToAdd);
-
-                          await updateDoc(userRef, {
-                              subscription: {
-                                  is_active: true,
-                                  plan_type: planName,
-                                  end_date: expiryDate.toISOString()
-                              }
-                          });
-                          alert(`✅ Payment Successful! ${planName} Unlimited Plan activated until ${expiryDate.toLocaleDateString()}.`);
-                      }
-
-                      onClose(); // Close Modal
-                      window.location.reload(); // Refresh to update UI
+                      const verifyRes = await fetch(`${process.env.REACT_APP_API_URL || 'https://api.algosay.com'}/verify_payment`, {
+                          method: "POST",
+                          headers: { "Content-Type": "application/json" },
+                          body: JSON.stringify({
+                              razorpay_order_id: response.razorpay_order_id,
+                              razorpay_payment_id: response.razorpay_payment_id,
+                              razorpay_signature: response.razorpay_signature
+                          })
+                      });
+                      const verifyData = await verifyRes.json();
+                      if (!verifyRes.ok) throw new Error(verifyData.detail || "Verification failed");
+                      alert(activeTab === 'payg'
+                          ? `Payment successful! ${creditsToAdd} credits added to your account.`
+                          : `Payment successful! ${planName} unlimited plan activated.`);
+                      onClose();
+                      window.location.reload();
                   } catch (err) {
-                      console.error("Firebase update failed", err);
-                      alert("Payment successful, but failed to update account. Contact support.");
+                      console.error("Payment verification failed", err);
+                      alert("Payment received, but verification failed. Please contact support with payment id: " + response.razorpay_payment_id);
                   }
               },
               prefill: {
