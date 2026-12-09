@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react';
 import { auth, db, getUserCredits, deductUserCredit, saveUserStrategy, getUserStrategies, deleteUserStrategy } from './firebase';
 import { onAuthStateChanged } from 'firebase/auth';
+import { onSnapshot } from 'firebase/firestore'; // [REALTIME_CREDITS_V1]
 import { doc, getDoc } from 'firebase/firestore'; 
 import { normalizeCriteria } from './components/utils';
 
@@ -134,41 +135,46 @@ export const useAppLogic = () => {
 
   // ⚡ Trigger Fyers Auth Flow ⚡
   const handleFyersLogin = () => {
-    window.location.href = `${process.env.REACT_APP_API_URL || 'https://algosay-backend.onrender.com'}/fyers-login`;
+    window.location.href = `${process.env.REACT_APP_API_URL || 'https://api.algosay.com'}/fyers-login`;
   };
 
   useEffect(() => {
-    const unsubscribe = onAuthStateChanged(auth, async (currentUser) => {
+    let unsubDoc = null; // [REALTIME_CREDITS_V1]
+    const unsubscribe = onAuthStateChanged(auth, (currentUser) => {
+      if (unsubDoc) { unsubDoc(); unsubDoc = null; }
       setUser(currentUser);
       if (currentUser) {
         const userRef = doc(db, 'users', currentUser.uid);
-        const userSnap = await getDoc(userRef);
-        
-        if (userSnap.exists()) {
-          const userData = userSnap.data();
-          setUserCredits(userData.credits || 0);
-          setUserProfileData(userData); 
-          
-          if (userData.subscription && userData.subscription.is_active) {
-            const endDate = new Date(userData.subscription.end_date);
-            if (endDate > new Date()) {
-              setIsSubscribed(true);
-              setSubscriptionPlan(userData.subscription.plan_type || 'Unlimited');
-            } else {
-              setIsSubscribed(false); 
+        let firstSnap = true;
+        unsubDoc = onSnapshot(userRef, (userSnap) => {
+          if (userSnap.exists()) {
+            const userData = userSnap.data();
+            setUserCredits(userData.credits || 0);
+            setUserProfileData(userData);
+            if (userData.subscription && userData.subscription.is_active) {
+              const endDate = new Date(userData.subscription.end_date);
+              if (endDate > new Date()) {
+                setIsSubscribed(true);
+                setSubscriptionPlan(userData.subscription.plan_type || 'Unlimited');
+              } else {
+                setIsSubscribed(false);
+              }
             }
+          } else {
+            setUserCredits(0);
+            setUserProfileData(null);
           }
-        } else {
-          const credits = await getUserCredits(currentUser.uid);
-          setUserCredits(credits);
-          setUserProfileData(null);
-        }
+          if (firstSnap) { firstSnap = false; setLoadingAuth(false); }
+        }, (err) => {
+          console.error("User snapshot error:", err);
+          setLoadingAuth(false);
+        });
       } else {
-        setUserProfileData(null); 
+        setUserProfileData(null);
+        setLoadingAuth(false);
       }
-      setLoadingAuth(false);
     });
-    return () => unsubscribe();
+    return () => { unsubscribe(); if (unsubDoc) unsubDoc(); };
   }, []);
 
   // 🚨 100% PURE DYNAMIC PARSING FUNCTION (NO HARDCODED DEFAULTS) 🚨
@@ -666,7 +672,7 @@ export const useAppLogic = () => {
     if (!isSubscribed) {
       const deductionSuccess = await deductUserCredit(user?.uid);
       if (deductionSuccess) {
-        setUserCredits(prev => prev - 1); 
+        /* [REALTIME_CREDITS_V1] credits are updated live by onSnapshot */ 
       } else {
         setError('Failed to process credits. Please check your connection and try again.');
         setLoading(false);
@@ -833,7 +839,7 @@ export const useAppLogic = () => {
     };
 
     try {
-      const response = await progressFetch(`${process.env.REACT_APP_API_URL || 'https://algosay-backend.onrender.com'}/run_strategy`, {
+      const response = await progressFetch(`${process.env.REACT_APP_API_URL || 'https://api.algosay.com'}/run_strategy`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
