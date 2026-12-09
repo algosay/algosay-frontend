@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { auth } from '../firebase'; // Update path if needed
 
 // 🔴 Website full ah complete aana apram idha `true` nu maathunga
-const PAYMENTS_ENABLED = false;
+const PAYMENTS_ENABLED = true;
 
 // Razorpay script-ah safe ah load panra function
 const loadRazorpayScript = () => {
