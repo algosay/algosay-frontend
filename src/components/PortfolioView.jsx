@@ -26,7 +26,7 @@ const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', '
 const DOW = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 
 // trade row layout (compact arrays stored in Firestore)
-const T_DATE = 0, T_TICK = 1, T_DTE = 2, T_QTY = 3, T_ET = 4, T_EP = 5, T_XT = 6, T_XP = 7, T_REASON = 8, T_GROSS = 9, T_CHG = 10, T_NET = 11, T_DIR = 12;
+const T_DATE = 0, T_TICK = 1, T_DTE = 2, T_QTY = 3, T_ET = 4, T_EP = 5, T_XT = 6, T_XP = 7, T_REASON = 8, T_GROSS = 9, T_CHG = 10, T_NET = 11, T_DIR = 12, T_TYPE = 13, T_LEG = 14, T_CSEQ = 15;  // [PATCH_ENGINE_CHAINS_V1]
 
 const PNL_KEYS = ['Net Real PnL', 'Net PnL', 'Net_PnL', 'Net_Real_PnL'];
 const GROSS_KEYS = ['Gross PnL (No Tax)', 'Gross PnL', 'Gross_PnL'];
@@ -140,7 +140,7 @@ export const buildRun = (result) => {
     const net = round2(num(r[pk]));
     const gross = gk ? round2(num(r[gk])) : net;
     const chg = ck ? round2(num(r[ck])) : round2(gross - net);
-    trades.push([d, String(r.Ticker || ''), num(r.DTE), num(r.Qty), hhmm(r.Entry_Time), num(r.Entry_Price), hhmm(r.Exit_Time), num(r.Exit_Price), String(r.Exit_Reason || ''), gross, chg, net, /short|sell/i.test(String(r.Direction || '')) ? 'S' : 'B']);
+    trades.push([d, String(r.Ticker || ''), num(r.DTE), num(r.Qty), hhmm(r.Entry_Time), num(r.Entry_Price), hhmm(r.Exit_Time), num(r.Exit_Price), String(r.Exit_Reason || ''), gross, chg, net, /short|sell/i.test(String(r.Direction || '')) ? 'S' : 'B', String(r.Trade_Type || r['Trade Type'] || ''), String(r.Leg_ID || ''), (r.Chain_Seq === undefined || r.Chain_Seq === null || r.Chain_Seq === '') ? -1 : num(r.Chain_Seq)]);  // [PATCH_ENGINE_CHAINS_V1]
   });
   if (!trades.length) return null;
   const dates = Array.from(new Set(trades.map((t) => t[T_DATE]))).sort();
@@ -1777,7 +1777,7 @@ export const ReportBody = ({ A, strats }) => {
       strategies: A.strats.map((s) => ({ name: s.name, net: s.net, contrib: s.contrib, trades: s.trades, tradeWinRate: s.tradeWinRate, dayWinRate: s.dayWinRate, pf: s.pf, dd: s.dd, margin: s.margin, roi: s.roi })),
       corr: A.strats.length <= 40 ? A.corr : null,
       days: A.days.map((r) => ({ date: r.date, dow: DOW[dowOf(r.date)].slice(0, 3), dte: r.dte, trades: r.trades, gross: r.gross, chg: r.chg, net: r.net })),
-      trades: A.trades.map((r) => ({ n: r.n, si: r.si, strategy: (A.strats[r.si] || {}).name, date: r.t[T_DATE], ticker: r.t[T_TICK], qty: r.t[T_QTY], et: r.t[T_ET], ep: r.t[T_EP], xt: r.t[T_XT], xp: r.t[T_XP], reason: r.t[T_REASON], gross: r.t[T_GROSS], chg: r.t[T_CHG], net: r.t[T_NET] })),
+      trades: A.trades.map((r) => ({ n: r.n, si: r.si, strategy: (A.strats[r.si] || {}).name, date: r.t[T_DATE], ticker: r.t[T_TICK], qty: r.t[T_QTY], et: r.t[T_ET], ep: r.t[T_EP], xt: r.t[T_XT], xp: r.t[T_XP], reason: r.t[T_REASON], gross: r.t[T_GROSS], chg: r.t[T_CHG], net: r.t[T_NET], ttype: r.t[T_TYPE] || '', leg: r.t[T_LEG] || '', cseq: (r.t[T_CSEQ] === undefined ? -1 : r.t[T_CSEQ]) })),
       mtm,
     };
   };
