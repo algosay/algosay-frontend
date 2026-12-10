@@ -138,7 +138,8 @@ export function parseStrategies(text) {
       const seg = chunk.slice(mk.i, endIdx);
 
       const sm = seg.match(/(?:Sell|Short)\s+ATM\s*(?:([+-])\s*(\d+))?/i);
-      if (!sm) warn.push('leg ' + (j + 1) + ': strike not found');
+      const pcm = sm ? null : /premium\s+(?:closest\s+to|near|around|of)\s*~?\s*(?:rs\.?\s*)?(\d+(?:\.\d+)?)/i.exec(seg);
+      if (!sm && !pcm) warn.push('leg ' + (j + 1) + ': strike not found');
       const points = sm && sm[1] ? (sm[1] === '-' ? -1 : 1) * Number(sm[2]) : 0;
       const steps = Math.round(Math.abs(points) / STRIKE_STEP);
       let strikeType = 'ATM';
@@ -147,9 +148,31 @@ export function parseStrategies(text) {
         strikeType = mk.type === 'CE' ? (lower ? 'ITM' : 'OTM') : (lower ? 'OTM' : 'ITM');
       }
 
-      const tm = seg.match(/Target:\s*(?:No target|(\d+(?:\.\d+)?)\s*%)/i);
+      let tm = null; let tgtTxt = null;
+      /* PATCH_TARGET_V2: flexible per-leg Target parsing (%, points, Rs, none); ignores Overall / Combined / MTM lines */
+      {
+        const lab = /\b(?:target|tgt|take[\s-]*profit|tp)\b\s*[:=\-]\s*(.*)$/i;
+        const tl = seg.split(/\r?\n/);
+        for (let li = 0; li < tl.length && tgtTxt === null; li++) {
+          const m = lab.exec(tl[li]);
+          if (!m) continue;
+          const lastPart = tl[li].slice(0, m.index).split(/[|;,]/).pop();
+          if (/overall|combined|mtm|total|premium|strategy/i.test(lastPart)) continue;
+          tgtTxt = m[1].split(/\s*[;|]\s*|,\s*(?=[a-z])|\s+(?=stop\s*loss|sl\s*[:=]|re-?ex|re-?ent)/i)[0].replace(/[\s.]+$/, '').trim();
+        }
+        if (tgtTxt !== null) {
+          const v = tgtTxt;
+          const nn = (x) => String(x).replace(/,/g, '');
+          let pm;
+          if (/^(?:no\b|none\b|nil\b|n\/?a\b|off\b|disabled?\b|not\s+(?:set|used|applicable)\b|-+$|0+(?:\.0+)?\s*%?$)/i.test(v)) tm = [''];
+          else if ((pm = /(\d[\d,]*(?:\.\d+)?)\s*(?:%|percent\b|pct\b|per\s*cent\b)/i.exec(v))) tm = ['', nn(pm[1]), '%'];
+          else if ((pm = /(\d[\d,]*(?:\.\d+)?)\s*(?:points?|pts?)\b/i.exec(v))) tm = ['', nn(pm[1]), 'Pts'];
+          else if ((pm = /(?:rs\.?|inr|\u20b9)\s*(\d[\d,]*(?:\.\d+)?)/i.exec(v)) || (pm = /(\d[\d,]*(?:\.\d+)?)\s*(?:rs\b\.?|inr\b|rupees?)/i.exec(v))) tm = ['', nn(pm[1]), 'Rs'];
+          else if (/^\d+(?:\.\d+)?$/.test(v)) tm = ['', v, '%'];
+        }
+      }
       const sl = seg.match(/Stop Loss:\s*(?:No stop loss|(\d+(?:\.\d+)?)\s*%)/i);
-      if (/Target:/i.test(seg) && !tm) warn.push('leg ' + (j + 1) + ': target not understood');
+      if (tgtTxt !== null && !tm) warn.push('leg ' + (j + 1) + ': target not understood ("' + tgtTxt + '")');
       if (/Stop Loss:/i.test(seg) && !sl) warn.push('leg ' + (j + 1) + ': stop loss not understood');
       const re1 = seg.match(/Re-entry\s*(\d+)x\s*after\s*SL/i);
       const re2 = seg.match(/Re-execute\s*(\d+)x\s*after\s*TP/i);
@@ -160,10 +183,11 @@ export function parseStrategies(text) {
         strikeType,
         steps,
         target: tm && tm[1] ? Number(tm[1]) : 0,
+                targetUnit: (tm && tm[2]) || '%',
         stopLoss: sl && sl[1] ? Number(sl[1]) : 0,
         slReentry: re1 ? Number(re1[1]) : 0,
         tgtReexecute: re2 ? Number(re2[1]) : 0,
-        label: 'SELL ' + off + ' ' + mk.type,
+        label: pcm ? 'SELL PREM~' + pcm[1] + ' ' + mk.type : 'SELL ' + off + ' ' + mk.type,
       };
     });
     if (!legs.length && /ATM/i.test(chunk) && /\bCE\b/.test(chunk) && /\bPE\b/.test(chunk)) {
