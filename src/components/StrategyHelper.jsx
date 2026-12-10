@@ -2,6 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { DEFAULT_STRATEGIES } from '../MyStrategiesModal';
 
 // [strategy_helper v3] Strategy Library + Tap & build, SENSEX / NIFTY only, voice input
+// PATCH_ENGLISH_V1: user-visible Tanglish text translated to English
 
 const INDICES = ['SENSEX', 'NIFTY'];
 
@@ -16,29 +17,29 @@ const GROUPS = [
 
 // [no, group, title, risk line, expected result in ledger]
 const RISKS = [
-  [1, 'A', 'SL & Target in %', '22% Stop Loss & 65% Target, ovvoru leg-kum thaniya.', 'Stop Loss Hit / Target Hit'],
-  [2, 'A', 'SL & Target in points', '30 Pts Stop Loss & 40 Pts Target, ovvoru leg-kum.', 'Stop Loss Hit / Target Hit (Pts)'],
-  [3, 'A', 'SL & Target in rupees', '₹2000 Stop Loss & ₹3000 Target, ovvoru leg-kum.', 'Stop Loss Hit / Target Hit (Rs)'],
-  [4, 'A', 'Trailing stop loss', '30% Stop Loss. Trail SL: 15 Pts profit-ku 10 Pts trail.', 'Trailing SL Hit'],
+  [1, 'A', 'SL & Target in %', '22% Stop Loss & 65% Target for each leg separately.', 'Stop Loss Hit / Target Hit'],
+  [2, 'A', 'SL & Target in points', '30 Pts Stop Loss & 40 Pts Target for each leg.', 'Stop Loss Hit / Target Hit (Pts)'],
+  [3, 'A', 'SL & Target in rupees', '₹2000 Stop Loss & ₹3000 Target for each leg.', 'Stop Loss Hit / Target Hit (Rs)'],
+  [4, 'A', 'Trailing stop loss', '30% Stop Loss. Trailing SL: for every 15 Pts of profit, trail the SL by 10 Pts.', 'Trailing SL Hit'],
   [5, 'A', 'Cost to cost', '30% Stop Loss. Cost to cost on.', 'Cost-to-Cost SL Hit'],
-  [6, 'A', 'Move SL to cost after profit', '40% Stop Loss. 20 Pts profit vandha SL cost-ku maathu.', 'Cost-to-Cost SL Hit'],
-  [7, 'A', 'Lock and trail', '40% Stop Loss. Lock and trail: 20 Pts profit-ku 8 Pts lock, apparam 10 Pts-ku 5 Pts trail.', 'Lock & Trail SL Hit'],
-  [8, 'B', 'Spot stop loss', '{IDX} spot 100 Pts against poona exit. Premium SL 50%.', 'Spot SL Hit'],
-  [9, 'B', 'Spot target', '{IDX} spot 100 Pts favorable poona exit. Premium SL 50%.', 'Spot Target Hit'],
+  [6, 'A', 'Move SL to cost after profit', '40% Stop Loss. After 20 Pts of profit, move the SL to cost.', 'Cost-to-Cost SL Hit'],
+  [7, 'A', 'Lock and trail', '40% Stop Loss. Lock and trail: at 20 Pts profit lock 8 Pts, then for every 10 Pts of profit trail 5 Pts.', 'Lock & Trail SL Hit'],
+  [8, 'B', 'Spot stop loss', 'Exit if {IDX} spot moves 100 Pts against the position. Premium SL 50%.', 'Spot SL Hit'],
+  [9, 'B', 'Spot target', 'Exit if {IDX} spot moves 100 Pts in favour of the position. Premium SL 50%.', 'Spot Target Hit'],
   [10, 'B', 'Spot SL & Target in %', 'Spot SL 0.15% and Spot Target 0.15%.', 'Spot SL Hit / Spot Target Hit'],
   [11, 'C', 'SL re-entry', '15% Stop Loss, 2 SL re-entry.', 'Trade_Type: SL Re-entry'],
   [12, 'C', 'Target re-execute', '20% Target, 2 Target re-execute.', 'Trade_Type: Target Re-execute'],
   [13, 'C', 'Spot target re-execute', 'Spot Target 60 Pts, 1 Target re-execute.', 'Spot Target Hit, then Target Re-execute'],
   [14, 'D', 'Combined SL & Target in %', 'Combined premium 15% Stop Loss & 20% Target.', 'Combined Premium SL Hit / Target Hit'],
   [15, 'D', 'Combined SL & Target in rupees', 'Combined premium ₹3000 Stop Loss & ₹4000 Target.', 'Combined Premium SL Hit / Target Hit (Rs)'],
-  [16, 'D', 'Combined lock and trail', 'Combined premium lock and trail: 20 Pts profit-ku 8 Pts lock, apparam 10 Pts-ku 5 Pts trail. Combined SL 25%.', 'Combined Premium Lock & Trail Hit'],
-  [17, 'D', 'Combined trailing SL', 'Combined trailing SL: 15 Pts-ku 8 Pts trail. Combined SL 25%.', 'Combined Premium Trailing SL Hit'],
+  [16, 'D', 'Combined lock and trail', 'Combined premium lock and trail: at 20 Pts profit lock 8 Pts, then for every 10 Pts of profit trail 5 Pts. Combined SL 25%.', 'Combined Premium Lock & Trail Hit'],
+  [17, 'D', 'Combined trailing SL', 'Combined trailing SL: for every 15 Pts of profit, trail 8 Pts. Combined SL 25%.', 'Combined Premium Trailing SL Hit'],
   [18, 'E', 'Overall SL & Target', 'Overall SL ₹3000 & Overall Target ₹4000.', 'Overall Strategy SL Hit / Target Hit'],
-  [19, 'E', 'Overall lock and trail', 'Overall lock and trail: ₹2000 profit-ku ₹800 lock, apparam ₹500-ku ₹250 trail. Overall SL ₹6000.', 'Overall Lock & Trail Hit'],
-  [20, 'E', 'Overall intrabar check', 'Overall SL ₹3000, Overall Target ₹4000, check intrabar High/Low-la.', 'Log: mode=up or mode=down'],
-  [21, 'F', 'SL on candle close', '30% Stop Loss, SL candle close-la check pannu.', 'SL exit price = candle Close'],
-  [22, 'F', 'No-profit time exit', '11:00-kulla profit varalaina exit pannu. Premium SL 50%.', 'No-Profit Time Exit'],
-  [23, 'F', 'Other leg SL to cost', 'Ovvoru leg-kum 25% Stop Loss. Oru leg SL hit aana mattha leg SL cost-ku maathu.', 'Other leg SL moves to cost'],
+  [19, 'E', 'Overall lock and trail', 'Overall lock and trail: at ₹2000 profit lock ₹800, then for every ₹500 of profit trail ₹250. Overall SL ₹6000.', 'Overall Lock & Trail Hit'],
+  [20, 'E', 'Overall intrabar check', 'Overall SL ₹3000, Overall Target ₹4000, check on intrabar High/Low.', 'Log: mode=up or mode=down'],
+  [21, 'F', 'SL on candle close', '30% Stop Loss, check the SL on candle close.', 'SL exit price = candle Close'],
+  [22, 'F', 'No-profit time exit', 'Exit if there is no profit by 11:00. Premium SL 50%.', 'No-Profit Time Exit'],
+  [23, 'F', 'Other leg SL to cost', '25% Stop Loss for each leg. When one leg hits SL, move the other leg SL to cost.', 'Other leg SL moves to cost'],
 ].map(([no, group, title, line, expect]) => ({ no, group, title, line, expect }));
 
 const SEGMENTS = [
@@ -60,9 +61,9 @@ const cross = (peWhen, ceWhen, extra) => (v) => 'Sell ATM options. Dynamic Loop 
 
 const SETUPS = [
   { tag: 'once', name: 'Premium based strangle', d: { start: '09:30' },
-    rule: (v) => v.start + '-ku one time entry.\nLeg 1 (CE): Premium ₹' + v.premium + '-ku closest ah irukkura CE strike-ah short pannu.\nLeg 2 (PE): Premium ₹' + v.premium + '-ku closest ah irukkura PE strike-ah short pannu.' },
+    rule: (v) => 'One time entry at ' + v.start + '.\nLeg 1 (CE): Short the CE strike with premium closest to ₹' + v.premium + '.\nLeg 2 (PE): Short the PE strike with premium closest to ₹' + v.premium + '.' },
   { tag: 'once', name: 'ATM straddle', d: { start: '09:20' },
-    rule: (v) => v.start + '-ku one time entry.\nLeg 1 (CE): ATM CE short pannu.\nLeg 2 (PE): ATM PE short pannu.' },
+    rule: (v) => 'One time entry at ' + v.start + '.\nLeg 1 (CE): Short ATM CE.\nLeg 2 (PE): Short ATM PE.' },
   { tag: 'time_ndir', name: 'Recurring short straddle', d: { last: '15:15', sl: '35', tg: '85' },
     rule: (v) => 'Short ATM CE and PE. Entry starts at ' + v.start + ' and repeats every ' + v.tf + ' minutes till ' + v.last + '.' },
   { tag: 'time_ndir', name: 'OTM + ITM combo', d: { last: '15:15', sl: '20', tg: '80' }, note: 'Stop loss here is for the ITM legs. OTM legs stay at 100%.',
