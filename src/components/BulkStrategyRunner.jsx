@@ -567,7 +567,7 @@ const idxOfRow = (s, r) => { const t = fieldsOf(s, r).ticker; return t && t !== 
 const COLS = [
   ['no', '#'], ['ticker', 'Index'], ['period', 'Date'], ['entry', 'Entry'], ['exit', 'Exit'], ['legs', 'Legs'], ['mtmSL', 'MTM SL'],
   ['trades', 'Trades'], ['pnl', 'P&L'], ['afterCharges', 'After charges'],
-  ['tradeWin', 'Trade win %'], ['dayWin', 'Day win %'], ['maxDD', 'Max DD'], ['expDay', 'Expect/day'], ['expRatio', 'Exp. ratio'], ['rmdd', 'R/MDD'], ['pf', 'PF'], ['status', 'Status'],
+  ['tradeWin', 'Trade win %'], ['dayWin', 'Day win %'], ['maxDD', 'Max DD'], ['expDay', 'Expect/day'], ['expRatio', 'Exp. ratio'], ['rmdd', 'R/MDD'], ['pf', 'PF (days)'], ['status', 'Status'],
 ];
 
 const fieldCls = 'border border-slate-300 rounded-lg px-2.5 py-1.5 text-[12px] bg-white text-slate-800 outline-none focus:border-indigo-400 disabled:opacity-60 disabled:bg-slate-50';
@@ -1610,6 +1610,8 @@ export default function BulkStrategyRunner({ user, isSubscribed, userCredits }) 
                   <Stat label="Avg expectancy / day" value={avgE === null ? '-' : inr(avgE)} cls={avgE === null ? '' : pnlColor(avgE)} />
                   <Stat label="Avg expectancy ratio" value={(() => { const q = xs.filter((o) => typeof o.x.expRatio === 'number'); return q.length ? (q.reduce((a, o) => a + o.x.expRatio, 0) / q.length).toFixed(2) : '-'; })()} />
                   <Stat label="Avg R/MDD" value={avgR === null ? '-' : avgR} />
+                  {/* [DAYBASIS_DD_V1] average profit factor, day basis */}
+                  <Stat label="Avg profit factor (days)" value={(() => { const q = xs.filter((o) => o.x.pf !== null && o.x.pf !== undefined && o.x.pf !== '' && Number.isFinite(Number(o.x.pf))); return q.length ? (q.reduce((a, o) => a + Number(o.x.pf), 0) / q.length).toFixed(2) : '-'; })()} />
                   <Stat label="Worst drawdown" value={wdd ? '#' + wdd.no + ' ' + inr(wdd.v) : '-'} cls="text-rose-700" />
                 </>
               );

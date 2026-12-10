@@ -414,7 +414,8 @@ export const analyze = (strats, common, capOverride) => {
     cumC.push(cc); c2c.push(r.c2c);
   });
   const ddSource = mtmDays === dates.length ? 'minute' : mtmDays ? 'mixed' : 'closed';
-  if (!mtmDays) { maxDd = c2cMax; ddAt = ''; }
+  // [DAYBASIS_DD_V1] max drawdown always on DAY basis (close-to-close net P&L), same as bulk check
+  { let ddW = 0; let ddD = ''; dates.forEach((d, i) => { if (c2c[i] < ddW) { ddW = c2c[i]; ddD = d; } }); maxDd = ddW; ddAt = ddD; }
 
   const dayRows = dates.map((d) => byDay[d]);
   const dayNets = dayRows.map((r) => r.net);
@@ -520,7 +521,7 @@ export const analyze = (strats, common, capOverride) => {
   else ins.push(['GOOD', 'No losing days in this period.']);
   ins.push(['INFO', 'Day win rate ' + dStats.winRate.toFixed(0) + '% with average win day ' + inr(dStats.avgWin) + ' vs average loss day ' + inr(Math.abs(dStats.avgLoss)) + '. Expectancy = ' + inr(mean) + ' per day.']);
   ins.push([edge >= 60 ? 'GOOD' : edge < 40 ? 'WATCH' : 'INFO', 'MDD Edge Score ' + edge + '/100 (' + edgeGrade + ') on ' + nD + ' trading day(s), all on day basis. Built from recovery factor (net / max drawdown), profit factor, day win rate, expectancy ratio and Sharpe.']);
-  if (maxDd < 0) ins.push(['INFO', 'Worst drawdown (peak to bottom) was ' + inr(Math.abs(maxDd)) + (ddAt ? ' (low on ' + fmtDate(ddAt.slice(0, 10)) + ')' : '') + (net > 0 ? '. Net profit is ' + (net / Math.abs(maxDd)).toFixed(1) + 'x the worst drawdown.' : '.') + (mtmDays ? '' : ' (closed-trade basis, no minute data)')]);
+  if (maxDd < 0) ins.push(['INFO', 'Worst drawdown (peak to bottom) was ' + inr(Math.abs(maxDd)) + (ddAt ? ' (low on ' + fmtDate(ddAt.slice(0, 10)) + ')' : '') + (net > 0 ? '. Net profit is ' + (net / Math.abs(maxDd)).toFixed(1) + 'x the worst drawdown.' : '.') + ' (day basis, close-to-close)']);
   ins.push(['INFO', 'Longest winning streak ' + st.mw + ' trades, longest losing streak ' + st.ml + ' trades.']);
   if (strats.length > 1 && sumDd < 0 && maxDd < 0) {
     const ben = (1 - Math.abs(maxDd) / Math.abs(sumDd)) * 100;
@@ -891,7 +892,7 @@ const fullSheets = (A) => {
     ['Sharpe (daily, annualised)', nv(A.sharpe)], ['Sortino', nv(A.sortino)],
     ['Longest win streak (trades)', A.st.mw], ['Longest loss streak (trades)', A.st.ml],
     ['Avg strategy correlation', A.strats.length > 1 ? nv(A.avgCorr) : 'n/a'],
-    ['Drawdown basis', basis],
+    ['Drawdown basis', basis ? 'Day close (net, close-to-close)' : 'Day close (net, close-to-close)'],
   ];
   const dayRows = [['Date', 'Day', 'DTE', 'Trades', 'Gross', 'Charges', 'Net', 'Cumulative', 'Close-to-close DD', 'Max profit MTM', 'At', 'Max loss MTM', 'At', 'First entry', 'Last exit']]
     .concat(A.days.map((r) => [r.date, DOW[dowOf(r.date)].slice(0, 3), r.dte === null ? '' : r.dte, r.trades, mc(r.gross), mc(r.chg), mc(r.net), mc(r.cum), mc(r.c2c), r.mtmMax === undefined ? '' : mc(r.mtmMax), r.mtmMaxT || '', r.mtmMin === undefined ? '' : mc(r.mtmMin), r.mtmMinT || '', r.first, r.last]))
@@ -1845,7 +1846,7 @@ export const ReportBody = ({ A, strats }) => {
       </div>
 
       <div className="text-[12px] text-slate-500">
-        {fmtDate(A.lo)} to {fmtDate(A.hi)} | {A.nDays} trading day(s) | {A.nTrades} trades | {A.strats.length} strategies | Drawdown basis: {A.ddSource === 'minute' ? 'minute-by-minute MTM' : A.ddSource === 'mixed' ? 'minute MTM where available' : 'closed trades only'}
+        {fmtDate(A.lo)} to {fmtDate(A.hi)} | {A.nDays} trading day(s) | {A.nTrades} trades | {A.strats.length} strategies | Drawdown basis: day close (net, close-to-close)
       </div>
 
       {tab === 'Overview' ? (
