@@ -1,3 +1,4 @@
+import BulkLibraryPanel from './components/BulkLibraryPanel'; // [BULKLIB_V3]
 import { auth as fbAuthML, getBulkStrategies, deleteStrategiesMany } from './firebase'; // [MULTIDEL_BULKLIB_V1]
 import React, { useState, useEffect } from 'react';
 
@@ -221,23 +222,7 @@ const MyStrategiesModal = ({ isOpen, onClose, isLoading, strategies = [], onLoad
   // [tabs v1] show only the selected tab's list (no more mixing)
   const myList = (strategies || []).filter((s) => !gone.has(s.id) && !(s.data && s.data.source === 'bulk_check'));
   const bulkShown = bulkList.filter((s) => !gone.has(s.id));
-  const allDisplayStrategies = activeTab === 'default_strategies' ? DEFAULT_STRATEGIES : activeTab === 'bulk_strategies' ? (bulkFolderOpen === null ? [] : bulkShown.filter((s) => (s.folder || 'Unfiled') === bulkFolderOpen)) : myList;
-  const bulkFolders = (() => {
-    const m = {};
-    bulkShown.forEach((s) => { const k = s.folder || 'Unfiled'; const o = m[k] || (m[k] = { name: k, n: 0, at: 0 }); o.n += 1; o.at = Math.max(o.at, (s.createdAt && s.createdAt.seconds) || 0); });
-    return Object.values(m).sort((a, b) => b.at - a.at);
-  })();
-  const deleteFolder = async (name) => {
-    const u = fbAuthML.currentUser;
-    const items = bulkShown.filter((s) => (s.folder || 'Unfiled') === name);
-    if (!u || !items.length) return;
-    if (!window.confirm('Delete folder "' + name + '" and its ' + items.length + ' strateg' + (items.length === 1 ? 'y' : 'ies') + '? This cannot be undone.')) return;
-    setDelBusy('Deleting ' + items.length + '...');
-    const res = await deleteStrategiesMany(u.uid, items);
-    setDelBusy('');
-    if (res && res.success) { setGone((g) => { const n = new Set(g); items.forEach((s) => n.add(s.id)); return n; }); setPick(new Set()); if (bulkFolderOpen === name) setBulkFolderOpen(null); }
-    else alert('Could not delete: ' + ((res && res.error) || 'unknown error'));
-  };
+  const allDisplayStrategies = activeTab === 'default_strategies' ? DEFAULT_STRATEGIES : activeTab === 'bulk_strategies' ? [] : myList; // [BULKLIB_V3] bulk tab is drawn by BulkLibraryPanel
   const canPick = activeTab !== 'default_strategies';
   const togglePick = (id) => setPick((p) => { const n = new Set(p); if (n.has(id)) n.delete(id); else n.add(id); return n; });
   const allPicked = canPick && allDisplayStrategies.length > 0 && allDisplayStrategies.every((s) => pick.has(s.id));
@@ -336,35 +321,7 @@ const MyStrategiesModal = ({ isOpen, onClose, isLoading, strategies = [], onLoad
           ))}
         </div>
 
-        {activeTab === 'bulk_strategies' && !bulkLoading ? (
-          bulkFolderOpen === null ? (
-            bulkFolders.length ? (
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3 mb-4">
-                {bulkFolders.map((f) => (
-                  <div key={f.name} role="button" tabIndex={0} onClick={() => setBulkFolderOpen(f.name)} onKeyDown={(e) => { if (e.key === 'Enter') setBulkFolderOpen(f.name); }} className="flex items-center gap-3 p-4 bg-white rounded-xl border border-slate-200 hover:border-indigo-300 hover:shadow-[0_6px_20px_rgba(15,27,45,0.08)] cursor-pointer transition-all">
-                    <svg width="28" height="28" viewBox="0 0 24 24" fill="#FBBF24" stroke="#D97706" strokeWidth="1.2"><path d="M3 6a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" /></svg>
-                    <div className="min-w-0 flex-1">
-                      <div className="truncate text-sm font-semibold text-[#0F1B2D]">{f.name}</div>
-                      <div className="text-xs text-slate-500">{f.n} strateg{f.n === 1 ? 'y' : 'ies'}{f.at ? ' | ' + new Date(f.at * 1000).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }) : ''}</div>
-                    </div>
-                    <button type="button" disabled={!!delBusy} onClick={(e) => { e.stopPropagation(); deleteFolder(f.name); }} title="Delete this folder and its strategies" className="px-2.5 py-1.5 rounded-lg text-xs font-semibold text-slate-500 border border-slate-200 hover:border-rose-300 hover:text-rose-600 hover:bg-rose-50 cursor-pointer disabled:opacity-50">Delete</button>
-                  </div>
-                ))}
-              </div>
-            ) : (
-              <div className="flex flex-col items-center justify-center py-24 bg-white rounded-xl border border-slate-200 mb-4">
-                <p className="text-[#0F1B2D] font-semibold text-lg">No bulk strategies yet</p>
-                <p className="text-slate-500 mt-1 text-sm">In Bulk Check press "Save all", pick "Single strategies" and give a folder name.</p>
-              </div>
-            )
-          ) : (
-            <div className="flex flex-wrap items-center gap-2 mb-3">
-              <button type="button" onClick={() => { setBulkFolderOpen(null); setPick(new Set()); }} className="px-3 py-1.5 text-xs font-semibold rounded-lg bg-white border border-slate-300 text-slate-700 hover:bg-slate-100 cursor-pointer">&larr; All folders</button>
-              <span className="text-sm font-semibold text-[#0F1B2D]">{bulkFolderOpen}</span>
-              <span className="text-xs text-slate-500">({allDisplayStrategies.length} strategies)</span>
-            </div>
-          )
-        ) : null}
+        {activeTab === 'bulk_strategies' ? <BulkLibraryPanel onClose={onClose} onLoad={onLoad} onChanged={loadBulk} /> : null}
         {canPick && allDisplayStrategies.length ? (
           <div className="flex flex-wrap items-center gap-2 mb-3 px-3 py-2 bg-white border border-slate-200 rounded-lg text-sm">
             <label className="flex items-center gap-2 font-semibold text-slate-700 cursor-pointer"><input type="checkbox" checked={allPicked} onChange={pickAll} />Select all ({allDisplayStrategies.length})</label>
