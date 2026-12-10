@@ -91,6 +91,39 @@ const MonthlyAnalytics = ({ result, withTax }) => {
     } catch (e) { return null; }
   }, [result, withTax]);
 
+  // [YEARLY_DD_V1] year-wise Max DD / Days MDD / R-MDD from daily P&L (same net/gross switch as the matrix)
+  const yearRisk = useMemo(() => {
+    const out = {};
+    try {
+      const byYear = {};
+      (result?.Heatmap_Data || []).forEach((item) => {
+        if (!item.date) return;
+        const d = new Date(item.date);
+        if (isNaN(d.getTime())) return;
+        let pnl = parseFloat(item.pnl || 0);
+        if (withTax) pnl = item.net_pnl ? parseFloat(item.net_pnl) : pnl * 0.94;
+        if (isNaN(pnl)) pnl = 0;
+        const y = d.getFullYear().toString();
+        const k = String(item.date).slice(0, 10);
+        if (!byYear[y]) byYear[y] = {};
+        byYear[y][k] = (byYear[y][k] || 0) + pnl;
+      });
+      Object.keys(byYear).forEach((y) => {
+        let cum = 0, peak = 0, dd = 0, run = 0, best = 0;
+        Object.keys(byYear[y]).sort().forEach((k) => {
+          cum += byYear[y][k];
+          if (cum > peak) peak = cum;
+          const u = cum - peak;
+          if (u < dd) dd = u;
+          run = u < 0 ? run + 1 : 0;
+          if (run > best) best = run;
+        });
+        out[y] = { dd, days: best, rmdd: dd < 0 ? cum / Math.abs(dd) : null, total: cum };
+      });
+    } catch (e) { /* ignore */ }
+    return out;
+  }, [result, withTax]);
+
   if (!result || !result.Heatmap_Data || result.Heatmap_Data.length === 0) return null;
   if (years.length === 0) return null;
 
@@ -209,10 +242,11 @@ const MonthlyAnalytics = ({ result, withTax }) => {
                 const yData = yearlySource?.[year] || yearlySource?.[parseInt(year)] || {};
                 const r = roi(yearlyTotal);
 
-                const ddRaw = yData?.Max_Drawdown ?? statsSource?.['Max Drawdown'] ?? statsSource?.['Max_Drawdown'];
+                const yrDD = yearRisk[year] || null; // [YEARLY_DD_V1]
+                const ddRaw = yData?.Max_Drawdown_INR ?? yrDD?.dd ?? (years.length === 1 ? (statsSource?.['Max Drawdown'] ?? statsSource?.['Max_Drawdown']) : undefined);
                 const ddOk = ddRaw !== undefined && ddRaw !== null && !isNaN(ddRaw);
-                const mddDays = yData?.Days_for_MDD ?? (mtmDD && mtmDD.unit === 'days' ? `${mtmDD.duration} Days` : undefined) ?? statsSource?.['Days_for_MDD'];
-                const rmRaw = yData?.R_MDD ?? statsSource?.['Return / Max DD'] ?? statsSource?.['Reward_To_MDD'];
+                const mddDays = yData?.Days_for_MDD ?? (yrDD ? `${yrDD.days} Days` : undefined) ?? (mtmDD && mtmDD.unit === 'days' ? `${mtmDD.duration} Days` : undefined) ?? statsSource?.['Days_for_MDD'];
+                const rmRaw = yData?.R_MDD ?? yrDD?.rmdd ?? (years.length === 1 ? (statsSource?.['Return / Max DD'] ?? statsSource?.['Reward_To_MDD']) : undefined);
                 const rmOk = rmRaw !== undefined && rmRaw !== null && !isNaN(rmRaw);
                 const rm = Number(rmRaw);
 
