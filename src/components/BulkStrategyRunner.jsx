@@ -274,7 +274,7 @@ function summarize(data) {
         const monthly = {};
         Object.keys(mon).forEach((m) => { monthly[m] = Math.round(mon[m]); });
         ext = {
-          expDay: Math.round(total / vals.length),
+          expDay: Math.round(total / vals.length), expRatio: (ln > 0 && l < 0) ? Math.round(((total / vals.length) / (Math.abs(l) / ln)) * 100) / 100 : null,
           pf: l < 0 ? Math.round((w / Math.abs(l)) * 100) / 100 : null,
           worstDay: Math.round(worstD),
           avgWinD: wn ? Math.round(w / wn) : null,
@@ -566,7 +566,7 @@ const idxOfRow = (s, r) => { const t = fieldsOf(s, r).ticker; return t && t !== 
 const COLS = [
   ['no', '#'], ['ticker', 'Index'], ['period', 'Date'], ['entry', 'Entry'], ['exit', 'Exit'], ['legs', 'Legs'], ['mtmSL', 'MTM SL'],
   ['trades', 'Trades'], ['pnl', 'P&L'], ['afterCharges', 'After charges'],
-  ['tradeWin', 'Trade win %'], ['dayWin', 'Day win %'], ['maxDD', 'Max DD'], ['expDay', 'Expect/day'], ['rmdd', 'R/MDD'], ['pf', 'PF'], ['status', 'Status'],
+  ['tradeWin', 'Trade win %'], ['dayWin', 'Day win %'], ['maxDD', 'Max DD'], ['expDay', 'Expect/day'], ['expRatio', 'Exp. ratio'], ['rmdd', 'R/MDD'], ['pf', 'PF'], ['status', 'Status'],
 ];
 
 const fieldCls = 'border border-slate-300 rounded-lg px-2.5 py-1.5 text-[12px] bg-white text-slate-800 outline-none focus:border-indigo-400 disabled:opacity-60 disabled:bg-slate-50';
@@ -1535,6 +1535,7 @@ export default function BulkStrategyRunner({ user, isSubscribed, userCredits }) 
               return (
                 <>
                   <Stat label="Avg expectancy / day" value={avgE === null ? '-' : inr(avgE)} cls={avgE === null ? '' : pnlColor(avgE)} />
+                  <Stat label="Avg expectancy ratio" value={(() => { const q = xs.filter((o) => typeof o.x.expRatio === 'number'); return q.length ? (q.reduce((a, o) => a + o.x.expRatio, 0) / q.length).toFixed(2) : '-'; })()} />
                   <Stat label="Avg R/MDD" value={avgR === null ? '-' : avgR} />
                   <Stat label="Worst drawdown" value={wdd ? '#' + wdd.no + ' ' + inr(wdd.v) : '-'} cls="text-rose-700" />
                 </>
@@ -1652,6 +1653,7 @@ export default function BulkStrategyRunner({ user, isSubscribed, userCredits }) 
                                 <td className="px-2 py-1.5">{x.dayWin ?? '-'}</td>
                                 <td className="px-2 py-1.5 text-rose-700">{inr(x.maxDD)}</td>
                   <td className={'px-2 py-1.5 ' + pnlColor(x.expDay)}>{x.expDay === undefined || x.expDay === null ? '-' : inr(x.expDay)}</td>
+                  <td className={'px-2 py-1.5 ' + pnlColor(x.expRatio)}>{x.expRatio === undefined || x.expRatio === null ? '-' : Number(x.expRatio).toFixed(2)}</td>
                   <td className={'px-2 py-1.5 font-semibold ' + (x.rmdd >= 3 ? 'text-emerald-700' : x.rmdd < 1 ? 'text-rose-700' : 'text-slate-800')}>{x.rmdd === undefined || x.rmdd === null ? '-' : x.rmdd}</td>
                   <td className="px-2 py-1.5">{x.pf === undefined || x.pf === null ? '-' : x.pf}</td>
                                 <td className="whitespace-nowrap px-2 py-1.5">
@@ -1937,6 +1939,7 @@ export default function BulkStrategyRunner({ user, isSubscribed, userCredits }) 
                       <Stat label="Day win %" value={detailRow.res.dayWin ?? '-'} />
                       <Stat label="Max DD" value={inr(detailRow.res.maxDD)} cls="text-rose-700" />
                       <Stat label="Expectancy / day" value={detailRow.res.expDay === undefined || detailRow.res.expDay === null ? '-' : inr(detailRow.res.expDay)} cls={pnlColor(detailRow.res.expDay)} />
+                      <Stat label="Expectancy ratio" value={detailRow.res.expRatio === undefined || detailRow.res.expRatio === null ? '-' : Number(detailRow.res.expRatio).toFixed(2)} cls={pnlColor(detailRow.res.expRatio)} />
                       <Stat label="R / MDD" value={detailRow.res.rmdd ?? '-'} />
                       <Stat label="Profit factor (days)" value={detailRow.res.pf ?? '-'} />
                       <Stat label="Worst day" value={detailRow.res.worstDay === undefined ? '-' : inr(detailRow.res.worstDay)} cls="text-rose-700" />
