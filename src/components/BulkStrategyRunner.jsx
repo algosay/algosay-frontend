@@ -248,6 +248,45 @@ function summarize(data) {
     dd = worst;
   }
 
+  /* BULKMX_V1: day-basis metrics from the ledger already in hand (small numbers only, nothing big is kept) */
+  let ext = {};
+  try {
+    const isoDay = (d) => { const s = String(d); if (/^\d{4}-\d{2}-\d{2}/.test(s)) return s.slice(0, 10); const t = new Date(s); return Number.isNaN(t.getTime()) ? null : t.toISOString().slice(0, 10); };
+    if (dateKey && ledger.length) {
+      const byD = {};
+      let okD = true;
+      for (let i = 0; i < ledger.length; i++) { const k = isoDay(ledger[i][dateKey]); if (!k) { okD = false; break; } byD[k] = (byD[k] || 0) + pnls[i]; }
+      if (okD) {
+        const days = Object.keys(byD).sort();
+        const vals = days.map((k) => byD[k]);
+        let w = 0, l = 0, wn = 0, ln = 0, worstD = Infinity;
+        vals.forEach((v) => { if (v > 0) { w += v; wn += 1; } else if (v < 0) { l += v; ln += 1; } if (v < worstD) worstD = v; });
+        let cumD = 0, pkD = 0, runD = 0, bestRun = 0;
+        const mon = {}; const yr = {};
+        days.forEach((k, i) => {
+          const v = vals[i];
+          cumD += v;
+          if (cumD >= pkD) { pkD = cumD; runD = 0; } else { runD += 1; if (runD > bestRun) bestRun = runD; }
+          const m = k.slice(0, 7); mon[m] = (mon[m] || 0) + v;
+          const y = k.slice(0, 4); const o = yr[y] || (yr[y] = { pnl: 0, c: 0, p: 0, dd: 0 });
+          o.pnl += v; o.c += v; if (o.c > o.p) o.p = o.c; if (o.c - o.p < o.dd) o.dd = o.c - o.p;
+        });
+        const monthly = {};
+        Object.keys(mon).forEach((m) => { monthly[m] = Math.round(mon[m]); });
+        ext = {
+          expDay: Math.round(total / vals.length),
+          pf: l < 0 ? Math.round((w / Math.abs(l)) * 100) / 100 : null,
+          worstDay: Math.round(worstD),
+          avgWinD: wn ? Math.round(w / wn) : null,
+          avgLossD: ln ? Math.round(l / ln) : null,
+          ddDays: bestRun,
+          monthly,
+          yearly: Object.keys(yr).sort().map((y) => ({ y, pnl: Math.round(yr[y].pnl), dd: Math.round(yr[y].dd), rm: yr[y].dd < 0 ? Math.round((yr[y].pnl / Math.abs(yr[y].dd)) * 100) / 100 : null })),
+        };
+      }
+    }
+  } catch (e) { ext = {}; }
+  const rmddV = dd ? Math.round((total / Math.abs(dd)) * 100) / 100 : null;
   const hasNet = ledger.some((r) => r && r.net_pnl !== undefined && r.net_pnl !== null);
   return {
     trades: ledger.length,
@@ -256,6 +295,8 @@ function summarize(data) {
     tradeWin: ledger.length ? Math.round((wins / ledger.length) * 100) : null,
     dayWin,
     maxDD: Math.round(dd),
+    rmdd: rmddV,
+    ...ext,
   };
 }
 
@@ -525,7 +566,7 @@ const idxOfRow = (s, r) => { const t = fieldsOf(s, r).ticker; return t && t !== 
 const COLS = [
   ['no', '#'], ['ticker', 'Index'], ['period', 'Date'], ['entry', 'Entry'], ['exit', 'Exit'], ['legs', 'Legs'], ['mtmSL', 'MTM SL'],
   ['trades', 'Trades'], ['pnl', 'P&L'], ['afterCharges', 'After charges'],
-  ['tradeWin', 'Trade win %'], ['dayWin', 'Day win %'], ['maxDD', 'Max DD'], ['status', 'Status'],
+  ['tradeWin', 'Trade win %'], ['dayWin', 'Day win %'], ['maxDD', 'Max DD'], ['expDay', 'Expect/day'], ['rmdd', 'R/MDD'], ['pf', 'PF'], ['status', 'Status'],
 ];
 
 const fieldCls = 'border border-slate-300 rounded-lg px-2.5 py-1.5 text-[12px] bg-white text-slate-800 outline-none focus:border-indigo-400 disabled:opacity-60 disabled:bg-slate-50';
@@ -1483,6 +1524,22 @@ export default function BulkStrategyRunner({ user, isSubscribed, userCredits }) 
                       <Stat label="No trades" value={agg.noTrades} cls={agg.noTrades ? 'text-amber-700' : ''} />
                       <Stat label="Failed" value={stats.error + stats.stopped} cls={stats.error + stats.stopped ? 'text-rose-700' : ''} />
                       <Stat label="Saved to portfolio" value={saveP || agg.saved ? agg.saved : '-'} />
+            {(() => {
+              const xs = Object.entries(rows).map(([no, r]) => ({ no, x: r && r.res })).filter((o) => o.x && o.x.trades > 0);
+              const eds = xs.filter((o) => typeof o.x.expDay === 'number');
+              const rms = xs.filter((o) => typeof o.x.rmdd === 'number');
+              let wdd = null;
+              xs.forEach((o) => { if (typeof o.x.maxDD === 'number' && (wdd === null || o.x.maxDD < wdd.v)) wdd = { no: o.no, v: o.x.maxDD }; });
+              const avgE = eds.length ? Math.round(eds.reduce((a, o) => a + o.x.expDay, 0) / eds.length) : null;
+              const avgR = rms.length ? (rms.reduce((a, o) => a + o.x.rmdd, 0) / rms.length).toFixed(2) : null;
+              return (
+                <>
+                  <Stat label="Avg expectancy / day" value={avgE === null ? '-' : inr(avgE)} cls={avgE === null ? '' : pnlColor(avgE)} />
+                  <Stat label="Avg R/MDD" value={avgR === null ? '-' : avgR} />
+                  <Stat label="Worst drawdown" value={wdd ? '#' + wdd.no + ' ' + inr(wdd.v) : '-'} cls="text-rose-700" />
+                </>
+              );
+            })()}
                       <Stat label="Profitable" value={agg.withTrades ? agg.profit + ' (' + agg.hit + '%)' : '-'} cls="text-emerald-700" />
                       <Stat label="Losing" value={agg.withTrades ? agg.loss : '-'} cls={agg.loss ? 'text-rose-700' : ''} />
                       <Stat label="Total P&L" value={agg.withTrades ? inr(Math.round(agg.total)) : '-'} cls={pnlColor(agg.total)} />
@@ -1594,6 +1651,9 @@ export default function BulkStrategyRunner({ user, isSubscribed, userCredits }) 
                                 <td className="px-2 py-1.5">{x.tradeWin ?? '-'}</td>
                                 <td className="px-2 py-1.5">{x.dayWin ?? '-'}</td>
                                 <td className="px-2 py-1.5 text-rose-700">{inr(x.maxDD)}</td>
+                  <td className={'px-2 py-1.5 ' + pnlColor(x.expDay)}>{x.expDay === undefined || x.expDay === null ? '-' : inr(x.expDay)}</td>
+                  <td className={'px-2 py-1.5 font-semibold ' + (x.rmdd >= 3 ? 'text-emerald-700' : x.rmdd < 1 ? 'text-rose-700' : 'text-slate-800')}>{x.rmdd === undefined || x.rmdd === null ? '-' : x.rmdd}</td>
+                  <td className="px-2 py-1.5">{x.pf === undefined || x.pf === null ? '-' : x.pf}</td>
                                 <td className="whitespace-nowrap px-2 py-1.5">
                                   <span className={'inline-block rounded-full border px-2 py-0.5 text-[10px] font-semibold ' + (BADGE[lab] || '')} title={r.err || (lab === 'No trades' ? 'No trade fired on these dates, nothing to save' : '')}>{lab === 'Running' ? (r.stage === 'ai' ? 'AI reading' : 'Running ' + (r.pct || 0) + '%') : lab}</span>
                                   {r.status === 'done' && r.saved ? <span className="ml-1 text-[10px] font-semibold text-emerald-700">saved</span> : null}
@@ -1876,8 +1936,49 @@ export default function BulkStrategyRunner({ user, isSubscribed, userCredits }) 
                       <Stat label="Trade win %" value={detailRow.res.tradeWin ?? '-'} />
                       <Stat label="Day win %" value={detailRow.res.dayWin ?? '-'} />
                       <Stat label="Max DD" value={inr(detailRow.res.maxDD)} cls="text-rose-700" />
+                      <Stat label="Expectancy / day" value={detailRow.res.expDay === undefined || detailRow.res.expDay === null ? '-' : inr(detailRow.res.expDay)} cls={pnlColor(detailRow.res.expDay)} />
+                      <Stat label="R / MDD" value={detailRow.res.rmdd ?? '-'} />
+                      <Stat label="Profit factor (days)" value={detailRow.res.pf ?? '-'} />
+                      <Stat label="Worst day" value={detailRow.res.worstDay === undefined ? '-' : inr(detailRow.res.worstDay)} cls="text-rose-700" />
+                      <Stat label="Avg win day" value={detailRow.res.avgWinD === undefined || detailRow.res.avgWinD === null ? '-' : inr(detailRow.res.avgWinD)} cls="text-emerald-700" />
+                      <Stat label="Avg loss day" value={detailRow.res.avgLossD === undefined || detailRow.res.avgLossD === null ? '-' : inr(detailRow.res.avgLossD)} cls="text-rose-700" />
+                      <Stat label="Longest DD (days)" value={detailRow.res.ddDays ?? '-'} />
                     </div>
                   ) : null}
+
+                  {detailRow.res && detailRow.res.monthly ? (() => {
+                    const mo = detailRow.res.monthly;
+                    const yl = detailRow.res.yearly || [];
+                    const ys = Array.from(new Set(Object.keys(mo).map((k) => k.slice(0, 4)))).sort();
+                    const MN = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+                    const fm = (v) => (v === undefined || v === null || v === 0 ? '-' : Math.round(v).toLocaleString('en-IN'));
+                    return (
+                      <div className="rounded-lg border border-slate-200">
+                        <div className="px-3 pt-2"><Lbl>Monthly P&L matrix (day basis)</Lbl></div>
+                        <div className="overflow-x-auto">
+                          <table className="min-w-full text-[10.5px]">
+                            <thead className="bg-slate-50 text-slate-600">
+                              <tr><th className="px-2 py-1 text-left">Year</th>{MN.map((m) => <th key={m} className="px-1.5 py-1 text-right">{m}</th>)}<th className="px-2 py-1 text-right">Total</th><th className="px-2 py-1 text-right">Max DD</th><th className="px-2 py-1 text-right">R/MDD</th></tr>
+                            </thead>
+                            <tbody>
+                              {ys.map((y) => {
+                                const yr = yl.find((o) => o.y === y) || {};
+                                return (
+                                  <tr key={y} className="border-t border-slate-100">
+                                    <td className="px-2 py-1 font-semibold">{y}</td>
+                                    {MN.map((m, i) => { const v = mo[y + '-' + String(i + 1).padStart(2, '0')]; return <td key={m} className={'px-1.5 py-1 text-right tabular-nums ' + (v ? pnlColor(v) : 'text-slate-300')}>{fm(v)}</td>; })}
+                                    <td className={'px-2 py-1 text-right font-semibold tabular-nums ' + pnlColor(yr.pnl)}>{fm(yr.pnl)}</td>
+                                    <td className="px-2 py-1 text-right tabular-nums text-rose-700">{fm(yr.dd)}</td>
+                                    <td className="px-2 py-1 text-right tabular-nums font-semibold">{yr.rm === undefined || yr.rm === null ? '-' : yr.rm}</td>
+                                  </tr>
+                                );
+                              })}
+                            </tbody>
+                          </table>
+                        </div>
+                      </div>
+                    );
+                  })() : null}
 
                   {detailRow.noTrades ? (() => {
                     const ff = fieldsOf(detail, detailRow);
