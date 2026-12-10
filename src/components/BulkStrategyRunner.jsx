@@ -684,6 +684,7 @@ export default function BulkStrategyRunner({ user, isSubscribed, userCredits }) 
   const [folderSel, setFolderSel] = useState('');
   const [newFolderName, setNewFolderName] = useState('');
   const [notice, setNotice] = useState(null);
+  const [pillOff, setPillOff] = useState(0); /* PATCH_BULKPILL_V1 */
   const [detailNo, setDetailNo] = useState(null);
   const [draft, setDraft] = useState('');
   const [checkBusy, setCheckBusy] = useState(false);
@@ -1037,7 +1038,8 @@ export default function BulkStrategyRunner({ user, isSubscribed, userCredits }) 
   };
 
   const run = async (list, single) => {
-    if (!list.length || running) return;
+    if (running) { flash('err', 'A run is already in progress. Wait for it to finish or press Stop.'); return; }
+    if (!list.length) { flash('err', 'No strategies to run. Load or paste strategies in step 1, then press Run.'); return; }
     if (!isSubscribed && userCredits <= 0) { flash('err', 'Insufficient credits and no active subscription. Please recharge first.'); return; }
     if (!fromDate || !toDate || fromDate > toDate) { flash('err', 'Check the dates: From must be on or before To.'); return; }
     if (slippage !== '' && (!Number.isFinite(Number(slippage)) || Number(slippage) < 0)) { flash('err', 'Slippage must be a number, 0 or more.'); return; }
@@ -1080,7 +1082,9 @@ export default function BulkStrategyRunner({ user, isSubscribed, userCredits }) 
     try { if (navigator.wakeLock) wakeRef.current = await navigator.wakeLock.request('screen'); } catch (e) { /* ignore */ }
 
     let okN = 0;
-    let errN = 0;
+    let errN = 0; /* PATCH_RUNFIX_V1 */
+    const failList = [];
+    let crash = '';
     const queue = list.slice();
     const worker = async () => {
       while (queue.length && !cancelRef.current) {
@@ -1109,11 +1113,19 @@ export default function BulkStrategyRunner({ user, isSubscribed, userCredits }) 
         } catch (e) {
           setRow(s.no, { status: 'error', err: (e && e.message) || 'Failed' });
           errN += 1;
+          if (!(e && e.message === 'Cancelled')) failList.push('#' + s.no + ': ' + ((e && e.message) || 'Failed'));
         }
         setProg((p) => ({ ...p, finished: p.finished + 1 }));
       }
     };
-    await Promise.all(Array.from({ length: Math.max(1, Math.min(3, Number(conc) || 1)) }, worker));
+    await Promise.all(Array.from({ length: Math.max(1, Math.min(3, Number(conc) || 1)) }, () => worker().catch((e) => { crash = (e && e.message) || String(e); })));
+    if (crash) {
+      setRows((p) => {
+        const n = { ...p };
+        Object.keys(n).forEach((k) => { if (n[k] && n[k].status === 'running') n[k] = { ...n[k], status: 'error', err: 'Unexpected error: ' + crash }; });
+        return n;
+      });
+    }
     if (cancelRef.current) {
       setRows((p) => {
         const n = { ...p };
@@ -1126,7 +1138,8 @@ export default function BulkStrategyRunner({ user, isSubscribed, userCredits }) 
     }
     try { if (wakeRef.current) { await wakeRef.current.release(); wakeRef.current = null; } } catch (e) { /* ignore */ }
     setRunning(false);
-    flash(errN ? 'info' : 'ok', (cancelRef.current ? 'Stopped. ' : 'Finished. ') + okN + ' done, ' + errN + ' failed. Use "Save to Portfolio" to keep the ones you want.');
+    if (failList.length || crash) setOpen(true);
+    flash(failList.length || crash ? 'err' : (errN ? 'info' : 'ok'), (cancelRef.current ? 'Stopped. ' : 'Finished. ') + okN + ' done, ' + errN + ' failed.' + (crash ? ' Unexpected error: ' + crash + '.' : '') + (failList.length ? ' Failed: ' + failList.slice(0, 5).join(' | ') + (failList.length > 5 ? ' | +' + (failList.length - 5) + ' more (see Status column)' : '') : '') + (okN ? ' Use "Save to Portfolio" to keep the ones you want.' : ''));
   };
 
   // the edited text becomes the prompt that is sent to the AI (unchanged text keeps the old result)
@@ -1384,6 +1397,16 @@ export default function BulkStrategyRunner({ user, isSubscribed, userCredits }) 
         {running ? <span className="rounded-full bg-indigo-600 px-2 py-0.5 text-[10px] font-bold text-white">{prog.finished}/{prog.total}</span> : null}
       </button>
 
+      {!open && (running || (prog.total > 0 && startedAt.current > pillOff)) ? (
+        <div className="fixed left-1/2 top-3 z-[10050] -translate-x-1/2" role="status">
+          <div onClick={() => { setOpen(true); setFull(true); }} className={'flex cursor-pointer items-center gap-3 rounded-full border px-4 py-2 text-[12.5px] font-semibold shadow-2xl ' + (running ? 'border-indigo-300 bg-white text-indigo-800' : (stats.error + stats.stopped) ? 'border-rose-300 bg-rose-50 text-rose-700' : 'border-emerald-300 bg-emerald-50 text-emerald-700')} title="Click to open Bulk Check">
+            <span>{running ? 'Bulk Check running ' + prog.finished + '/' + prog.total + ((stats.error + stats.stopped) ? ' | ' + (stats.error + stats.stopped) + ' failed' : '') : 'Bulk Check finished: ' + stats.done + ' done, ' + (stats.error + stats.stopped) + ' failed'}</span>
+            <span className="underline">Open</span>
+            {!running ? <button type="button" aria-label="Dismiss" onClick={(e) => { e.stopPropagation(); setPillOff(Date.now()); }} className="cursor-pointer font-bold opacity-70 hover:opacity-100">x</button> : null}
+          </div>
+        </div>
+      ) : null}
+
       {open ? (
         <div className={'fixed inset-0 z-[9999] flex items-center justify-center bg-black/50 ' + (full ? '' : 'p-3 sm:p-6')}>
           <div className={'flex flex-col overflow-hidden bg-[#EEF1F6] shadow-2xl ' + (full ? 'h-full w-full rounded-none' : 'h-[92vh] w-full max-w-7xl rounded-xl')}>
@@ -1427,7 +1450,7 @@ export default function BulkStrategyRunner({ user, isSubscribed, userCredits }) 
 
             <div className="flex-1 space-y-4 overflow-y-auto p-4 md:p-5">
               {notice ? (
-                <div className={'flex items-start gap-3 rounded-lg border px-3 py-2 text-[12px] font-medium ' + noticeCls}>
+                <div className={'sticky top-0 z-20 flex items-start gap-3 rounded-lg border px-3 py-2 text-[12px] font-semibold shadow-md ' + noticeCls}>
                   <span className="flex-1 break-words">{notice.msg}</span>
                   <button type="button" onClick={() => setNotice(null)} className="cursor-pointer font-bold opacity-70 hover:opacity-100" aria-label="Dismiss">x</button>
                 </div>
@@ -1637,8 +1660,8 @@ export default function BulkStrategyRunner({ user, isSubscribed, userCredits }) 
                       <label className="flex items-center gap-1 text-[12px] text-slate-600">How many <input type="number" min={1} value={count} onChange={(e) => setCount(Math.max(1, Number(e.target.value) || 1))} className={fieldCls + ' w-20'} /></label>
                     </>
                   ) : null}
-                  <button type="button" disabled={running || !scopeList.length} onClick={() => run(scopeList, false)} className={btnPrimary + ' !px-5 !py-2 !text-[13px]'} style={{ background: '#4F46E5' }}>
-                    Run {scopeList.length} {scopeList.length === 1 ? 'strategy' : 'strategies'}
+                  <button type="button" disabled={running} onClick={() => { if (!scopeList.length) { flash('err', parsed.length ? 'Nothing to run with this choice. Change "Run" to All strategies, or tick some rows first.' : 'No strategies loaded. Paste or load strategies in step 1 first.'); return; } run(scopeList, false); }} className={btnPrimary + ' !px-5 !py-2 !text-[13px]'} style={{ background: running ? '#818CF8' : '#4F46E5' }}>
+                    {running ? 'Running ' + prog.finished + '/' + prog.total + '...' : 'Run ' + scopeList.length + ' ' + (scopeList.length === 1 ? 'strategy' : 'strategies')}
                   </button>
                   {running ? <button type="button" onClick={() => { cancelRef.current = true; }} className={btnDanger + ' !py-2'}>Stop</button> : null}
                   <span className="ml-auto text-[11px] text-slate-500">{isSubscribed ? 'Subscribed: no credit used.' : 'Uses 1 credit for the whole run.'}</span>
