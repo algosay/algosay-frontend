@@ -1,6 +1,6 @@
 // [bulk_runner v3] Bulk strategy checker. Every strategy is read by the SAME AI parser and run with the SAME payload logic as the normal screen (see bulkPipeline.js).
 import React, { useState, useRef, useMemo, useEffect } from 'react';
-import { deductUserCredit, saveUserStrategy, getUserStrategies } from '../firebase';
+import { deductUserCredit, getUserStrategies, saveBulkStrategy, getBulkStrategies } from '../firebase'; // [MULTIDEL_BULKLIB_V1]
 import { DEFAULT_STRATEGIES } from '../MyStrategiesModal'; /* PATCH_MYLIB_V1 */
 import { collection, doc, getDocs, getCountFromServer, writeBatch, serverTimestamp } from 'firebase/firestore';
 import { db } from '../firebase';
@@ -616,6 +616,7 @@ export default function BulkStrategyRunner({ user, isSubscribed, userCredits }) 
   const [full, setFull] = useState(false);
   const [ml, setMl] = useState({ open: false, tab: 'my', loading: false, list: [], sel: new Set(), err: '' }); /* PATCH_MYLIB_V1 */
   const [mySv, setMySv] = useState({ busy: false, msg: '' });
+  const [saveAsk, setSaveAsk] = useState(false); /* [MULTIDEL_BULKLIB_V1] save as: single strategies or portfolio */
   const [text, setText] = useState('');
   const [parsed, setParsed] = useState([]);
   const [rows, setRows] = useState({});
@@ -703,12 +704,12 @@ export default function BulkStrategyRunner({ user, isSubscribed, userCredits }) 
   const mlPrompt = (s) => String((s && (s.prompt || (s.data && s.data.aiPrompt) || s.text)) || '').trim();
   const mlKey = (s, i) => String(s && s.id !== undefined && s.id !== null ? s.id : 'i' + i);
   const mlOpen = async (tab) => {
-    setMl({ open: true, tab, loading: tab === 'my', list: tab === 'default' ? DEFAULT_STRATEGIES : [], sel: new Set(), err: '' });
-    if (tab !== 'my') return;
+    setMl({ open: true, tab, loading: tab !== 'default', list: tab === 'default' ? DEFAULT_STRATEGIES : [], sel: new Set(), err: '' });
+    if (tab === 'default') return;
     if (!uid) { setMl((p) => ({ ...p, loading: false, err: 'Please log in to see My strategies.' })); return; }
     try {
-      const arr = await getUserStrategies(uid);
-      setMl((p) => (p.tab === 'my' ? { ...p, loading: false, list: arr } : p));
+      const arr = tab === 'bulk' ? await getBulkStrategies(uid) : await getUserStrategies(uid);
+      setMl((p) => (p.tab === tab ? { ...p, loading: false, list: arr } : p));
     } catch (e) { setMl((p) => ({ ...p, loading: false, err: (e && e.message) || 'Could not load My strategies' })); }
   };
   const mlApply = (mode) => {
@@ -737,19 +738,19 @@ export default function BulkStrategyRunner({ user, isSubscribed, userCredits }) 
     if (!uid) { flash('err', 'Please log in to save to My strategies.'); return; }
     const list = parsed.filter((q) => String(q.raw || '').trim());
     if (!list.length) { flash('err', 'There are no strategies in the list to save.'); return; }
-    if (!window.confirm('Save ' + list.length + ' strateg' + (list.length === 1 ? 'y' : 'ies') + ' from this list into My strategies?\nStrategies already saved with the same prompt are skipped.')) return;
+    if (!window.confirm('Save ' + list.length + ' strateg' + (list.length === 1 ? 'y' : 'ies') + ' from this list into Bulk strategies (kept separate from My strategies)?\nStrategies already saved with the same prompt are skipped.')) return;
     setMySv({ busy: true, msg: '0 / ' + list.length });
     let ok = 0; let fail = 0; let dup = 0;
     try {
       const have = new Set();
-      (await getUserStrategies(uid)).forEach((q) => { const p = mlPrompt(q); if (p) have.add(p); });
+      (await getBulkStrategies(uid)).forEach((q) => { const p = mlPrompt(q); if (p) have.add(p); });
       const todo = [];
       list.forEach((q) => { const p = String(q.raw).trim(); if (have.has(p)) { dup += 1; return; } have.add(p); todo.push(q); });
       for (let i = 0; i < todo.length; i += 10) {
         const chunk = todo.slice(i, i + 10);
         const rs = await Promise.all(chunk.map((q) => {
           const nm = ((q.name && String(q.name).trim()) || ('Bulk ' + (q.ticker || '') + ' ' + (q.entry || '') + '-' + (q.exit || '') + ' #' + q.no)).slice(0, 60);
-          return saveUserStrategy(uid, nm, { aiPrompt: String(q.raw).trim(), aiExplanation: '', source: 'bulk_check' });
+          return saveBulkStrategy(uid, nm, { aiPrompt: String(q.raw).trim(), aiExplanation: '', source: 'bulk_check' });
         }));
         rs.forEach((r) => { if (r && r.success) ok += 1; else fail += 1; });
         setMySv({ busy: true, msg: (ok + fail + dup) + ' / ' + list.length });
@@ -760,7 +761,7 @@ export default function BulkStrategyRunner({ user, isSubscribed, userCredits }) 
       return;
     }
     setMySv({ busy: false, msg: '' });
-    flash(fail ? 'err' : 'ok', ok + ' saved to My strategies' + (dup ? ', ' + dup + ' already there (skipped)' : '') + (fail ? ', ' + fail + ' failed' : '') + '. Open My strategies to see them.');
+    flash(fail ? 'err' : 'ok', ok + ' saved to Bulk strategies' + (dup ? ', ' + dup + ' already there (skipped)' : '') + (fail ? ', ' + fail + ' failed' : '') + '. Open My strategies > Bulk strategies tab to see them.');
   };
 
   // remember the run settings
@@ -1393,7 +1394,24 @@ export default function BulkStrategyRunner({ user, isSubscribed, userCredits }) 
                 <div className="mb-2 flex flex-wrap items-center gap-2">
                   <button type="button" disabled={running} onClick={() => mlOpen('my')} className={btnCls}>My strategies</button>
                   <button type="button" disabled={running} onClick={() => mlOpen('default')} className={btnCls}>Default templates</button>
-                  <button type="button" disabled={running || mySv.busy || !parsed.length} onClick={saveAllMy} className={btnCls}>{mySv.busy ? 'Saving ' + mySv.msg : 'Save all to My strategies (' + parsed.length + ')'}</button>
+                  <button type="button" disabled={running || mySv.busy || !parsed.length} onClick={() => setSaveAsk(true)} className={btnCls}>{mySv.busy ? 'Saving ' + mySv.msg : 'Save all (' + parsed.length + ')...'}</button>
+                  {saveAsk ? (
+                    <div className="fixed inset-0 z-[10003] flex items-center justify-center bg-black/55 p-4" onClick={() => setSaveAsk(false)}>
+                      <div className="w-full max-w-md rounded-xl bg-white p-5 shadow-2xl" onClick={(e) => e.stopPropagation()}>
+                        <div className="text-[15px] font-bold text-slate-800">Save {parsed.length} strateg{parsed.length === 1 ? 'y' : 'ies'} as...</div>
+                        <div className="mt-1 text-[12px] text-slate-500">Choose where they should go.</div>
+                        <button type="button" onClick={() => { setSaveAsk(false); saveAllMy(); }} className="mt-4 w-full rounded-lg border border-slate-300 px-4 py-3 text-left hover:border-indigo-400 hover:bg-indigo-50 cursor-pointer">
+                          <div className="text-[13px] font-semibold text-slate-800">Single strategies (Bulk strategies list)</div>
+                          <div className="text-[11px] text-slate-500">Only the prompts. Saved separately, not mixed with My strategies.</div>
+                        </button>
+                        <button type="button" disabled={!saveable.length} onClick={() => { setSaveAsk(false); openSave(); }} className="mt-2 w-full rounded-lg border border-slate-300 px-4 py-3 text-left hover:border-emerald-400 hover:bg-emerald-50 cursor-pointer disabled:cursor-not-allowed disabled:opacity-50">
+                          <div className="text-[13px] font-semibold text-slate-800">Portfolio (with backtest results)</div>
+                          <div className="text-[11px] text-slate-500">{saveable.length ? saveable.length + ' finished strategies with trades can be saved.' : 'Run the strategies first. Only finished runs with trades can go to Portfolio.'}</div>
+                        </button>
+                        <button type="button" onClick={() => setSaveAsk(false)} className="mt-3 w-full rounded-lg px-4 py-2 text-[12px] font-semibold text-slate-500 hover:bg-slate-100 cursor-pointer">Cancel</button>
+                      </div>
+                    </div>
+                  ) : null}
                 </div>
                 <div onDragOver={(e) => e.preventDefault()} onDrop={(e) => { e.preventDefault(); handleFiles(e.dataTransfer.files); }}>
                   <textarea
@@ -1777,7 +1795,7 @@ export default function BulkStrategyRunner({ user, isSubscribed, userCredits }) 
               <div className="flex max-h-[88vh] w-full max-w-3xl flex-col overflow-hidden rounded-xl bg-white shadow-2xl" onClick={(e) => e.stopPropagation()}>
                 <div className="flex flex-wrap items-center gap-2 border-b border-slate-200 px-4 py-3">
                   <div className="inline-flex overflow-hidden rounded-lg border border-slate-300 text-[12px]">
-                    {[['my', 'My strategies'], ['default', 'Default templates']].map((o) => (
+                    {[['my', 'My strategies'], ['bulk', 'Bulk strategies'], ['default', 'Default templates']].map((o) => (
                       <button key={o[0]} type="button" onClick={() => mlOpen(o[0])} className={'cursor-pointer px-3 py-1.5 font-semibold ' + (ml.tab === o[0] ? 'bg-slate-800 text-white' : 'bg-white text-slate-600 hover:bg-slate-100')}>{o[1]}</button>
                     ))}
                   </div>

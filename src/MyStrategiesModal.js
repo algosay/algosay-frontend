@@ -1,3 +1,4 @@
+import { auth as fbAuthML, getBulkStrategies, deleteStrategiesMany } from './firebase'; // [MULTIDEL_BULKLIB_V1]
 import React, { useState, useEffect } from 'react';
 
 // SVG icons
@@ -186,12 +187,55 @@ export const DEFAULT_STRATEGIES = [
 const MyStrategiesModal = ({ isOpen, onClose, isLoading, strategies = [], onLoad, onEdit, onDelete, initialTab = 'my_strategies' }) => {
   const [activeTab, setActiveTab] = useState(initialTab);
   useEffect(() => { if (isOpen) setActiveTab(initialTab); }, [isOpen, initialTab]);
+  // [MULTIDEL_BULKLIB_V1] Bulk strategies tab + select / select all / delete selected
+  const [bulkList, setBulkList] = useState([]);
+  const [bulkLoading, setBulkLoading] = useState(false);
+  const [gone, setGone] = useState(() => new Set());
+  const [pick, setPick] = useState(() => new Set());
+  const [delBusy, setDelBusy] = useState('');
+  const loadBulk = async () => {
+    const u = fbAuthML.currentUser;
+    if (!u) return;
+    setBulkLoading(true);
+    try { setBulkList(await getBulkStrategies(u.uid)); } catch (e) { setBulkList([]); }
+    setBulkLoading(false);
+  };
+  useEffect(() => {
+    if (isOpen) { setPick(new Set()); loadBulk(); }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isOpen]);
+  useEffect(() => { setPick(new Set()); }, [activeTab]);
+  const deleteOne = async (strat) => {
+    const u = fbAuthML.currentUser;
+    if (!u) return;
+    if (!window.confirm('Delete "' + (strat.name || 'this strategy') + '"?')) return;
+    const r = await deleteStrategiesMany(u.uid, [strat]);
+    if (r && r.success) setGone((g) => new Set(g).add(strat.id));
+    else alert('Could not delete: ' + ((r && r.error) || 'unknown error'));
+  };
   
   if (!isOpen) return null;
 
   // Combine User Saved Strategies and Default Templates into one unified list
   // [tabs v1] show only the selected tab's list (no more mixing)
-  const allDisplayStrategies = activeTab === 'default_strategies' ? DEFAULT_STRATEGIES : (strategies || []);
+  const myList = (strategies || []).filter((s) => !gone.has(s.id) && !(s.data && s.data.source === 'bulk_check'));
+  const bulkShown = bulkList.filter((s) => !gone.has(s.id));
+  const allDisplayStrategies = activeTab === 'default_strategies' ? DEFAULT_STRATEGIES : activeTab === 'bulk_strategies' ? bulkShown : myList;
+  const canPick = activeTab !== 'default_strategies';
+  const togglePick = (id) => setPick((p) => { const n = new Set(p); if (n.has(id)) n.delete(id); else n.add(id); return n; });
+  const allPicked = canPick && allDisplayStrategies.length > 0 && allDisplayStrategies.every((s) => pick.has(s.id));
+  const pickAll = () => setPick(allPicked ? new Set() : new Set(allDisplayStrategies.map((s) => s.id)));
+  const deletePicked = async () => {
+    const u = fbAuthML.currentUser;
+    const items = allDisplayStrategies.filter((s) => pick.has(s.id));
+    if (!u || !items.length) return;
+    if (!window.confirm('Permanently delete ' + items.length + ' strateg' + (items.length === 1 ? 'y' : 'ies') + '? This cannot be undone.')) return;
+    setDelBusy('Deleting ' + items.length + '...');
+    const res = await deleteStrategiesMany(u.uid, items);
+    setDelBusy('');
+    if (res && res.success) { setGone((g) => { const n = new Set(g); items.forEach((s) => n.add(s.id)); return n; }); setPick(new Set()); }
+    else alert('Could not delete: ' + ((res && res.error) || 'unknown error'));
+  };
   const getName = (s) => s.name || (s.data && (s.data.name || s.data.strategyName)) || 'Untitled strategy';
   const getPrompt = (s) => s.prompt || (s.data && s.data.aiPrompt) || s.concept || s.text || 'No prompt saved for this strategy.';
 
@@ -208,6 +252,7 @@ const MyStrategiesModal = ({ isOpen, onClose, isLoading, strategies = [], onLoad
 
   const handleDeleteStrategy = (e, strat) => {
     e.stopPropagation();
+    if (activeTab === 'bulk_strategies' || strat._coll === 'bulk_strategies') { deleteOne(strat); return; }
     if (onDelete) onDelete(strat);
   };
 
@@ -262,7 +307,7 @@ const MyStrategiesModal = ({ isOpen, onClose, isLoading, strategies = [], onLoad
 
         {/* Tabs */}
         <div className="flex gap-2 mb-4">
-          {[['my_strategies', 'My strategies', (strategies || []).length], ['default_strategies', 'Default templates', DEFAULT_STRATEGIES.length]].map(([id, label, count]) => (
+          {[['my_strategies', 'My strategies', myList.length], ['bulk_strategies', 'Bulk strategies', bulkShown.length], ['default_strategies', 'Default templates', DEFAULT_STRATEGIES.length]].map(([id, label, count]) => (
             <button
               key={id}
               type="button"
@@ -274,8 +319,16 @@ const MyStrategiesModal = ({ isOpen, onClose, isLoading, strategies = [], onLoad
           ))}
         </div>
 
+        {canPick && allDisplayStrategies.length ? (
+          <div className="flex flex-wrap items-center gap-2 mb-3 px-3 py-2 bg-white border border-slate-200 rounded-lg text-sm">
+            <label className="flex items-center gap-2 font-semibold text-slate-700 cursor-pointer"><input type="checkbox" checked={allPicked} onChange={pickAll} />Select all ({allDisplayStrategies.length})</label>
+            <span className="text-slate-500">{pick.size} selected</span>
+            {pick.size ? <button type="button" disabled={!!delBusy} onClick={deletePicked} className="ml-auto px-3 py-1.5 text-xs font-semibold rounded-lg bg-white border border-rose-300 text-rose-600 hover:bg-rose-50 cursor-pointer disabled:opacity-50">{delBusy || ('Delete selected (' + pick.size + ')')}</button> : null}
+            {pick.size ? <button type="button" onClick={() => setPick(new Set())} className="px-3 py-1.5 text-xs font-semibold rounded-lg bg-white border border-slate-300 text-slate-600 hover:bg-slate-100 cursor-pointer">Clear</button> : null}
+          </div>
+        ) : null}
         {/* Loading / empty / grid */}
-        {isLoading && activeTab === 'my_strategies' ? (
+        {((isLoading && activeTab === 'my_strategies') || (bulkLoading && activeTab === 'bulk_strategies')) ? (
           <div className="flex flex-col items-center justify-center flex-1 py-32">
             <div className="animate-spin h-10 w-10 border-4 border-[#0F1B2D] border-t-transparent rounded-full mb-4"></div>
             <p className="text-slate-500 font-medium text-sm">Loading your strategies...</p>
@@ -295,6 +348,7 @@ const MyStrategiesModal = ({ isOpen, onClose, isLoading, strategies = [], onLoad
               >
                 {/* Card top: pill + id */}
                 <div className="flex items-center justify-between px-4 pt-4 shrink-0">
+                {canPick ? <input type="checkbox" className="mr-2 h-4 w-4 cursor-pointer" checked={pick.has(strat.id)} onChange={() => togglePick(strat.id)} onClick={(e) => e.stopPropagation()} title="Select" /> : null}
                   <MetadataPill 
                     text={strat.isDefault ? (strat.segmentTag || 'TEMPLATE') : 'Custom build'} 
                     color={getPillColor(strat.segmentTag)} 

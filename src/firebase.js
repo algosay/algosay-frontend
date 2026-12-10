@@ -8,7 +8,7 @@ import {
   signInWithEmailAndPassword,
   sendPasswordResetEmail // 🚨 NEW: Import for Forgot Password
 } from "firebase/auth";
-import { getFirestore, doc, getDoc, setDoc, serverTimestamp, updateDoc, increment, collection, addDoc, getDocs, deleteDoc } from "firebase/firestore";
+import { getFirestore, doc, getDoc, setDoc, serverTimestamp, updateDoc, increment, collection, addDoc, getDocs, deleteDoc, writeBatch } from "firebase/firestore";
 
 // Your web app's Firebase configuration
 const firebaseConfig = {
@@ -162,7 +162,7 @@ export const getUserStrategies = async (uid) => {
     const snapshot = await getDocs(strategiesRef);
     const strategies = [];
     snapshot.forEach((doc) => {
-      strategies.push({ id: doc.id, ...doc.data() });
+      { const d0 = doc.data(); if (d0 && d0.data && d0.data.source === 'bulk_check') return; strategies.push({ id: doc.id, _coll: 'saved_strategies', ...d0 }); }
     });
     return strategies;
   } catch (error) {
@@ -200,5 +200,49 @@ export const getDefaultStrategies = async () => {
   } catch (error) {
     console.error("Error fetching default strategies:", error);
     return [];
+  }
+};
+
+// [MULTIDEL_BULKLIB_V1] Bulk Check strategies live in their own collection, not in My strategies
+export const saveBulkStrategy = async (uid, strategyName, strategyData) => {
+  try {
+    const ref = await addDoc(collection(db, "users", uid, "bulk_strategies"), { name: strategyName, data: strategyData, createdAt: serverTimestamp() });
+    return { success: true, id: ref.id };
+  } catch (error) {
+    console.error("Error saving bulk strategy:", error);
+    return { success: false, error: error.message };
+  }
+};
+
+export const getBulkStrategies = async (uid) => {
+  const out = [];
+  try {
+    const s1 = await getDocs(collection(db, "users", uid, "bulk_strategies"));
+    s1.forEach((d) => out.push({ id: d.id, _coll: "bulk_strategies", ...d.data() }));
+  } catch (error) {
+    console.error("Error fetching bulk strategies:", error);
+  }
+  try {
+    const s2 = await getDocs(collection(db, "users", uid, "saved_strategies"));
+    s2.forEach((d) => { const x = d.data(); if (x && x.data && x.data.source === "bulk_check") out.push({ id: d.id, _coll: "saved_strategies", ...x }); });
+  } catch (error) {
+    console.error("Error fetching old bulk strategies:", error);
+  }
+  out.sort((a, b) => ((b.createdAt && b.createdAt.seconds) || 0) - ((a.createdAt && a.createdAt.seconds) || 0));
+  return out;
+};
+
+export const deleteStrategiesMany = async (uid, items) => {
+  try {
+    const list = (items || []).filter((s) => s && s.id && !s.isDefault);
+    for (let i = 0; i < list.length; i += 400) {
+      const b = writeBatch(db);
+      list.slice(i, i + 400).forEach((s) => b.delete(doc(db, "users", uid, s._coll === "bulk_strategies" ? "bulk_strategies" : "saved_strategies", s.id)));
+      await b.commit();
+    }
+    return { success: true, count: list.length };
+  } catch (error) {
+    console.error("Error deleting strategies:", error);
+    return { success: false, error: error.message };
   }
 };
