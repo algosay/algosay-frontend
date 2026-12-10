@@ -2507,6 +2507,10 @@ const PortfolioView = ({ user, result, onUsePrompt }) => {
   const [overId, setOverId] = useState('');
   const [renaming, setRenaming] = useState('');
   const [renameVal, setRenameVal] = useState('');
+  /* PFFOLDELALL_V1: multi-folder delete */
+  const [fMode, setFMode] = useState(false);
+  const [fPick, setFPick] = useState([]);
+  const [fBusy, setFBusy] = useState('');
 
   const renameFolder = async (f, nm0) => {
     const nm = String(nm0 || '').trim().slice(0, 40);
@@ -2542,6 +2546,39 @@ const PortfolioView = ({ user, result, onUsePrompt }) => {
     if (!window.confirm('Permanently delete ' + list.length + ' saved strateg' + (list.length === 1 ? 'y' : 'ies') + ' in "' + label + '"? This cannot be undone.')) return;
     for (const r of list) { await removeRaw(r.id); }
     setMenu('');
+    await load();
+  };
+
+  const toggleFolderPick = (id) => setFPick((p) => (p.includes(id) ? p.filter((x) => x !== id) : p.concat([id])));
+  const deleteFolders = async () => {
+    const fl = folders.filter((f) => fPick.includes(f.id));
+    if (!fl.length || fBusy) return;
+    const rs = runs.filter((r) => fPick.includes(r.folder));
+    if (!window.confirm('Permanently delete ' + fl.length + ' folder' + (fl.length === 1 ? '' : 's') + ' and the ' + rs.length + ' strateg' + (rs.length === 1 ? 'y' : 'ies') + ' inside ' + (fl.length === 1 ? 'it' : 'them') + '? This cannot be undone.')) return;
+    try {
+      for (let i = 0; i < rs.length; i++) {
+        setFBusy('Deleting ' + (i + 1) + '/' + rs.length + '...');
+        await removeRaw(rs[i].id);
+      }
+      setFBusy('Deleting folders...');
+      for (let i = 0; i < fl.length; i += 400) {
+        const b = writeBatch(db);
+        fl.slice(i, i + 400).forEach((f) => b.delete(doc(db, 'users', uid, 'portfolio_folders', f.id)));
+        await b.commit();
+      }
+      const gone = fl.map((f) => f.id);
+      setFolders((x) => x.filter((y) => !gone.includes(y.id)));
+      setRuns((r0) => r0.filter((r) => !gone.includes(r.folder)));
+      if (gone.includes(saveFolder)) setSaveFolder('');
+      setFPick([]);
+      setFMode(false);
+      setMenu('');
+      setErr('');
+      setMsg(fl.length + ' folder' + (fl.length === 1 ? '' : 's') + ' and ' + rs.length + ' strateg' + (rs.length === 1 ? 'y' : 'ies') + ' deleted.');
+    } catch (e) {
+      setErr('Could not delete folders: ' + (e.message || e));
+    }
+    setFBusy('');
     await load();
   };
 
@@ -2675,7 +2712,7 @@ const PortfolioView = ({ user, result, onUsePrompt }) => {
       <div key={g.id} onDragOver={(e) => { e.preventDefault(); if (overId !== g.id) setOverId(g.id); }} onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) setOverId(''); }} onDrop={(e) => dropOn(e, g.id)}
         className={'rounded-xl border bg-white overflow-hidden transition ' + (overId === g.id ? 'border-indigo-500 ring-2 ring-indigo-300' : picked ? 'border-indigo-300' : 'border-slate-200')}>
         <div className={'flex items-center gap-2.5 pl-3 pr-1.5 py-2.5 ' + (isOpen ? 'bg-slate-50' : 'hover:bg-slate-50')}>
-          {checkBox(state, () => toggleMany(ids), 'Select all in ' + g.name)}
+          {fMode ? (g.real ? checkBox(fPick.includes(g.id) ? 'all' : 'off', () => toggleFolderPick(g.id), 'Select folder ' + g.name + ' for delete', '#DC2626') : <span className="w-[18px] shrink-0" />) : checkBox(state, () => toggleMany(ids), 'Select all in ' + g.name)}
           <button type="button" onClick={flip} aria-expanded={isOpen} className="flex-1 min-w-0 flex items-center gap-2.5 text-left cursor-pointer">
             <svg width="18" height="18" viewBox="0 0 24 24" className="shrink-0" fill={g.real ? '#DBEAFE' : '#F1F5F9'} stroke={g.real ? '#2563EB' : '#94A3B8'} strokeWidth="1.8" strokeLinejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" /></svg>
             <span className="flex-1 min-w-0">
@@ -2828,6 +2865,20 @@ const PortfolioView = ({ user, result, onUsePrompt }) => {
                         {!q ? <button type="button" onClick={() => setAllOpen(!anyOpen)} className="hover:text-slate-900 cursor-pointer">{anyOpen ? 'Collapse all' : 'Expand all'}</button> : null}
                       </div>
                     </div>
+                    {folders.length ? (
+                      <div className="flex flex-wrap items-center gap-2 pb-2">
+                        {!fMode ? (
+                          <button type="button" onClick={() => { setFMode(true); setFPick([]); }} className={dangerBtn}>Select folders to delete</button>
+                        ) : (
+                          <>
+                            <button type="button" disabled={!!fBusy} onClick={() => setFPick(fPick.length === folders.length ? [] : folders.map((f) => f.id))} className={smallBtn}>{fPick.length === folders.length ? 'Unselect all folders' : 'Select all folders'}</button>
+                            <button type="button" disabled={!fPick.length || !!fBusy} onClick={deleteFolders} className={dangerBtn + ' disabled:opacity-40'}>{fBusy || ('Delete ' + fPick.length + ' folder' + (fPick.length === 1 ? '' : 's') + ' + strategies')}</button>
+                            <button type="button" disabled={!!fBusy} onClick={() => { setFMode(false); setFPick([]); }} className={smallBtn}>Cancel</button>
+                            <span className="text-[10px] text-slate-500">{runs.filter((r) => fPick.includes(r.folder)).length + ' strategies inside will also be deleted'}</span>
+                          </>
+                        )}
+                      </div>
+                    ) : null}
                     {loading ? <p className="py-2 text-[12px] text-slate-500">Loading...</p> : null}
                     {!loading && q && !groups.length ? <p className="py-2 text-[12px] text-slate-500">No match found.</p> : null}
                     <div className="flex flex-col gap-2">{groups.map(folderBlock)}</div>
