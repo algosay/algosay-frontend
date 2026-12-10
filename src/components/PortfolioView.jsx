@@ -12,7 +12,7 @@ import { collection, doc, getDocs, writeBatch, serverTimestamp } from 'firebase/
 import { db } from '../firebase';
 import PortfolioReplay from './PortfolioReplay'; // PORTFOLIO_REPLAY_V1
 
-const MIN_S = 2;
+const MIN_S = 1; // PFONE_V1: one strategy is enough for the full report
 const MAX_S = 2000; // PATCH_BULKPRO_V1
 const MAX_SAVED = 2000; // [portfolio_2000]
 const MAX_FOLDERS = 200;
@@ -522,14 +522,14 @@ export const analyze = (strats, common, capOverride) => {
   ins.push([edge >= 60 ? 'GOOD' : edge < 40 ? 'WATCH' : 'INFO', 'MDD Edge Score ' + edge + '/100 (' + edgeGrade + ') on ' + nD + ' trading day(s), all on day basis. Built from recovery factor (net / max drawdown), profit factor, day win rate, expectancy ratio and Sharpe.']);
   if (maxDd < 0) ins.push(['INFO', 'Worst drawdown (peak to bottom) was ' + inr(Math.abs(maxDd)) + (ddAt ? ' (low on ' + fmtDate(ddAt.slice(0, 10)) + ')' : '') + (net > 0 ? '. Net profit is ' + (net / Math.abs(maxDd)).toFixed(1) + 'x the worst drawdown.' : '.') + (mtmDays ? '' : ' (closed-trade basis, no minute data)')]);
   ins.push(['INFO', 'Longest winning streak ' + st.mw + ' trades, longest losing streak ' + st.ml + ' trades.']);
-  if (sumDd < 0 && maxDd < 0) {
+  if (strats.length > 1 && sumDd < 0 && maxDd < 0) {
     const ben = (1 - Math.abs(maxDd) / Math.abs(sumDd)) * 100;
     ins.push([ben > 0 ? 'GOOD' : 'WATCH', 'Portfolio max drawdown is ' + Math.abs(ben).toFixed(0) + '% ' + (ben > 0 ? 'lower' : 'higher') + ' than the sum of the individual strategy drawdowns.']);
   }
   if (offd.length) ins.push([avgCorr > 0.6 ? 'WATCH' : 'GOOD', 'Average daily P&L correlation between strategies is ' + avgCorr.toFixed(2) + (avgCorr > 0.6 ? '. They move together, so diversification is limited.' : '. Good diversification.')]);
   const topS = sStats.slice().sort((a, b) => b.net - a.net)[0];
-  if (net > 0 && topS && topS.contrib > 60) ins.push(['WATCH', topS.name + ' contributes ' + topS.contrib.toFixed(0) + '% of the total profit. The portfolio depends heavily on it.']);
-  sStats.filter((s) => s.net < 0).forEach((s) => ins.push(['WATCH', s.name + ' lost ' + inr(Math.abs(s.net)) + ' in this period and is dragging the portfolio.']));
+  if (strats.length > 1 && net > 0 && topS && topS.contrib > 60) ins.push(['WATCH', topS.name + ' contributes ' + topS.contrib.toFixed(0) + '% of the total profit. The portfolio depends heavily on it.']);
+  if (strats.length > 1) sStats.filter((s) => s.net < 0).forEach((s) => ins.push(['WATCH', s.name + ' lost ' + inr(Math.abs(s.net)) + ' in this period and is dragging the portfolio.']));
   if (hours.length > 1) {
     const bh = hours.slice().sort((a, b) => b.net - a.net)[0];
     const wh = hours.slice().sort((a, b) => a.net - b.net)[0];
@@ -1935,7 +1935,7 @@ export const ReportBody = ({ A, strats }) => {
               <Row k="Profit factor (days)" v={A.dS.pf !== null ? A.dS.pf.toFixed(2) : INF} />
               <Row k="Sharpe (daily, annualised)" v={A.sharpe !== null ? A.sharpe.toFixed(2) : '-'} />
               <Row k="Sortino" v={A.sortino !== null ? A.sortino.toFixed(2) : '-'} />
-              <Row k="DD vs sum of individual" v={A.ddBenefit !== null ? (A.ddBenefit >= 0 ? pct(A.ddBenefit, 0) + ' lower' : pct(-A.ddBenefit, 0) + ' higher') : '-'} t={A.ddBenefit > 0 ? 'pos' : ''} />
+              {A.strats.length > 1 ? <Row k="DD vs sum of individual" v={A.ddBenefit !== null ? (A.ddBenefit >= 0 ? pct(A.ddBenefit, 0) + ' lower' : pct(-A.ddBenefit, 0) + ' higher') : '-'} t={A.ddBenefit > 0 ? 'pos' : ''} /> : null}
               <Row k="Avg strategy correlation" v={A.strats.length > 1 ? A.avgCorr.toFixed(2) : '-'} />
             </Card>
           </div>
@@ -2863,7 +2863,7 @@ const PortfolioView = ({ user, result, onUsePrompt }) => {
                   <Card className="flex flex-col items-center justify-center text-center py-24 px-6">
                     <AlgoLogo size={54} />
                     <div className="text-[18px] font-semibold mt-4" style={{ color: NAVY }}>Combined report appears here</div>
-                    <p className="text-[13px] text-slate-500 mt-1 max-w-md">Tick {MIN_S} to {MAX_S} saved strategies on the left (use folders to keep them neat). The report updates instantly. Free, no extra credits.</p>
+                    <p className="text-[13px] text-slate-500 mt-1 max-w-md">Tick one or more (up to {MAX_S}) saved strategies on the left (use folders to keep them neat). One strategy gives its full report too. The report updates instantly. Free, no extra credits.</p>
                   </Card>
                 ) : pending.length ? (
                   <Card className="flex flex-col items-center justify-center py-24">
@@ -2871,7 +2871,7 @@ const PortfolioView = ({ user, result, onUsePrompt }) => {
                     <div className="text-[13px] text-slate-600">Loading saved strategies...</div>
                   </Card>
                 ) : !A ? (
-                  <Card className="py-16 text-center text-[13px] text-slate-500 px-6">Select at least {MIN_S} strategies in the new format.</Card>
+                  <Card className="py-16 text-center text-[13px] text-slate-500 px-6">Select at least {MIN_S} strategy in the new format.</Card>
                 ) : A.empty ? (
                   <Card className="py-16 text-center text-[13px] text-slate-500">No common period. Turn off "Common period only".</Card>
                 ) : (
