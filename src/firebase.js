@@ -204,9 +204,9 @@ export const getDefaultStrategies = async () => {
 };
 
 // [MULTIDEL_BULKLIB_V1] Bulk Check strategies live in their own collection, not in My strategies
-export const saveBulkStrategy = async (uid, strategyName, strategyData) => {
+export const saveBulkStrategy = async (uid, strategyName, strategyData, folder) => { /* [BULKFOLDER_V2] */
   try {
-    const ref = await addDoc(collection(db, "users", uid, "bulk_strategies"), { name: strategyName, data: strategyData, createdAt: serverTimestamp() });
+    const ref = await addDoc(collection(db, "users", uid, "bulk_strategies"), { name: strategyName, folder: String(folder || '').slice(0, 50), data: strategyData, createdAt: serverTimestamp() });
     return { success: true, id: ref.id };
   } catch (error) {
     console.error("Error saving bulk strategy:", error);
