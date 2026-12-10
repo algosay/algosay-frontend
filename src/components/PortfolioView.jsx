@@ -858,6 +858,34 @@ const buildXlsx = (sheets) => {
   return zipStore(files);
 };
 
+// [dl_progress v1] download button: spinner + seconds timer, ignores repeat clicks while the file is being built
+const DlButton = ({ onRun, label, busyLabel, className, style }) => {
+  const [busy, setBusy] = useState(false);
+  const [secs, setSecs] = useState(0);
+  const [lock] = useState(() => ({ on: false, gone: false }));
+  useEffect(() => {
+    lock.gone = false;
+    return () => { lock.gone = true; };
+  }, [lock]);
+  useEffect(() => {
+    if (!busy) { setSecs(0); return undefined; }
+    const t0 = Date.now();
+    const id = setInterval(() => setSecs(Math.floor((Date.now() - t0) / 1000)), 1000);
+    return () => clearInterval(id);
+  }, [busy]);
+  const click = async () => {
+    if (lock.on) return;
+    lock.on = true;
+    setBusy(true);
+    try { await onRun(); } finally { lock.on = false; if (!lock.gone) setBusy(false); }
+  };
+  return (
+    <button type="button" onClick={click} disabled={busy} aria-busy={busy} className={className + (busy ? ' opacity-70' : '')} style={style}>
+      {busy ? (<span className="inline-flex items-center gap-1.5"><span className="inline-block w-3 h-3 rounded-full border-2 border-current border-t-transparent animate-spin" />{(busyLabel || 'Preparing file...') + ' ' + secs + 's'}</span>) : label}
+    </button>
+  );
+};
+
 const saveBlob = (fileName, blob) => {
   const a = document.createElement('a');
   const href = URL.createObjectURL(blob);
@@ -1636,7 +1664,7 @@ const SimTab = ({ A, sl, tp, setSl, setTp }) => {
           </div>
           <button type="button" onClick={() => { setSl(''); setTp(''); }} className="px-3 py-2 text-[12px] font-semibold rounded-lg bg-white border border-slate-300 text-slate-700 hover:bg-slate-100 cursor-pointer">Reset</button>
           {sim.active ? <button type="button" onClick={simCsv} className="px-3 py-2 text-[12px] font-semibold rounded-lg bg-white border border-slate-300 text-slate-700 hover:bg-slate-100 cursor-pointer">Download simulation CSV</button> : null}
-          {sim.active ? <button type="button" onClick={simXlsx} className="px-3 py-2 text-[12px] font-semibold rounded-lg text-white cursor-pointer active:scale-[0.98]" style={{ background: GREEN }}>Download simulation report (.xlsx)</button> : null}
+          {sim.active ? <DlButton onRun={simXlsx} label="Download simulation report (.xlsx)" busyLabel="Preparing simulation..." className="px-3 py-2 text-[12px] font-semibold rounded-lg text-white cursor-pointer active:scale-[0.98]" style={{ background: GREEN }} /> : null}
         </div>
         <p className="mt-3 text-[11px] text-slate-500 leading-relaxed">
           Combined portfolio MTM (all strategies together) is replayed minute by minute. The first minute it touches the stop-loss or target, every open trade is closed at that MTM and the remaining trades of that day are skipped. Charges are counted only for trades entered before the exit. Days without minute MTM stay unchanged ({sim.simDays} of {sim.totalDays} day(s) can be simulated).
@@ -1840,8 +1868,8 @@ export const ReportBody = ({ A, strats }) => {
           ))}
         </div>
         <div className="flex gap-2">
-          <button type="button" onClick={dlFull} className="px-3 py-1.5 text-[12px] font-semibold rounded-lg text-white cursor-pointer active:scale-[0.98]" style={{ background: GREEN }}>Download full report (.xlsx)</button>
-          <button type="button" onClick={dlMtm} className="px-3 py-1.5 text-[12px] font-semibold rounded-lg bg-white border border-slate-300 text-slate-700 hover:bg-slate-100 cursor-pointer">Download MTM report (.xlsx)</button>
+          <DlButton onRun={dlFull} label="Download full report (.xlsx)" busyLabel="Preparing report..." className="px-3 py-1.5 text-[12px] font-semibold rounded-lg text-white cursor-pointer active:scale-[0.98]" style={{ background: GREEN }} />
+          <DlButton onRun={dlMtm} label="Download MTM report (.xlsx)" busyLabel="Preparing MTM..." className="px-3 py-1.5 text-[12px] font-semibold rounded-lg bg-white border border-slate-300 text-slate-700 hover:bg-slate-100 cursor-pointer" />
         </div>
       </div>
 

@@ -331,6 +331,16 @@ const ResultsDashboard = ({ result, withTax, setWithTax }) => {
   const [isDownloadingExcel, setIsDownloadingExcel] = useState(false);
   const [isDownloadingMtm, setIsDownloadingMtm] = useState(false);
   const [isDownloadingProPDF, setIsDownloadingProPDF] = useState(false);
+  const [dlSecs, setDlSecs] = useState(0); // [dl_progress v1]
+  const [dlLock] = useState(() => ({}));
+  useEffect(() => {
+    if (!(isDownloadingExcel || isDownloadingMtm || isDownloadingProPDF)) { setDlSecs(0); return undefined; }
+    const t0 = Date.now();
+    setDlSecs(0);
+    const id = setInterval(() => setDlSecs(Math.floor((Date.now() - t0) / 1000)), 1000);
+    return () => clearInterval(id);
+  }, [isDownloadingExcel, isDownloadingMtm, isDownloadingProPDF]);
+  const dlSpin = <span className="inline-block w-3 h-3 mr-1.5 align-middle rounded-full border-2 border-current border-t-transparent animate-spin" />;
   const [copied, setCopied] = useState(false);
 
   // Filtered ledger data coming from ExecutionLedger
@@ -587,6 +597,8 @@ const ResultsDashboard = ({ result, withTax, setWithTax }) => {
       return;
     }
 
+    if (dlLock.excel) return;
+    dlLock.excel = true;
     setIsDownloadingExcel(true);
     try {
       const base = process.env.REACT_APP_API_URL;
@@ -620,6 +632,7 @@ const ResultsDashboard = ({ result, withTax, setWithTax }) => {
       console.error('Error generating Excel report:', error);
       alert('Failed to generate Excel report. Please try again.');
     } finally {
+      dlLock.excel = false;
       setIsDownloadingExcel(false);
     }
   };
@@ -638,6 +651,8 @@ const ResultsDashboard = ({ result, withTax, setWithTax }) => {
       return;
     }
 
+    if (dlLock.mtm) return;
+    dlLock.mtm = true;
     setIsDownloadingMtm(true);
     try {
       const base = process.env.REACT_APP_API_URL;
@@ -659,6 +674,7 @@ const ResultsDashboard = ({ result, withTax, setWithTax }) => {
       console.error('Error generating Daily MTM report:', error);
       alert('Failed to generate Daily MTM report. Please try again.');
     } finally {
+      dlLock.mtm = false;
       setIsDownloadingMtm(false);
     }
   };
@@ -672,6 +688,8 @@ const ResultsDashboard = ({ result, withTax, setWithTax }) => {
       return;
     }
 
+    if (dlLock.pdf) return;
+    dlLock.pdf = true;
     setIsDownloadingProPDF(true);
     try {
       const base = process.env.REACT_APP_API_URL;
@@ -700,11 +718,11 @@ const ResultsDashboard = ({ result, withTax, setWithTax }) => {
       triggerDownload(blob, 'Backtest_Report.pdf');
     } catch (error) {
       console.error('Pro PDF failed, falling back to screenshot PDF:', error);
-      setIsDownloadingProPDF(false);
+      dlLock.pdf = false; setIsDownloadingProPDF(false);
       await downloadPDF();
       return;
     }
-    setIsDownloadingProPDF(false);
+    dlLock.pdf = false; setIsDownloadingProPDF(false);
   };
 
   const downloadPDF = async () => {
@@ -1059,23 +1077,29 @@ const ResultsDashboard = ({ result, withTax, setWithTax }) => {
           disabled={isExporting || isRecalculating || isDownloadingExcel}
           className={`${btnBase} bg-emerald-600 hover:bg-emerald-700 text-white`}
         >
-          {isDownloadingExcel ? 'Building Excel...' : 'Excel report'}
+          {isDownloadingExcel ? <>{dlSpin}{'Preparing Excel... ' + dlSecs + 's'}</> : 'Excel report'}
         </button>
         <button
           onClick={downloadMtmExcel}
           disabled={isExporting || isRecalculating || isDownloadingMtm}
           className={`${btnBase} bg-amber-600 hover:bg-amber-700 text-white`}
         >
-          {isDownloadingMtm ? 'Building MTM...' : 'Daily MTM (Excel)'}
+          {isDownloadingMtm ? <>{dlSpin}{'Preparing MTM... ' + dlSecs + 's'}</> : 'Daily MTM (Excel)'}
         </button>
         <button
           onClick={downloadProPDF}
           disabled={isExporting || isRecalculating || isDownloadingProPDF}
           className={`${btnBase} bg-[#0F1B2D] hover:bg-[#1c2d47] text-white`}
         >
-          {isExporting ? 'Generating PDF...' : (isDownloadingProPDF ? 'Building PDF...' : 'Pro report (PDF)')}
+          {isExporting ? <>{dlSpin}Generating PDF...</> : (isDownloadingProPDF ? <>{dlSpin}{'Preparing PDF... ' + dlSecs + 's'}</> : 'Pro report (PDF)')}
         </button>
       </div>
+
+      {(isDownloadingExcel || isDownloadingMtm || isDownloadingProPDF) && (
+        <p className="text-right text-[11px] text-slate-500 -mt-1.5 mb-2" data-html2canvas-ignore="true">
+          The report is being built on the server. Big date ranges take some time. Please wait, no need to click again.
+        </p>
+      )}
 
       {/* Filters */}
       <div className="relative overflow-hidden bg-white border border-slate-200 rounded-xl px-3.5 py-3 mb-3 shadow-[0_1px_2px_rgba(15,27,45,0.04)]" data-html2canvas-ignore="true">
