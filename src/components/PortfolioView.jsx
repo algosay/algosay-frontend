@@ -441,13 +441,15 @@ export const analyze = (strats, common, capOverride) => {
   const worst = dayRows.reduce((a, r) => (!a || r.net < a.net ? r : a), null);
 
   // expectancy ratio + MDD edge score (0-100)
-  const expTrade = tS.n ? tS.net / tS.n : 0;
-  const expRatio = tS.avgLoss ? expTrade / Math.abs(tS.avgLoss) : null;
+  /* PFDAY_V1 */ // longest stretch (trading days) the closed-day equity stayed under its peak
+  let ddDays = 0; let ddRun = 0; let ddPk = 0; let ddCc = 0;
+  dayNets.forEach((v) => { ddCc += v; if (ddCc >= ddPk) { ddPk = ddCc; ddRun = 0; } else { ddRun += 1; if (ddRun > ddDays) ddDays = ddRun; } });
+  const expRatio = dStats.avgLoss ? mean / Math.abs(dStats.avgLoss) : null; // day basis
   const recov = maxDd ? net / Math.abs(maxDd) : null;
   const c01 = (x) => Math.max(0, Math.min(1, x));
   const edge = Math.round(
     30 * (recov === null ? (net > 0 ? 1 : 0) : c01(recov / 5)) +
-    25 * (tS.pf === null ? (tS.wins ? 1 : 0) : c01((tS.pf - 1) / 2)) +
+    25 * (dStats.pf === null ? (dStats.wins ? 1 : 0) : c01((dStats.pf - 1) / 2)) +
     20 * c01(dStats.winRate / 100) +
     15 * (expRatio === null ? (net > 0 ? 1 : 0) : c01(expRatio)) +
     10 * (sharpe === null ? 0 : c01(sharpe / 4))
@@ -514,10 +516,10 @@ export const analyze = (strats, common, capOverride) => {
   const nD = dates.length;
   ins.push([net >= 0 ? 'GOOD' : 'WATCH', 'The portfolio ' + (net >= 0 ? 'made ' : 'lost ') + inr(Math.abs(net)) + ' after all charges over ' + nTr + ' trades on ' + nD + ' trading day(s), combining ' + strats.length + ' strategies.']);
   if (nD < 60) ins.push(['WATCH', 'Small sample (' + nTr + ' trades, ' + nD + ' day(s)). Results can be luck. Test at least 6-12 months before trusting them.']);
-  if (tS.pf !== null) ins.push([tS.pf >= 1.5 ? 'GOOD' : tS.pf < 1 ? 'WATCH' : 'INFO', 'Profit factor ' + tS.pf.toFixed(2) + ': for every Rs 1 lost, the portfolio earned Rs ' + tS.pf.toFixed(2) + '. (Above 1.5 is healthy.)']);
-  else ins.push(['GOOD', 'No losing trades in this period.']);
-  ins.push(['INFO', 'Trade win rate ' + tS.winRate.toFixed(0) + '% with average win ' + inr(tS.avgWin) + ' vs average loss ' + inr(Math.abs(tS.avgLoss)) + '. Expectancy = ' + inr(tS.n ? tS.net / tS.n : 0) + ' per trade.']);
-  ins.push([edge >= 60 ? 'GOOD' : edge < 40 ? 'WATCH' : 'INFO', 'MDD Edge Score ' + edge + '/100 (' + edgeGrade + ') on ' + nTr + ' trades over ' + nD + ' day(s). Built from recovery factor (net / max drawdown), profit factor, day win rate, expectancy ratio and Sharpe.']);
+  if (dStats.pf !== null) ins.push([dStats.pf >= 1.5 ? 'GOOD' : dStats.pf < 1 ? 'WATCH' : 'INFO', 'Profit factor (day basis) ' + dStats.pf.toFixed(2) + ': for every Rs 1 lost on losing days, the portfolio earned Rs ' + dStats.pf.toFixed(2) + ' on winning days. (Above 1.5 is healthy.)']);
+  else ins.push(['GOOD', 'No losing days in this period.']);
+  ins.push(['INFO', 'Day win rate ' + dStats.winRate.toFixed(0) + '% with average win day ' + inr(dStats.avgWin) + ' vs average loss day ' + inr(Math.abs(dStats.avgLoss)) + '. Expectancy = ' + inr(mean) + ' per day.']);
+  ins.push([edge >= 60 ? 'GOOD' : edge < 40 ? 'WATCH' : 'INFO', 'MDD Edge Score ' + edge + '/100 (' + edgeGrade + ') on ' + nD + ' trading day(s), all on day basis. Built from recovery factor (net / max drawdown), profit factor, day win rate, expectancy ratio and Sharpe.']);
   if (maxDd < 0) ins.push(['INFO', 'Worst drawdown (peak to bottom) was ' + inr(Math.abs(maxDd)) + (ddAt ? ' (low on ' + fmtDate(ddAt.slice(0, 10)) + ')' : '') + (net > 0 ? '. Net profit is ' + (net / Math.abs(maxDd)).toFixed(1) + 'x the worst drawdown.' : '.') + (mtmDays ? '' : ' (closed-trade basis, no minute data)')]);
   ins.push(['INFO', 'Longest winning streak ' + st.mw + ' trades, longest losing streak ' + st.ml + ' trades.']);
   if (sumDd < 0 && maxDd < 0) {
@@ -543,7 +545,7 @@ export const analyze = (strats, common, capOverride) => {
     empty: false, dates, days: dayRows, mismatch, lo: dates[0], hi: dates[dates.length - 1],
     net, gross, chg, capital, roc, nTrades: nTr, nDays: nD,
     tS, dS: dStats, st, avgTradeMin, sharpe, sortino, best, worst,
-    maxDd, ddAt, ddMin: mtmDays ? longest : null, ddSource, c2cMax, mtmDays,
+    maxDd, ddAt, ddMin: mtmDays ? longest : null, ddDays, ddSource, c2cMax, mtmDays,
     recovery: recov,
     expRatio, edge, edgeGrade,
     cumC, c2c, strats: sStats, corr, avgCorr, sumDd,
@@ -882,7 +884,7 @@ const fullSheets = (A) => {
     ['Profit factor (days)', A.dS.pf === null ? 'No losing days' : nv(A.dS.pf)],
     ['Profit factor (trades)', A.tS.pf === null ? 'No losing trades' : nv(A.tS.pf)],
     ['Expectancy / day', mc(A.expectancyDay)], ['Expectancy / trade', mc(A.tS.n ? A.tS.net / A.tS.n : 0)],
-    ['Expectancy ratio', A.expRatio === null ? 'No losing trades' : nv(A.expRatio)],
+    ['Expectancy ratio (days)', A.expRatio === null ? 'No losing days' : nv(A.expRatio)], ['Longest drawdown (trading days)', A.ddDays],
     ['Average win (trade)', mc(A.tS.avgWin)], ['Average loss (trade)', mc(A.tS.avgLoss)],
     ['Average win day', mc(A.dS.avgWin)], ['Average loss day', mc(A.dS.avgLoss)],
     ['Best day', mc(A.best.net)], ['Best day date', A.best.date], ['Worst day', mc(A.worst.net)], ['Worst day date', A.worst.date],
@@ -1874,12 +1876,12 @@ export const ReportBody = ({ A, strats }) => {
           <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-5 gap-2.5">
             <Kpi label="Net P&L" value={inr(A.net)} t={tone(A.net)} sub={'Gross ' + inr(A.gross) + ' | Chg ' + inr(A.chg)} />
             <Kpi label="Return on capital" value={A.roc !== null ? pct(A.roc) : '-'} t={tone(A.roc)} sub={'Capital ' + inr(A.capital)} />
-            <Kpi label="Max drawdown" value={inr(A.maxDd)} t={tone(A.maxDd)} sub={A.ddMin !== null ? 'Longest dip ' + A.ddMin + ' min' : 'Closed-trade basis'} />
-            <Kpi label="MDD edge score" value={A.edge + ' / 100'} t={A.edge >= 60 ? 'pos' : A.edge < 40 ? 'neg' : ''} sub={A.edgeGrade + ' | ' + A.nTrades + ' trades, ' + A.nDays + ' day(s)' + (A.nDays < 60 ? ' (low sample)' : '')} />
+            <Kpi label="Max drawdown" value={inr(A.maxDd)} t={tone(A.maxDd)} sub={'Longest dip ' + A.ddDays + ' day(s)'} />
+            <Kpi label="MDD edge score" value={A.edge + ' / 100'} t={A.edge >= 60 ? 'pos' : A.edge < 40 ? 'neg' : ''} sub={A.edgeGrade + ' | day basis, ' + A.nDays + ' day(s)' + (A.nDays < 60 ? ' (low sample)' : '')} />
             <Kpi label="Win rate (days)" value={pct(dStat.winRate, 0)} sub={dStat.wins + ' of ' + dStat.n + ' days'} />
             <Kpi label="Profit factor" value={pfBox.v} sub={pfBox.s} />
             <Kpi label="Expectancy / day" value={inr(A.expectancyDay)} t={tone(A.expectancyDay)} sub="Average result of one day" />
-            <Kpi label="Expectancy ratio" value={A.expRatio !== null ? A.expRatio.toFixed(2) : INF} sub={A.expRatio !== null ? 'Per trade / avg loss' : 'No losing trade'} />
+            <Kpi label="Expectancy ratio" value={A.expRatio !== null ? A.expRatio.toFixed(2) : INF} sub={A.expRatio !== null ? 'Day basis: avg day / avg loss day' : 'No losing day'} />
             <Kpi label="Risk : reward" value={rrBox.v} sub={rrBox.s} />
             <Kpi label="Recovery factor" value={A.recovery !== null ? A.recovery.toFixed(2) : '-'} sub="Net / max drawdown" />
             <Kpi label="Avg win day" value={inr(dStat.avgWin)} t="pos" />
@@ -1905,9 +1907,9 @@ export const ReportBody = ({ A, strats }) => {
               <Row k="Avg day profit" v={inr(A.expectancyDay)} t={tone(A.expectancyDay)} />
               <Row k={'Best day (' + A.best.date + ')'} v={inr(A.best.net)} t="pos" />
               <Row k={'Worst day (' + A.worst.date + ')'} v={inr(A.worst.net)} t={tone(A.worst.net)} />
-              <Row k="Average win (trade)" v={inr(A.tS.avgWin)} t="pos" />
-              <Row k="Average loss (trade)" v={inr(A.tS.avgLoss)} t={A.tS.avgLoss < 0 ? 'neg' : ''} />
-              <Row k="Expectancy / trade" v={inr(A.tS.n ? A.tS.net / A.tS.n : 0)} />
+              <Row k="Average win (day)" v={inr(A.dS.avgWin)} t="pos" />
+              <Row k="Average loss (day)" v={A.dS.avgLoss ? inr(A.dS.avgLoss) : '-'} t={A.dS.avgLoss < 0 ? 'neg' : ''} />
+              
               <Row k="Expectancy ratio" v={A.expRatio !== null ? A.expRatio.toFixed(2) : INF} />
             </Card>
             <Card className="px-5 py-3">
@@ -1926,18 +1928,18 @@ export const ReportBody = ({ A, strats }) => {
               <h3 className="text-[12px] font-semibold uppercase tracking-wider text-slate-600 mb-1">Risk</h3>
               <Row k="Max drawdown" v={inr(A.maxDd)} t={tone(A.maxDd)} />
               <Row k="Max drawdown % of capital" v={A.capital ? pct((100 * A.maxDd) / A.capital) : '-'} />
-              <Row k="Longest drawdown" v={A.ddMin !== null ? A.ddMin + ' min' : '-'} />
+              <Row k="Longest drawdown" v={A.ddDays + ' day(s)'} />
               <Row k="Recovery factor (net / max DD)" v={A.recovery !== null ? A.recovery.toFixed(2) : '-'} />
               <Row k="MDD edge score" v={A.edge + ' / 100 (' + A.edgeGrade + ')'} />
-              <Row k="Risk : reward (trades)" v={A.tS.avgLoss ? '1 : ' + (A.tS.avgWin / Math.abs(A.tS.avgLoss)).toFixed(2) : '-'} />
-              <Row k="Profit factor (trades)" v={A.tS.pf !== null ? A.tS.pf.toFixed(2) : INF} />
+              <Row k="Risk : reward (days)" v={A.dS.avgLoss ? '1 : ' + (A.dS.avgWin / Math.abs(A.dS.avgLoss)).toFixed(2) : '-'} />
+              <Row k="Profit factor (days)" v={A.dS.pf !== null ? A.dS.pf.toFixed(2) : INF} />
               <Row k="Sharpe (daily, annualised)" v={A.sharpe !== null ? A.sharpe.toFixed(2) : '-'} />
               <Row k="Sortino" v={A.sortino !== null ? A.sortino.toFixed(2) : '-'} />
               <Row k="DD vs sum of individual" v={A.ddBenefit !== null ? (A.ddBenefit >= 0 ? pct(A.ddBenefit, 0) + ' lower' : pct(-A.ddBenefit, 0) + ' higher') : '-'} t={A.ddBenefit > 0 ? 'pos' : ''} />
               <Row k="Avg strategy correlation" v={A.strats.length > 1 ? A.avgCorr.toFixed(2) : '-'} />
             </Card>
           </div>
-          <p className="text-[11px] text-slate-400">MDD Edge Score (0-100) = 30% recovery factor (net / max drawdown, 5x = full marks) + 25% profit factor (3.0 = full marks) + 20% day win rate + 15% expectancy ratio + 10% Sharpe (4 = full marks). Higher is better. Sample size: {A.nTrades} trades over {A.nDays} trading day(s).{A.nDays < 60 ? ' Small sample, so the score can swing a lot. 60+ trading days gives a more reliable score.' : ''}</p>
+          <p className="text-[11px] text-slate-400">MDD Edge Score (0-100) = 30% recovery factor (net / max drawdown, 5x = full marks) + 25% profit factor (3.0 = full marks) + 20% day win rate + 15% expectancy ratio + 10% Sharpe (4 = full marks). Higher is better. Every input is on day basis. Sample size: {A.nDays} trading day(s) ({A.nTrades} trades taken).{A.nDays < 60 ? ' Small sample, so the score can swing a lot. 60+ trading days gives a more reliable score.' : ''}</p>
         </>
       ) : null}
 
