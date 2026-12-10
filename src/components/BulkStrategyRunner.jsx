@@ -723,7 +723,16 @@ export default function BulkStrategyRunner({ user, isSubscribed, userCredits }) 
   };
   const mlApply = (mode) => {
     if (running) { flash('err', 'A run is in progress. Wait or press Stop first.'); return; }
-    const texts = ml.list.filter((s, i) => ml.sel.has(mlKey(s, i))).map(mlPrompt).filter(Boolean);
+    let texts = ml.list.filter((s, i) => ml.sel.has(mlKey(s, i))).map(mlPrompt).filter(Boolean);
+    /* PATCH_MLSORT_V1: picked strategies are loaded in ENTRY-TIME order (earliest first) */
+    {
+      const tmin = (s) => { let best = 9999; const re = /(\d{1,2}):(\d{2})/g; let m; while ((m = re.exec(String(s || ''))) !== null) { const v = Number(m[1]) * 60 + Number(m[2]); if (v < best) best = v; } return best; };
+      const tfirst = (s) => { const m = /(\d{1,2}):(\d{2})/.exec(String(s || '')); return m ? Number(m[1]) * 60 + Number(m[2]) : 9999; };
+      const tentry = (s) => { const m = /entry[^\n\d]{0,40}(\d{1,2}):(\d{2})/i.exec(String(s || '')); return m ? Number(m[1]) * 60 + Number(m[2]) : 9999; };
+      const kd = texts.map((tx, k) => { const b0 = parseStrategies(tx)[0]; let t = tmin(b0 && b0.entry); if (t === 9999) t = tentry(tx); if (t === 9999) t = tfirst(tx); return { tx, k, t }; });
+      kd.sort((a, b) => (a.t - b.t) || (a.k - b.k));
+      texts = kd.map((x) => x.tx);
+    }
     if (!texts.length) { flash('err', 'Tick at least one strategy that has a saved prompt.'); return; }
     if (mode === 'replace' && parsed.length > 0 && !window.confirm('Replace the ' + parsed.length + ' strategies in Bulk Check with the ' + texts.length + ' selected ones?')) return;
     const keep = mode === 'add' ? parsed : [];
