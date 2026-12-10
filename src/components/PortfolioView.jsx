@@ -2381,7 +2381,7 @@ const PortfolioView = ({ user, result, onUsePrompt }) => {
 
   // [bulk v6] send strategies of a folder to Bulk Check, and delete the ticked ones of one folder
   const sendToBulk = (list, label) => {
-    const items = list.filter((r) => String(r.strategyText || '').trim()).map((r) => ({ text: String(r.strategyText).trim(), name: r.name || '' }));
+    const items = list.filter((r) => String(r.strategyText || '').trim()).map((r) => ({ text: String(r.strategyText).trim(), name: r.name || '', at: (r.savedAt && r.savedAt.seconds) || 0 })); /* BULKSAVE_V1 */
     if (!items.length) { setErr('None of these strategies has a saved prompt, so nothing can go to Bulk Check.'); return; }
     window.dispatchEvent(new CustomEvent('algosay-bulk-load', { detail: { items, label, skipped: list.length - items.length } }));
     setMenu('');

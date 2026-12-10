@@ -286,10 +286,11 @@ async function saveToPortfolio(uid, s, data, folderId) {
 }
 
 /* PATCH_SAVEPF_V1: save one finished backtest (kept in memory) into the Portfolio */
-async function saveCurToPortfolio(uid, no, k, folderId) {
+async function saveCurToPortfolio(uid, no, k, folderId, copyName) { /* BULKSAVE_V1 */
   const cur = k.cur;
   const sm = cur.summary;
-  const docId = 'run_' + (sm.recordId || 'x') + '_' + fpHash([sm.ticker, sm.start, sm.end, sm.tradesCount, Math.round(sm.totalPnl), sm.strategyText].join('|')) + (folderId ? '_f' + folderId : '');
+  const cpTag = (copyName || '').trim() ? '_n' + fpHash((copyName || '').trim()) : '';
+  const docId = 'run_' + (sm.recordId || 'x') + '_' + fpHash([sm.ticker, sm.start, sm.end, sm.tradesCount, Math.round(sm.totalPnl), sm.strategyText].join('|')) + (folderId ? '_f' + folderId : '') + cpTag;
   const packed = await gzip(JSON.stringify(cur.payload));
   const chunks = [];
   for (let i = 0; i < packed.length; i += PORTFOLIO_CHUNK) chunks.push(packed.slice(i, i + PORTFOLIO_CHUNK));
@@ -298,7 +299,7 @@ async function saveCurToPortfolio(uid, no, k, folderId) {
   const rest = { ...sm };
   delete rest.defaultName;
   const batch = writeBatch(db);
-  batch.set(doc(db, ...base), { ...rest, name: ('#' + no + ' ' + k.name).slice(0, 80), folder: folderId || '', version: 2, chunks: chunks.length, savedAt: serverTimestamp() });
+  batch.set(doc(db, ...base), { ...rest, name: ((copyName || '').trim() ? (copyName || '').trim() : '#' + no + ' ' + k.name).slice(0, 80), folder: folderId || '', version: 2, chunks: chunks.length, savedAt: serverTimestamp() });
   chunks.forEach((c, i) => batch.set(doc(db, ...base, 'parts', String(i).padStart(3, '0')), { i, data: c }));
   await batch.commit();
 }
@@ -626,7 +627,11 @@ export default function BulkStrategyRunner({ user, isSubscribed, userCredits }) 
     if (!items.length) return;
     if (running) { setOpen(true); flash('err', 'A run is in progress. Wait or press Stop, then send again.'); return; }
     if (parsed.length > 0 && !window.confirm('Bulk Check already has ' + parsed.length + ' strategies. Replace them with ' + items.length + ' from "' + (d.label || 'Portfolio') + '"?')) return;
-    const list = items.slice(0, MAX_STRATEGIES).map((it, i) => {
+    const tmin = (s) => { let best = 9999; const re = /(\d{1,2}):(\d{2})/g; let m; while ((m = re.exec(String(s || ''))) !== null) { const v = Number(m[1]) * 60 + Number(m[2]); if (v < best) best = v; } return best; };
+    const tfirst = (s) => { const m = /(\d{1,2}):(\d{2})/.exec(String(s || '')); return m ? Number(m[1]) * 60 + Number(m[2]) : 9999; };
+    const keyed = items.map((it, k) => { const t0 = String(it.text || '').trim(); const b0 = parseStrategies(t0)[0]; let t = tmin(b0 && b0.entry); if (t === 9999) t = tfirst(t0); return { it, k, t }; });
+    keyed.sort((a, b) => (a.t - b.t) || ((a.it.at || 0) - (b.it.at || 0)) || (a.k - b.k));
+    const list = keyed.map((x) => x.it).slice(0, MAX_STRATEGIES).map((it, i) => {
       const txt = String(it.text || '').trim();
       const base = parseStrategies(txt)[0] || { entry: '', exit: '', mtmSL: 0, mtmTP: 0, slip: null, legs: [], warn: [], name: '' };
       const per = extractPeriod(txt) || {};
@@ -1016,7 +1021,7 @@ export default function BulkStrategyRunner({ user, isSubscribed, userCredits }) 
     return r.status === 'done' && !r.noTrades && !!keepRef.current[s.no] && r.res && typeof r.res.pnl === 'number';
   }), [parsed, rows]);
   const svTargetId = sv.folder === '__new__' ? ((folders.find((f) => String(f.name).toLowerCase() === (sv.newName || '').trim().toLowerCase()) || {}).id ?? null) : (sv.folder || '');
-  const svAvail = useMemo(() => saveable.filter((s) => svTargetId === null || !(((rows[s.no] || {}).savedIn) || []).includes(svTargetId)), [saveable, rows, svTargetId]);
+  const svAvail = useMemo(() => saveable.filter((s) => (sv.copyName || '').trim() !== '' || svTargetId === null || !(((rows[s.no] || {}).savedIn) || []).includes(svTargetId)), [saveable, rows, svTargetId, sv.copyName]);
   const svList = useMemo(() => {
     let l = svAvail;
     if (sv.src === 'selected') l = l.filter((s) => sel.has(s.no));
@@ -1048,7 +1053,7 @@ export default function BulkStrategyRunner({ user, isSubscribed, userCredits }) 
   };
   const svReview = () => {
     if (!uid) { setSv((p) => ({ ...p, err: 'Please log in to save to your Portfolio.' })); return; }
-    if (!svList.length) { setSv((p) => ({ ...p, err: (svAvail.length === 0 && saveable.length > 0) ? 'All of these are already saved in this folder. Pick another folder.' : 'No strategy matches this choice.' })); return; }
+    if (!svList.length) { setSv((p) => ({ ...p, err: (svAvail.length === 0 && saveable.length > 0) ? 'All of these are already saved in this folder. Pick another folder, or type a name in "Save as new name" to save a copy.' : 'No strategy matches this choice.' })); return; }
     if (sv.folder === '__new__' && !(sv.newName || '').trim()) { setSv((p) => ({ ...p, err: 'Type a name for the new folder.' })); return; }
     if (svRoom !== null && svList.length > svRoom) { setSv((p) => ({ ...p, err: 'Your Portfolio has space for only ' + Math.max(0, svRoom) + ' more (limit ' + PORTFOLIO_MAX + '). Choose fewer strategies or delete old ones.' })); return; }
     setSv((p) => ({ ...p, step: 'confirm', err: '' }));
@@ -1080,8 +1085,8 @@ export default function BulkStrategyRunner({ user, isSubscribed, userCredits }) 
     for (const s of list) {
       if (svRef.current.cancel) break;
       try {
-        await saveCurToPortfolio(uid, s.no, keepRef.current[s.no], fid);
-        markSaved(s.no, fid);
+        await saveCurToPortfolio(uid, s.no, keepRef.current[s.no], fid, (sv.copyName || '').trim() ? (list.length === 1 ? (sv.copyName || '').trim() : (sv.copyName || '').trim() + ' #' + s.no) : '');
+        if (!(sv.copyName || '').trim()) markSaved(s.no, fid); else setRow(s.no, { saved: true, saveErr: '' });
         ok += 1;
       } catch (e) {
         const m = (e && e.message) || 'save failed';
@@ -1690,7 +1695,10 @@ export default function BulkStrategyRunner({ user, isSubscribed, userCredits }) 
                       </div>
 
                       <div>
-                        <Lbl>2. Save into which folder?</Lbl>
+                        <Lbl>Save as new name (optional)</Lbl>
+              <input value={sv.copyName || ''} maxLength={60} onChange={(e) => setSv((p) => ({ ...p, copyName: e.target.value, err: '' }))} placeholder="Blank = normal save. Type a name to save a separate copy" className={fieldCls + ' w-full'} />
+              <div className="mb-3 mt-1 text-[11px] text-slate-500">{(sv.copyName || '').trim() ? 'Saved as a NEW copy with this name (one strategy = this exact name, many = name + #no). Already saved ones are allowed.' : 'Blank: the same result saved again in the same folder just replaces itself.'}</div>
+              <Lbl>2. Save into which folder?</Lbl>
                         <select value={sv.folder} onChange={(e) => setSv((p) => ({ ...p, folder: e.target.value, err: '' }))} className={fieldCls + ' w-full'}>
                           <option value="">Unfiled (no folder)</option>
                           {folders.map((f) => <option key={f.id} value={f.id}>{f.name}</option>)}
