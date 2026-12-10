@@ -619,6 +619,7 @@ export default function BulkStrategyRunner({ user, isSubscribed, userCredits }) 
   const [saveAsk, setSaveAsk] = useState(false); /* [MULTIDEL_BULKLIB_V1] save as: single strategies or portfolio */
   const [bulkFolder, setBulkFolder] = useState(''); /* [BULKFOLDER_V2] */
   const [bulkFolders, setBulkFolders] = useState([]);
+  const [mlFolder, setMlFolder] = useState(null); /* [BULKPICK_FOLDERS_V4] open folder in the picker */
   const openSaveAsk = () => {
     setBulkFolder('Bulk ' + new Date().toISOString().slice(0, 10) + ' (' + parsed.length + ')');
     setSaveAsk(true);
@@ -712,6 +713,7 @@ export default function BulkStrategyRunner({ user, isSubscribed, userCredits }) 
   const mlKey = (s, i) => String(s && s.id !== undefined && s.id !== null ? s.id : 'i' + i);
   const mlOpen = async (tab) => {
     setMl({ open: true, tab, loading: tab !== 'default', list: tab === 'default' ? DEFAULT_STRATEGIES : [], sel: new Set(), err: '' });
+    setMlFolder(null);
     if (tab === 'default') return;
     if (!uid) { setMl((p) => ({ ...p, loading: false, err: 'Please log in to see My strategies.' })); return; }
     try {
@@ -1817,18 +1819,49 @@ export default function BulkStrategyRunner({ user, isSubscribed, userCredits }) 
                   <button type="button" onClick={() => setMl((p) => ({ ...p, open: false }))} aria-label="Close" className="ml-auto cursor-pointer rounded-lg border border-slate-300 px-2.5 py-1 text-[12px] font-semibold text-slate-600 hover:bg-slate-100">Close</button>
                 </div>
                 <div className="flex-1 space-y-1.5 overflow-y-auto p-3">
-                  {ml.tab === 'bulk' && !ml.loading && ml.list.length ? (
-                    <div className="flex flex-wrap items-center gap-1.5 pb-1">
-                      <span className="text-[11px] font-semibold text-slate-500">Folders (click to tick all):</span>
-                      {Array.from(new Set(ml.list.map((s) => s.folder || 'Unfiled'))).map((fn) => (
-                        <button key={fn} type="button" onClick={() => setMl((p) => { const n = new Set(p.sel); p.list.forEach((s, i) => { if ((s.folder || 'Unfiled') === fn) n.add(mlKey(s, i)); }); return { ...p, sel: n }; })} className={btnCls + ' !py-0.5'}>{fn} ({ml.list.filter((s) => (s.folder || 'Unfiled') === fn).length})</button>
-                      ))}
-                    </div>
-                  ) : null}
+                  {ml.tab === 'bulk' && !ml.loading && ml.list.length ? (() => { /* [BULKPICK_FOLDERS_V4] folder view in the picker */
+                    const fOf = (s) => (s && s.folder) || 'Unfiled';
+                    const keysIn = (fn) => ml.list.map((s, i) => (fOf(s) === fn ? mlKey(s, i) : null)).filter(Boolean);
+                    const tickFolder = (fn, on) => setMl((p) => { const n = new Set(p.sel); keysIn(fn).forEach((k) => { if (on) n.add(k); else n.delete(k); }); return { ...p, sel: n }; });
+                    const icon = (sz) => <svg width={sz} height={sz} viewBox="0 0 24 24" fill="#FBBF24" stroke="#D97706" strokeWidth="1.2"><path d="M3 6a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" /></svg>;
+                    if (mlFolder === null) {
+                      const m = {};
+                      ml.list.forEach((s, i) => { const k = fOf(s); const o = m[k] || (m[k] = { name: k, n: 0, on: 0, at: 0 }); o.n += 1; if (ml.sel.has(mlKey(s, i))) o.on += 1; o.at = Math.max(o.at, (s.createdAt && s.createdAt.seconds) || 0); });
+                      const fl = Object.values(m).sort((a, b) => (a.name === 'Unfiled' ? 1 : b.name === 'Unfiled' ? -1 : b.at - a.at));
+                      return (
+                        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                          {fl.map((f) => (
+                            <div key={f.name} className={'flex items-center gap-2.5 rounded-lg border px-3 py-2.5 transition-colors ' + (f.on ? 'border-indigo-300 bg-indigo-50/60' : 'border-slate-200 bg-white hover:border-indigo-300 hover:bg-slate-50')}>
+                              <input type="checkbox" title="Tick every strategy in this folder" className="h-4 w-4 cursor-pointer" checked={f.on === f.n} ref={(el) => { if (el) el.indeterminate = f.on > 0 && f.on < f.n; }} onChange={() => tickFolder(f.name, f.on !== f.n)} />
+                              <button type="button" onClick={() => setMlFolder(f.name)} className="flex min-w-0 flex-1 cursor-pointer items-center gap-2.5 text-left">
+                                {icon(26)}
+                                <div className="min-w-0 flex-1">
+                                  <div className="truncate text-[12.5px] font-semibold text-slate-800">{f.name}</div>
+                                  <div className="text-[11px] text-slate-500">{f.n} strateg{f.n === 1 ? 'y' : 'ies'}{f.on ? ' | ' + f.on + ' ticked' : ''}{f.at ? ' | ' + new Date(f.at * 1000).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }) : ''}</div>
+                                </div>
+                                <span className="text-[18px] leading-none text-slate-400">&rsaquo;</span>
+                              </button>
+                            </div>
+                          ))}
+                        </div>
+                      );
+                    }
+                    const ks = keysIn(mlFolder);
+                    const allOn = ks.length > 0 && ks.every((k) => ml.sel.has(k));
+                    return (
+                      <div className="sticky top-0 z-10 -mx-3 -mt-3 mb-1 flex flex-wrap items-center gap-2 border-b border-slate-200 bg-white px-3 py-2">
+                        <button type="button" onClick={() => setMlFolder(null)} className={btnCls + ' !py-1'}>&larr; All folders</button>
+                        {icon(20)}
+                        <span className="text-[13px] font-semibold text-slate-800">{mlFolder}</span>
+                        <span className="text-[11px] text-slate-500">{ks.length} strateg{ks.length === 1 ? 'y' : 'ies'}</span>
+                        <label className="ml-auto flex cursor-pointer items-center gap-1.5 text-[12px] font-semibold text-slate-700"><input type="checkbox" checked={allOn} onChange={() => tickFolder(mlFolder, !allOn)} />Select all in folder</label>
+                      </div>
+                    );
+                  })() : null}
                   {ml.loading ? <div className="py-8 text-center text-[12px] text-slate-500">Loading...</div> : null}
                   {ml.err ? <div className="rounded-lg border border-rose-200 bg-rose-50 p-2 text-[12px] text-rose-700">{ml.err}</div> : null}
                   {!ml.loading && !ml.err && !ml.list.length ? <div className="py-8 text-center text-[12px] text-slate-400">Nothing here yet.</div> : null}
-                  {ml.list.map((s, i) => {
+                  {ml.list.map((s, i) => { if (ml.tab === 'bulk' && (mlFolder === null || ((s && s.folder) || 'Unfiled') !== mlFolder)) return null;
                     const k = mlKey(s, i);
                     const pr = mlPrompt(s);
                     return (
