@@ -96,6 +96,8 @@ const parseMtm = (dm) => {
     const key = String(day).slice(0, 10);
     const v = dm[day];
     const s = v && (v.series || v.Series || v);
+    const _hlMap = (arr) => new Map((Array.isArray(arr) ? arr : []).filter((p) => Array.isArray(p)).map((p) => [hhmm(p[0]), Number(p[1])])); // [INTRABAR_SERIES_V1]
+    const loM = _hlMap(v && v.series_lo); const hiM = _hlMap(v && v.series_hi);
     if (!s) return;
     const rows = [];
     if (Array.isArray(s)) {
@@ -107,7 +109,11 @@ const parseMtm = (dm) => {
           tm = hhmm(p.time || p.Time || p.t || p.minute || p.Minute);
           val = p.mtm !== undefined ? p.mtm : p.MTM !== undefined ? p.MTM : p.mtm_value !== undefined ? p.mtm_value : p.pnl;
         }
-        if (tm && val !== null && val !== undefined && isFinite(Number(val))) rows.push([tm, Math.round(Number(val))]);
+        if (tm && val !== null && val !== undefined && isFinite(Number(val))) {
+          const r0 = Math.round(Number(val));
+          if (loM.has(tm) && hiM.has(tm) && isFinite(loM.get(tm)) && isFinite(hiM.get(tm))) rows.push([tm, r0, Math.round(loM.get(tm)), Math.round(hiM.get(tm))]); // [INTRABAR_SERIES_V1]
+          else rows.push([tm, r0]);
+        }
       });
     } else if (typeof s === 'object') {
       const times = s.time || s.times || s.Time || s.t;
@@ -280,11 +286,16 @@ const combineSeries = (list) => {
   const tset = new Set();
   list.forEach((p) => p.ser.forEach((x) => tset.add(x[0])));
   const times = Array.from(tset).sort();
-  const lines = list.map((p) => {
-    const map = new Map(p.ser.map((x) => [x[0], x[1]]));
-    let last = 0;
-    const v = times.map((tm) => { if (map.has(tm)) last = map.get(tm); return last; });
-    return { si: p.si, v };
+  const lines = list.map((p) => { // [INTRABAR_SERIES_V1]
+    const map = new Map(p.ser.map((x) => [x[0], x]));
+    const hasHL = p.ser.some((x) => typeof x[2] === 'number' && typeof x[3] === 'number');
+    let last = 0; let lLo = 0; let lHi = 0;
+    const v = []; const lo = []; const hi = [];
+    times.forEach((tm) => {
+      if (map.has(tm)) { const r = map.get(tm); last = r[1]; lLo = typeof r[2] === 'number' ? r[2] : r[1]; lHi = typeof r[3] === 'number' ? r[3] : r[1]; }
+      v.push(last); lo.push(lLo); hi.push(lHi);
+    });
+    return hasHL ? { si: p.si, v, lo, hi } : { si: p.si, v };
   });
   const total = times.map((_, i) => lines.reduce((a, l) => a + l.v[i], 0));
   return { times, lines, total };
@@ -613,6 +624,7 @@ export const simulateStrategy = (A, si, sl, tp) => {
   let cum = 0; let peak = 0; let dd = 0;
   let slDays = 0; let tpDays = 0; let simDays = 0;
   const rows = [];
+  let usedHL = false; // [INTRABAR_SERIES_V1]
   A.days.forEach((r) => {
     const trs = tbd[r.date] || [];
     if (!trs.length) return;
@@ -627,11 +639,16 @@ export const simulateStrategy = (A, si, sl, tp) => {
       let idx = -1;
       if (active) {
         sim = true;
+        const _lo = ln.lo && ln.lo.length === v.length ? ln.lo : null; // [INTRABAR_SERIES_V1] engine-style worst / best MTM
+        const _hi = ln.hi && ln.hi.length === v.length ? ln.hi : null;
+        if (_lo && _hi) usedHL = true;
         for (let i = 0; i < v.length; i++) {
           const x = v[i];
           if (typeof x !== 'number' || !isFinite(x)) continue;
-          if (slv && x <= -slv) { idx = i; hit = 'SL'; break; }
-          if (tpv && x >= tpv) { idx = i; hit = 'TP'; break; }
+          const xl = _lo && typeof _lo[i] === 'number' ? _lo[i] : x;
+          const xh = _hi && typeof _hi[i] === 'number' ? _hi[i] : x;
+          if (slv && xl <= -slv) { idx = i; hit = 'SL'; break; }
+          if (tpv && xh >= tpv) { idx = i; hit = 'TP'; break; }
         }
       }
       const end = idx >= 0 ? idx : v.length - 1;
@@ -657,7 +674,7 @@ export const simulateStrategy = (A, si, sl, tp) => {
     if (cum - peak < dd) dd = cum - peak;
     rows.push({ date: r.date, orig: origNet, net, delta: net - origNet, hit, at, sim, chg, trades, origTrades: trs.length, mtmAt: xm, cum });
   });
-  return { active, slv, tpv, rows, net: cum, maxDd: dd, slDays, tpDays, simDays, days: rows.length };
+  return { active, slv, tpv, rows, net: cum, maxDd: dd, slDays, tpDays, simDays, days: rows.length, intrabar: usedHL }; // [INTRABAR_SERIES_V1]
 };
 
 // RULES_FIX_V2: strategy exits after the overall exit are dropped; gross MTM + charges exposed per day
@@ -686,11 +703,15 @@ export const simulateRules = (A, rules, osl, otp) => {
         const rl = rules[si];
         const sl = Number(rl.sl) || 0; const tp = Number(rl.tp) || 0;
         let e = -1; let why = '';
+        const _lo = ln.lo && ln.lo.length === n ? ln.lo : null; // [INTRABAR_SERIES_V1]
+        const _hi = ln.hi && ln.hi.length === n ? ln.hi : null;
         for (let i = 0; i < n; i++) {
           const x = ln.v[i];
           if (typeof x !== 'number' || !isFinite(x)) continue;
-          if (sl && x <= -sl) { e = i; why = 'SL'; break; }
-          if (tp && x >= tp) { e = i; why = 'TP'; break; }
+          const xl = _lo && typeof _lo[i] === 'number' ? _lo[i] : x;
+          const xh = _hi && typeof _hi[i] === 'number' ? _hi[i] : x;
+          if (sl && xl <= -sl) { e = i; why = 'SL'; break; }
+          if (tp && xh >= tp) { e = i; why = 'TP'; break; }
         }
         if (e < 0) return;
         const fz = why === 'SL' ? -sl : tp;
@@ -752,8 +773,9 @@ export const sweepStrategy = (A, si, gStart, gStep) => {
     if (!ln || !ln.v || !ln.v.length) return;
     const vv = ln.v.filter((x) => typeof x === 'number' && isFinite(x));
     if (!vv.length) return;
-    lows.push(Math.min.apply(null, vv));
-    highs.push(Math.max.apply(null, vv));
+    const _okn = (x) => typeof x === 'number' && isFinite(x); // [INTRABAR_SERIES_V1]
+    lows.push(Math.min.apply(null, vv.concat(ln.lo ? ln.lo.filter(_okn) : [])));
+    highs.push(Math.max.apply(null, vv.concat(ln.hi ? ln.hi.filter(_okn) : [])));
   });
   if (!lows.length) return null;
   const bs = Math.abs(Math.min(0, Math.min.apply(null, lows)));
@@ -1323,7 +1345,7 @@ const StrategySweep = ({ A, gStart, gStep, rules, setRules }) => { // STRAT_SIM_
       <Title right={have.length ? <button type="button" onClick={sumCsv} className="px-3 py-1.5 text-[12px] font-semibold rounded-lg bg-white border border-slate-300 text-slate-700 hover:bg-slate-100 cursor-pointer">Download CSV</button> : null}>Individual Strategy: SL / Target</Title>
       <div className="px-5 pb-4 space-y-4">
         <p className="text-[11px] text-slate-500 leading-relaxed">
-          Each strategy is replayed on its own minute MTM. When its own SL or target is touched, only that strategy exits for the day and its later trades are skipped. Only days where the whole portfolio has minute MTM are simulated.
+          Each strategy is replayed on its own minute MTM. When its own SL or target is touched, only that strategy exits for the day and its later trades are skipped. Only days where the whole portfolio has minute MTM are simulated. SL / target are checked on the intrabar High/Low worst / best MTM (same rule as the engine) when the saved run has it; runs saved earlier use the minute close only, so re-run and re-save them.
         </p>
         <details className="rounded-lg border border-slate-200"><summary className="cursor-pointer px-3 py-2 text-[12px] font-semibold text-slate-700">All strategies summary (open to see every strategy)</summary>
         <div className="overflow-auto max-h-[360px]">
