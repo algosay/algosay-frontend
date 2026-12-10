@@ -2766,7 +2766,7 @@ const PortfolioView = ({ user, result, onUsePrompt }) => {
 
   return (
     <>
-      <button type="button" onClick={() => setOpen(true)} className="fixed bottom-6 right-6 z-[90] flex items-center gap-2 px-5 py-3 rounded-full text-white text-[13px] font-semibold shadow-[0_8px_24px_rgba(15,27,45,0.35)] hover:scale-[1.03] active:scale-[0.98] transition cursor-pointer" style={{ background: NAVY }}>
+      <button type="button" onClick={() => setOpen(true)} className="fixed bottom-4 right-4 z-[90] flex items-center gap-2 px-5 py-3 rounded-full text-white text-[13px] font-semibold shadow-[0_8px_24px_rgba(15,27,45,0.35)] hover:scale-[1.03] active:scale-[0.98] transition cursor-pointer" style={{ background: NAVY }}>
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><path d="M3 3v18h18" /><path d="M7 15l4-4 3 3 5-6" /></svg>
         My Portfolio
         {current && !upToDate ? <span className="w-2 h-2 rounded-full bg-emerald-400" title="Latest backtest is ready to save" /> : null}

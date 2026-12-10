@@ -1375,7 +1375,7 @@ export default function BulkStrategyRunner({ user, isSubscribed, userCredits }) 
       <button
         type="button"
         onClick={() => { setOpen(true); setFull(true); }}
-        className="fixed bottom-[84px] right-6 z-[89] flex cursor-pointer items-center gap-2 rounded-full border border-slate-300 bg-white px-4 py-2.5 text-[13px] font-semibold shadow-[0_8px_24px_rgba(15,27,45,0.25)] transition hover:scale-[1.03] active:scale-[0.98]"
+        className="fixed bottom-[68px] right-4 sm:bottom-4 sm:right-[200px] z-[89] flex cursor-pointer items-center gap-2 rounded-full border border-slate-300 bg-white px-4 py-2.5 text-[13px] font-semibold shadow-[0_8px_24px_rgba(15,27,45,0.25)] transition hover:scale-[1.03] active:scale-[0.98]"
         style={{ color: NAVY }}
         title="Run many strategies at once"
       >

@@ -4,7 +4,7 @@ import EquityReplay, { periodOf } from './EquityReplay';
 
 // [replay_studio v8] [replay_studio v7] full-screen white studio. Opens on Day replay. Equity replay starts only when the user presses Play on its tab. [no_autoflow v1]
 // If this button overlaps another button, change the position classes here:
-const BTN_POS = 'fixed bottom-5 left-5 z-[900]';
+const BTN_POS = 'fixed bottom-4 left-4 z-[900]';
 
 // finds the trade ledger inside the backtest result (any key with "ledger" or "trade" that is an array of objects)
 const findLedger = (r) => {

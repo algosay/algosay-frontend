@@ -1,3 +1,4 @@
+import { useRef as __dockUseRef, useEffect as __dockUseEffect } from 'react'; // PATCH_DOCK_V1
 import React, { useState } from 'react';
 import { BrowserRouter as Router, Routes, Route } from 'react-router-dom';
 import Header from './components/Header';
@@ -318,7 +319,7 @@ const ProtectedDashboard = ({ logic }) => {
                     </div>
                   </div>
                 )}
-                {logic.error && <div className="bg-[#FDECEC] text-[#B42F2F] p-3 rounded-lg border border-[#F5C2C2] mb-4 text-[13px] font-semibold">{logic.error}</div>}
+                <ErrorBanner msg={logic.error} />
 
                 <ResultsDashboard 
                   result={logic.result} 
@@ -336,6 +337,22 @@ const ProtectedDashboard = ({ logic }) => {
   );
 };
 
+function ErrorBanner({ msg }) {
+  const ref = __dockUseRef(null);
+  __dockUseEffect(() => {
+    if (msg && ref.current) {
+      try { ref.current.scrollIntoView({ behavior: 'smooth', block: 'center' }); } catch (e) { /* ignore */ }
+    }
+  }, [msg]);
+  if (!msg) return null;
+  return (
+    <div ref={ref} role="alert" className="mb-4 flex items-start gap-3 rounded-lg border-2 border-[#E57373] bg-[#FDECEC] p-3 text-[13px] font-semibold text-[#B42F2F] shadow-md">
+      <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[#B42F2F] text-[12px] font-bold text-white">!</span>
+      <span className="flex-1 break-words">{msg}</span>
+    </div>
+  );
+}
+
 function App() {
   const logic = useAppLogic();
 
@@ -344,7 +361,7 @@ function App() {
       <div className={`min-h-screen font-ui selection:bg-blue-500/30 relative flex flex-col justify-between ${LIGHT_PAGE ? 'bg-[#E9ECF1] text-[#121A2B]' : 'bg-[#121212] text-gray-300'}`}>
         
         {/* Main Content Area */}
-        <div className="flex-grow">
+        <div className="flex-grow pb-36 sm:pb-24">
           {/* 🚦 ROUTING SYSTEM 🚦 */}
           <Routes>
             
