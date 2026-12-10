@@ -1,6 +1,7 @@
 // [bulk_runner v3] Bulk strategy checker. Every strategy is read by the SAME AI parser and run with the SAME payload logic as the normal screen (see bulkPipeline.js).
 import React, { useState, useRef, useMemo, useEffect } from 'react';
-import { deductUserCredit } from '../firebase';
+import { deductUserCredit, saveUserStrategy, getUserStrategies } from '../firebase';
+import { DEFAULT_STRATEGIES } from '../MyStrategiesModal'; /* PATCH_MYLIB_V1 */
 import { collection, doc, getDocs, getCountFromServer, writeBatch, serverTimestamp } from 'firebase/firestore';
 import { db } from '../firebase';
 import { buildRun, gzip, fpHash } from './PortfolioView';
@@ -613,6 +614,8 @@ export default function BulkStrategyRunner({ user, isSubscribed, userCredits }) 
 
   const [open, setOpen] = useState(false);
   const [full, setFull] = useState(false);
+  const [ml, setMl] = useState({ open: false, tab: 'my', loading: false, list: [], sel: new Set(), err: '' }); /* PATCH_MYLIB_V1 */
+  const [mySv, setMySv] = useState({ busy: false, msg: '' });
   const [text, setText] = useState('');
   const [parsed, setParsed] = useState([]);
   const [rows, setRows] = useState({});
@@ -694,6 +697,71 @@ export default function BulkStrategyRunner({ user, isSubscribed, userCredits }) 
     window.addEventListener('algosay-bulk-load', h);
     return () => window.removeEventListener('algosay-bulk-load', h);
   }, []);
+
+  /* PATCH_MYLIB_V1: pick strategies from My strategies / Default templates, and save the whole Bulk list into My strategies */
+  const mlName = (s) => (s && (s.name || (s.data && (s.data.name || s.data.strategyName)))) || 'Untitled strategy';
+  const mlPrompt = (s) => String((s && (s.prompt || (s.data && s.data.aiPrompt) || s.text)) || '').trim();
+  const mlKey = (s, i) => String(s && s.id !== undefined && s.id !== null ? s.id : 'i' + i);
+  const mlOpen = async (tab) => {
+    setMl({ open: true, tab, loading: tab === 'my', list: tab === 'default' ? DEFAULT_STRATEGIES : [], sel: new Set(), err: '' });
+    if (tab !== 'my') return;
+    if (!uid) { setMl((p) => ({ ...p, loading: false, err: 'Please log in to see My strategies.' })); return; }
+    try {
+      const arr = await getUserStrategies(uid);
+      setMl((p) => (p.tab === 'my' ? { ...p, loading: false, list: arr } : p));
+    } catch (e) { setMl((p) => ({ ...p, loading: false, err: (e && e.message) || 'Could not load My strategies' })); }
+  };
+  const mlApply = (mode) => {
+    if (running) { flash('err', 'A run is in progress. Wait or press Stop first.'); return; }
+    const texts = ml.list.filter((s, i) => ml.sel.has(mlKey(s, i))).map(mlPrompt).filter(Boolean);
+    if (!texts.length) { flash('err', 'Tick at least one strategy that has a saved prompt.'); return; }
+    if (mode === 'replace' && parsed.length > 0 && !window.confirm('Replace the ' + parsed.length + ' strategies in Bulk Check with the ' + texts.length + ' selected ones?')) return;
+    const keep = mode === 'add' ? parsed : [];
+    const maxNo = keep.reduce((m, q) => Math.max(m, q.no || 0), 0);
+    const mk = (txt, no) => {
+      const b0 = parseStrategies(txt)[0] || { entry: '', exit: '', mtmSL: 0, mtmTP: 0, slip: null, legs: [], warn: [], name: '' };
+      const per = extractPeriod(txt) || {};
+      return { ...b0, no, raw: txt, ticker: detectIndex(txt), pFrom: per.from || '', pTo: per.to || '' };
+    };
+    const added = texts.map((t, k) => mk(t, maxNo + k + 1));
+    const next = keep.concat(added).slice(0, MAX_STRATEGIES);
+    setParsed(next);
+    setText(next.map((q) => q.raw).join('\n\n'));
+    if (mode !== 'add') { setRows({}); setSel(new Set()); setDetailNo(null); }
+    setPage(0);
+    setMl((p) => ({ ...p, open: false }));
+    flash('ok', (mode === 'add' ? 'Added ' : 'Loaded ') + added.length + ' strateg' + (added.length === 1 ? 'y' : 'ies') + '. Total in the list: ' + next.length + '. Check the From / To dates in step 2, then press Run.');
+  };
+  const saveAllMy = async () => {
+    if (running || mySv.busy) return;
+    if (!uid) { flash('err', 'Please log in to save to My strategies.'); return; }
+    const list = parsed.filter((q) => String(q.raw || '').trim());
+    if (!list.length) { flash('err', 'There are no strategies in the list to save.'); return; }
+    if (!window.confirm('Save ' + list.length + ' strateg' + (list.length === 1 ? 'y' : 'ies') + ' from this list into My strategies?\nStrategies already saved with the same prompt are skipped.')) return;
+    setMySv({ busy: true, msg: '0 / ' + list.length });
+    let ok = 0; let fail = 0; let dup = 0;
+    try {
+      const have = new Set();
+      (await getUserStrategies(uid)).forEach((q) => { const p = mlPrompt(q); if (p) have.add(p); });
+      const todo = [];
+      list.forEach((q) => { const p = String(q.raw).trim(); if (have.has(p)) { dup += 1; return; } have.add(p); todo.push(q); });
+      for (let i = 0; i < todo.length; i += 10) {
+        const chunk = todo.slice(i, i + 10);
+        const rs = await Promise.all(chunk.map((q) => {
+          const nm = ((q.name && String(q.name).trim()) || ('Bulk ' + (q.ticker || '') + ' ' + (q.entry || '') + '-' + (q.exit || '') + ' #' + q.no)).slice(0, 60);
+          return saveUserStrategy(uid, nm, { aiPrompt: String(q.raw).trim(), aiExplanation: '', source: 'bulk_check' });
+        }));
+        rs.forEach((r) => { if (r && r.success) ok += 1; else fail += 1; });
+        setMySv({ busy: true, msg: (ok + fail + dup) + ' / ' + list.length });
+      }
+    } catch (e) {
+      flash('err', 'Save stopped: ' + ((e && e.message) || e));
+      setMySv({ busy: false, msg: '' });
+      return;
+    }
+    setMySv({ busy: false, msg: '' });
+    flash(fail ? 'err' : 'ok', ok + ' saved to My strategies' + (dup ? ', ' + dup + ' already there (skipped)' : '') + (fail ? ', ' + fail + ' failed' : '') + '. Open My strategies to see them.');
+  };
 
   // remember the run settings
   useEffect(() => {
@@ -1262,7 +1330,7 @@ export default function BulkStrategyRunner({ user, isSubscribed, userCredits }) 
     <>
       <button
         type="button"
-        onClick={() => setOpen(true)}
+        onClick={() => { setOpen(true); setFull(true); }}
         className="fixed bottom-[84px] right-6 z-[89] flex cursor-pointer items-center gap-2 rounded-full border border-slate-300 bg-white px-4 py-2.5 text-[13px] font-semibold shadow-[0_8px_24px_rgba(15,27,45,0.25)] transition hover:scale-[1.03] active:scale-[0.98]"
         style={{ color: NAVY }}
         title="Run many strategies at once"
@@ -1322,6 +1390,11 @@ export default function BulkStrategyRunner({ user, isSubscribed, userCredits }) 
               ) : null}
 
               <Section n="1" title="Load strategies" sub="Paste text or drop a file. One strategy per paragraph, blank line between strategies." right={<span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-[11px] font-semibold text-slate-600">{detected} block(s) detected</span>}>
+                <div className="mb-2 flex flex-wrap items-center gap-2">
+                  <button type="button" disabled={running} onClick={() => mlOpen('my')} className={btnCls}>My strategies</button>
+                  <button type="button" disabled={running} onClick={() => mlOpen('default')} className={btnCls}>Default templates</button>
+                  <button type="button" disabled={running || mySv.busy || !parsed.length} onClick={saveAllMy} className={btnCls}>{mySv.busy ? 'Saving ' + mySv.msg : 'Save all to My strategies (' + parsed.length + ')'}</button>
+                </div>
                 <div onDragOver={(e) => e.preventDefault()} onDrop={(e) => { e.preventDefault(); handleFiles(e.dataTransfer.files); }}>
                   <textarea
                     value={text}
@@ -1697,6 +1770,46 @@ export default function BulkStrategyRunner({ user, isSubscribed, userCredits }) 
             </div>
           </div>
 
+          {ml.open ? (
+            <div className="fixed inset-0 z-[10002] flex items-center justify-center bg-black/55 p-4" onClick={() => setMl((p) => ({ ...p, open: false }))}>
+              <div className="flex max-h-[88vh] w-full max-w-3xl flex-col overflow-hidden rounded-xl bg-white shadow-2xl" onClick={(e) => e.stopPropagation()}>
+                <div className="flex flex-wrap items-center gap-2 border-b border-slate-200 px-4 py-3">
+                  <div className="inline-flex overflow-hidden rounded-lg border border-slate-300 text-[12px]">
+                    {[['my', 'My strategies'], ['default', 'Default templates']].map((o) => (
+                      <button key={o[0]} type="button" onClick={() => mlOpen(o[0])} className={'cursor-pointer px-3 py-1.5 font-semibold ' + (ml.tab === o[0] ? 'bg-slate-800 text-white' : 'bg-white text-slate-600 hover:bg-slate-100')}>{o[1]}</button>
+                    ))}
+                  </div>
+                  <span className="text-[11px] text-slate-500">{ml.sel.size} selected of {ml.list.length}</span>
+                  <button type="button" onClick={() => setMl((p) => ({ ...p, open: false }))} aria-label="Close" className="ml-auto cursor-pointer rounded-lg border border-slate-300 px-2.5 py-1 text-[12px] font-semibold text-slate-600 hover:bg-slate-100">Close</button>
+                </div>
+                <div className="flex-1 space-y-1.5 overflow-y-auto p-3">
+                  {ml.loading ? <div className="py-8 text-center text-[12px] text-slate-500">Loading...</div> : null}
+                  {ml.err ? <div className="rounded-lg border border-rose-200 bg-rose-50 p-2 text-[12px] text-rose-700">{ml.err}</div> : null}
+                  {!ml.loading && !ml.err && !ml.list.length ? <div className="py-8 text-center text-[12px] text-slate-400">Nothing here yet.</div> : null}
+                  {ml.list.map((s, i) => {
+                    const k = mlKey(s, i);
+                    const pr = mlPrompt(s);
+                    return (
+                      <label key={k} className={'flex cursor-pointer items-start gap-2 rounded-lg border px-3 py-2 ' + (ml.sel.has(k) ? 'border-indigo-300 bg-indigo-50/60' : 'border-slate-200 hover:bg-slate-50')}>
+                        <input type="checkbox" className="mt-1" checked={ml.sel.has(k)} onChange={() => setMl((p) => { const n = new Set(p.sel); if (n.has(k)) n.delete(k); else n.add(k); return { ...p, sel: n }; })} />
+                        <div className="min-w-0 flex-1">
+                          <div className="truncate text-[12px] font-semibold text-slate-800">{mlName(s)}</div>
+                          <div className="line-clamp-2 text-[11px] text-slate-500">{pr ? pr.slice(0, 220) : 'No prompt saved for this strategy.'}</div>
+                        </div>
+                      </label>
+                    );
+                  })}
+                </div>
+                <div className="flex flex-wrap items-center gap-2 border-t border-slate-200 px-4 py-3">
+                  <button type="button" onClick={() => setMl((p) => ({ ...p, sel: new Set(p.list.map((s, i) => mlKey(s, i))) }))} className={btnCls}>Select all</button>
+                  <button type="button" onClick={() => setMl((p) => ({ ...p, sel: new Set() }))} className={btnCls}>Clear</button>
+                  <span className="ml-auto" />
+                  <button type="button" disabled={!ml.sel.size} onClick={() => mlApply('add')} className={btnCls}>Add to list</button>
+                  <button type="button" disabled={!ml.sel.size} onClick={() => mlApply('replace')} className="cursor-pointer rounded-lg bg-indigo-600 px-3 py-1.5 text-[12px] font-semibold text-white hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-40">Replace list</button>
+                </div>
+              </div>
+            </div>
+          ) : null}
           {sv.open ? (
             <div className="fixed inset-0 z-[10001] flex items-center justify-center bg-black/55 p-4" onClick={() => { if (sv.step !== 'saving') closeSave(); }}>
               <div className="flex max-h-[92vh] w-full max-w-2xl flex-col overflow-hidden rounded-xl bg-white shadow-2xl" onClick={(e) => e.stopPropagation()}>
