@@ -417,6 +417,62 @@ async function runOne(payload, onProgress, cancelRef, onResult) {
   }
 }
 
+/* BULK_FAST_UI_V1: one request for the whole list. Strategies the fast lane cannot do exactly come back as "engine" and run the normal way. */
+async function fastPass(list, cfg, cancelRef, setRow, onFinished) {
+  const all = { left: list.slice(), done: 0, note: '' };
+  try {
+    const sj = await (await fetch(API + '/bulk_fast_status', { cache: 'no-store' })).json();
+    if (!sj || !sj.available) return { ...all, note: 'Fast mode is not available on the server' + (sj && sj.reason ? ' (' + sj.reason + ')' : '') + '. Running normally.' };
+    list.forEach((s) => setRow(s.no, { status: 'running', pct: 0, stage: 'run', msg: 'Fast lane' }));
+    const body = JSON.stringify({ prompts: list.map((s) => ({ no: s.no, raw: s.raw })), fromDate: cfg.fromDate, toDate: cfg.toDate, dateMode: cfg.dateMode, slippage: cfg.slippage === '' ? 0 : Number(cfg.slippage) });
+    const start = await fetch(API + '/bulk_fast_async', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body });
+    if (!start.ok) throw new Error('could not start (' + start.status + ')');
+    const job = await start.json();
+    if (!job || !job.job_id) throw new Error('no job id');
+    const began = Date.now();
+    let failures = 0;
+    let st = null;
+    for (;;) {
+      if (cancelRef.current) throw new Error('Cancelled');
+      await sleep(1500);
+      if (Date.now() - began > 15 * 60 * 1000) throw new Error('timed out');
+      try {
+        const r = await fetch(API + '/run_strategy_progress/' + job.job_id, { cache: 'no-store' });
+        if (r.status === 404) throw new Error('job expired');
+        st = await r.json();
+        failures = 0;
+      } catch (e) {
+        if (String(e.message).indexOf('expired') >= 0) throw e;
+        failures += 1;
+        if (failures >= 10) throw new Error('lost connection');
+        continue;
+      }
+      if (st.status === 'done' || st.status === 'error') break;
+    }
+    if (st.status === 'error') throw new Error(st.error || 'failed');
+    const byNo = {};
+    ((st.result && st.result.results) || []).forEach((x) => { byNo[x.no] = x; });
+    const left = [];
+    let done = 0;
+    list.forEach((s) => {
+      const x = byNo[s.no];
+      if (x && x.status === 'done' && x.res) {
+        done += 1;
+        setRow(s.no, { status: 'done', pct: 100, msg: '', err: '', res: x.res, noTrades: !(x.res.trades > 0), fast: true, used: describeCfg(cfg) + ' | fast lane' });
+      } else {
+        setRow(s.no, { status: 'queued', pct: 0, msg: '' });
+        left.push(s);
+      }
+    });
+    if (onFinished) onFinished(done);
+    return { left, done, note: '' };
+  } catch (e) {
+    list.forEach((s) => setRow(s.no, { status: 'queued', pct: 0, msg: '' }));
+    if (e && e.message === 'Cancelled') return { ...all, note: '' };
+    return { ...all, note: 'Fast mode skipped (' + ((e && e.message) || e) + '). Running normally.' };
+  }
+}
+
 /* ---------- file reading: txt, md, csv, json, docx, log ---------- */
 function decodeBytes(buf) {
   const u = new Uint8Array(buf);
@@ -671,6 +727,7 @@ export default function BulkStrategyRunner({ user, isSubscribed, userCredits }) 
   const [dateMode, setDateMode] = useState(init.dateMode || 'prompt');
   const [timeframe, setTimeframe] = useState(init.timeframe || 'auto'); /* PATCH_TF_AUTO_V2 */
   const [conc, setConc] = useState(init.conc || 2);
+  const [fastMode, setFastMode] = useState(false); // BULK_FAST_UI_V1
   const [slippage, setSlippage] = useState(init.slippage || '');
   const [weekdays, setWeekdays] = useState(Array.isArray(init.weekdays) ? init.weekdays : []);
   const [dtes, setDtes] = useState(Array.isArray(init.dtes) ? init.dtes : []);
@@ -1085,7 +1142,13 @@ export default function BulkStrategyRunner({ user, isSubscribed, userCredits }) 
     let errN = 0; /* PATCH_RUNFIX_V1 */
     const failList = [];
     let crash = '';
-    const queue = list.slice();
+    let queue = list.slice();
+    if (fastMode && !single && !saveP && !weekdays.length && !dtes.length) { /* BULK_FAST_UI_V1 */
+      const fp = await fastPass(list, cfg, cancelRef, setRow, (n) => setProg((p) => ({ ...p, finished: p.finished + n })));
+      queue = fp.left.slice();
+      okN += fp.done;
+      if (fp.note) flash('err', fp.note);
+    }
     const worker = async () => {
       while (queue.length && !cancelRef.current) {
         const s = queue.shift();
@@ -1571,6 +1634,13 @@ export default function BulkStrategyRunner({ user, isSubscribed, userCredits }) 
                     </select>
                   </div>
                   <div><Lbl>Slippage (%)</Lbl><input type="number" min="0" step="0.05" placeholder="0" disabled={running} value={slippage} onChange={(e) => setSlippage(e.target.value)} className={fieldCls + ' w-full'} /></div>
+                  <div>
+                    <Lbl>Fast mode</Lbl>
+                    <label className="flex items-center gap-2 text-xs text-slate-700" title="Exact-time Nifty strategies are calculated in seconds. Not used with Save to Portfolio, Weekday / DTE filters or Re-test. Anything it cannot do exactly runs the normal way.">
+                      <input type="checkbox" disabled={running} checked={fastMode} onChange={(e) => setFastMode(e.target.checked)} />
+                      Fast lane (exact-time Nifty)
+                    </label>
+                  </div>
                 </div>
                 <div className="mt-3 flex flex-wrap items-center gap-x-6 gap-y-2">
                   <div className="flex flex-wrap items-center gap-1">
