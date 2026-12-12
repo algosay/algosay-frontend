@@ -397,7 +397,9 @@ export function mapParsedToState(data, promptText) {
       let resolvedExpiryType = leg.expiryType || leg.expiry_type || leg.expiry || '';
       if (resolvedExpiryType) {
         const expStr = resolvedExpiryType.toString().toUpperCase();
-        if (expStr.includes('NEXT') || expStr.includes('MONTH') || expStr.includes('FAR')) {
+        if (expStr.includes('MONTH')) {
+          resolvedExpiryType = expStr.includes('NEXT') ? 'NEXT_MONTH' : 'CURRENT_MONTH';
+        } else if (expStr.includes('NEXT') || expStr.includes('FAR')) {
           resolvedExpiryType = 'NEXT_WEEK';
         } else if (expStr.includes('CURRENT')) {
           resolvedExpiryType = 'CURRENT_WEEK';
