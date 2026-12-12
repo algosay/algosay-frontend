@@ -261,7 +261,7 @@ const LegCard = ({ leg, index, updateLeg, removeLeg }) => {
                 <Group title="Option contract" caption="Expiry, call / put and how the strike is picked." accent="sky">
                   <div className="grid grid-cols-1 items-end gap-2 sm:grid-cols-2 lg:grid-cols-12">
                     <Field label="Expiry" className="lg:col-span-2">
-                      <select value={leg.expiryType || leg.expiry_type || 'Current Week'} onChange={(e) => updateLeg(leg.id, 'expiryType', e.target.value)} className={SELECT}>
+                      <select value={(() => { const _x = String(leg.expiryType || leg.expiry_type || '').toUpperCase(); return _x.includes('MONTH') ? 'Monthly' : _x.includes('NEXT') ? 'Next Week' : 'Current Week'; })()} onChange={(e) => updateLeg(leg.id, 'expiryType', e.target.value)} className={SELECT}>
                         <option value="Current Week">Current Week</option>
                         <option value="Next Week">Next Week</option>
                         <option value="Monthly">Monthly</option>
