@@ -553,6 +553,91 @@ async function fastPass(list, cfg, cancelRef, setRow, onFinished, wantRuns, onJo
   }
 }
 
+/* QUICKTWEAK_V1: change Target / SL / Re-entry / Re-execute / MTM SL of an exact-time prompt without typing, then press Re-test */
+function qtParse(text) {
+  const lines = String(text || '').split(/\r?\n/);
+  const legs = [];
+  let cur = null;
+  lines.forEach((ln, i) => {
+    if (/Risk Management/i.test(ln)) { cur = null; return; }
+    if (/^\s*Leg\s+\d+\s*\((CE|PE)\)\s*:/i.test(ln)) { cur = { title: ln.trim().replace(/\s+/g, ' ').slice(0, 90), line: -1 }; legs.push(cur); return; }
+    if (cur && cur.line < 0 && /Target:/.test(ln)) cur.line = i;
+  });
+  legs.forEach((g) => {
+    if (g.line < 0) { g.ok = false; return; }
+    const ln = lines[g.line];
+    const mt = ln.match(/Target:\s*(?:(\d+(?:\.\d+)?)%\s*of premium|No target)/i);
+    const ms = ln.match(/Stop Loss:\s*(?:(\d+(?:\.\d+)?)%\s*of premium|No stop loss)/i);
+    g.ok = !!mt && !!ms;
+    g.tp = mt && mt[1] ? mt[1] : '';
+    g.sl = ms && ms[1] ? ms[1] : '';
+    const m1 = ln.match(/Re-entry\s+(\d+)x after SL/i);
+    const m2 = ln.match(/Re-execute\s+(\d+)x after TP/i);
+    g.re = m1 ? m1[1] : '0';
+    g.rx = m2 ? m2[1] : '0';
+  });
+  const mm = String(text || '').match(/Overall MTM Stop Loss Rs\s*([\d.]+)/i);
+  return { legs, mtm: mm ? mm[1] : null };
+}
+function qtBuildLine(ln, g) {
+  const lead = (ln.match(/^\s*-?\s*/) || [''])[0];
+  const body = ln.slice(lead.length);
+  const rest = body.split('|').map((x) => x.trim()).filter((x) => x && !/^(Target:|Stop Loss:|Re-entry\s|Re-execute\s)/i.test(x));
+  const segs = ['Target: ' + (g.tp ? g.tp + '% of premium' : 'No target'), 'Stop Loss: ' + (g.sl ? g.sl + '% of premium' : 'No stop loss')];
+  if (g.sl && Number(g.re) > 0) segs.push('Re-entry ' + Number(g.re) + 'x after SL');
+  if (Number(g.rx) > 0) segs.push('Re-execute ' + Number(g.rx) + 'x after TP');
+  return lead + segs.concat(rest).join(' | ');
+}
+function qtSetLeg(text, i, patch) {
+  const info = qtParse(text);
+  const g = info.legs[i];
+  if (!g || !g.ok) return text;
+  const eol = /\r\n/.test(text) ? '\r\n' : '\n';
+  const lines = String(text).split(/\r?\n/);
+  lines[g.line] = qtBuildLine(lines[g.line], { ...g, ...patch });
+  return lines.join(eol);
+}
+function qtWhole(v) {
+  if (v === '' || v === null || v === undefined) return '';
+  const n = Math.max(0, Math.floor(Number(v)));
+  return Number.isFinite(n) && n > 0 ? String(n) : '';
+}
+function QuickTweak({ text, onChange, disabled }) {
+  const info = qtParse(text);
+  if (!info.legs.length) return null;
+  const inp = 'w-16 rounded border border-slate-300 bg-white px-1.5 py-1 text-[12px] disabled:opacity-50';
+  return (
+    <div className="mx-4 mb-3 rounded-lg border border-indigo-200 bg-indigo-50/50 p-3">
+      <div className="mb-2 text-[12px] font-semibold text-indigo-800">Quick tweak <span className="font-normal text-slate-500">(edits the prompt above, then press Re-test. Tick Fast lane in step 2 to run it in seconds)</span></div>
+      {info.legs.map((g, i) => (
+        <div key={i} className="mb-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px] text-slate-700">
+          <span className="w-full text-[11px] text-slate-500">{g.title}</span>
+          {g.ok ? (
+            <>
+              <label className="flex items-center gap-1">Target %<input type="number" min="0" step="1" disabled={disabled} value={g.tp} onChange={(e) => onChange(qtSetLeg(text, i, { tp: qtWhole(e.target.value) }))} className={inp} /></label>
+              <label className="flex items-center gap-1">SL %<input type="number" min="0" step="1" disabled={disabled} value={g.sl} onChange={(e) => onChange(qtSetLeg(text, i, { sl: qtWhole(e.target.value) }))} className={inp} /></label>
+              <label className="flex items-center gap-1">Re-entry after SL
+                <select disabled={disabled || !g.sl} value={Number(g.re) > 0 ? '1' : '0'} onChange={(e) => onChange(qtSetLeg(text, i, { re: e.target.value }))} className={inp}>
+                  <option value="0">0</option>
+                  <option value="1">1</option>
+                </select>
+              </label>
+              <label className="flex items-center gap-1">Re-execute after TP<input type="number" min="0" max="9" step="1" disabled={disabled} value={g.rx} onChange={(e) => onChange(qtSetLeg(text, i, { rx: String(Math.min(9, Number(qtWhole(e.target.value)) || 0)) }))} className={inp} /></label>
+            </>
+          ) : (
+            <span className="text-amber-700">Custom risk line (points or other format). Edit it in the prompt text.</span>
+          )}
+        </div>
+      ))}
+      {info.mtm !== null ? (
+        <label className="mt-1 flex items-center gap-1 text-[12px] text-slate-700">Overall MTM SL Rs
+          <input type="number" min="1" step="1" disabled={disabled} value={info.mtm} onChange={(e) => { const v = qtWhole(e.target.value); if (v) onChange(String(text).replace(/(Overall MTM Stop Loss Rs\s*)[\d.]+/i, '$1' + v)); }} className={inp + ' w-24'} />
+        </label>
+      ) : null}
+    </div>
+  );
+}
+
 /* SAVEWAIT_V1: spinner, running seconds and server step, so the screen never looks stuck */
 function SaveWait({ prep }) {
   const [secs, setSecs] = useState(0);
@@ -2529,6 +2614,7 @@ export default function BulkStrategyRunner({ user, isSubscribed, userCredits }) 
                   </div>
                 </div>
 
+                <QuickTweak text={draft} onChange={setDraft} disabled={running} />
                 <div className="flex flex-wrap items-center gap-2 border-t border-slate-200 px-4 py-3">
                   <button type="button" disabled={running || !draft.trim()} onClick={retest} className={btnPrimary} style={{ background: '#4F46E5' }}>Re-test this strategy</button>
                   <button type="button" disabled={running || !draft.trim()} onClick={() => { const ns = applyEdit(detail.no, draft); if (ns) flash('ok', 'Edit saved for #' + detail.no + '. Press Re-test to run it.'); }} className={btnCls}>Save edit only</button>
