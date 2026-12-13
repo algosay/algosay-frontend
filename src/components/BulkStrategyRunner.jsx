@@ -423,8 +423,9 @@ async function fastPass(list, cfg, cancelRef, setRow, onFinished, wantRuns) { /*
   try {
     const sj = await (await fetch(API + '/bulk_fast_status', { cache: 'no-store' })).json();
     if (!sj || !sj.available) return { ...all, note: 'Fast mode is not available on the server' + (sj && sj.reason ? ' (' + sj.reason + ')' : '') + '. Running normally.' };
+    if (((cfg.weekdays || []).length || (cfg.dtes || []).length) && !sj.dayFilter) return { ...all, note: 'Server is not updated for day filters. Running normally.' }; /* FASTDTE_V1 */
     list.forEach((s) => setRow(s.no, { status: 'running', pct: 0, stage: 'run', msg: 'Fast lane' }));
-    const body = JSON.stringify({ portfolio: !!wantRuns, prompts: list.map((s) => ({ no: s.no, raw: s.raw })), fromDate: cfg.fromDate, toDate: cfg.toDate, dateMode: cfg.dateMode, slippage: cfg.slippage === '' ? 0 : Number(cfg.slippage) });
+    const body = JSON.stringify({ portfolio: !!wantRuns, weekdays: cfg.weekdays || [], dtes: cfg.dtes || [], prompts: list.map((s) => ({ no: s.no, raw: s.raw })), fromDate: cfg.fromDate, toDate: cfg.toDate, dateMode: cfg.dateMode, slippage: cfg.slippage === '' ? 0 : Number(cfg.slippage) });
     const start = await fetch(API + '/bulk_fast_async', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body });
     if (!start.ok) throw new Error('could not start (' + start.status + ')');
     const job = await start.json();
@@ -1144,7 +1145,7 @@ export default function BulkStrategyRunner({ user, isSubscribed, userCredits }) 
     const failList = [];
     let crash = '';
     let queue = list.slice();
-    if (fastMode && !single && !weekdays.length && !dtes.length) { /* BULK_FAST_UI_V1 */
+    if (fastMode && !single) { /* BULK_FAST_UI_V1 */
       const fp = await fastPass(list, cfg, cancelRef, setRow, (n) => setProg((p) => ({ ...p, finished: p.finished + n })), saveP);
       queue = fp.left.slice();
       okN += fp.done;
