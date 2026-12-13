@@ -1863,7 +1863,11 @@ export const ReportBody = ({ A, strats }) => {
   };
   const pfDownload = async (path, fileName, localFn, what) => {
     try {
-      const res = await fetch(PF_API + path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(pfPayload()) });
+      const res = await fetch(PF_API + path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(((pl) => {
+        /* REPORTSLIM_V1: /portfolio_report reads only the portfolio total of real minute days */
+        if (path === '/portfolio_report') Object.keys(pl.mtm).forEach((d) => { if (pl.mtm[d].est) delete pl.mtm[d]; else delete pl.mtm[d].lines; });
+        return pl;
+      })(pfPayload())) });
       if (!res.ok) throw new Error('server ' + res.status);
       saveBlob(fileName, await res.blob());
     } catch (e) {
