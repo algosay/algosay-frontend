@@ -977,6 +977,33 @@ const mtmSheets = (A) => {
   ];
 };
 
+/* MTMBIG_V1: too many cells for one in-browser Excel sheet */
+const mtmCells = (A) => {
+  let n = 0;
+  Object.keys(Object.assign({}, A.estDay, A.mtmDay)).forEach((d) => { n += (A.mtmDay[d] || A.estDay[d]).times.length; });
+  return n * (A.strats.length + 4);
+};
+
+// CSV is returned as many small strings, so no single huge string is ever built
+const mtmCsvParts = (A) => {
+  const q = (v) => { const t = String(v === null || v === undefined ? '' : v); return /[",\r\n]/.test(t) ? '"' + t.replace(/"/g, '""') + '"' : t; };
+  const parts = ['\uFEFF' + ['Date', 'Time', 'Source', 'Portfolio MTM'].concat(A.strats.map((s) => s.name)).map(q).join(',') + '\r\n'];
+  Object.keys(Object.assign({}, A.estDay, A.mtmDay)).sort().forEach((d) => {
+    const real = !!A.mtmDay[d];
+    const m = real ? A.mtmDay[d] : A.estDay[d];
+    const src = real ? 'Minute MTM' : 'Estimated (closed trades)';
+    const by = {};
+    m.lines.forEach((l) => { by[l.si] = l.v; });
+    const lines = m.times.map((tm, i) => {
+      const cells = [d, tm, src, m.total[i]];
+      for (let si = 0; si < A.strats.length; si++) cells.push(by[si] ? by[si][i] : '');
+      return cells.join(',');
+    });
+    parts.push(new Blob([lines.join('\r\n') + '\r\n'])); // one Blob per day keeps memory low
+  });
+  return parts;
+};
+
 /* ---------- UI atoms ---------- */
 const Card = ({ children, className = '' }) => <div className={'bg-white rounded-xl border border-slate-200 ' + className}>{children}</div>;
 const Title = ({ children, right }) => (
@@ -1845,7 +1872,15 @@ export const ReportBody = ({ A, strats }) => {
     }
   };
   const dlFull = () => pfDownload('/portfolio_report', 'Portfolio_Report_' + A.lo + '_to_' + A.hi + '.xlsx', dlFullLocal, 'Portfolio report');
-  const dlMtm = () => pfDownload('/portfolio_mtm_report', 'Portfolio_Daily_MTM_Report_' + A.lo + '_to_' + A.hi + '.xlsx', dlMtmLocal, 'Portfolio MTM report');
+  const dlMtm = () => {
+    /* MTMBIG_V1 */
+    if (mtmCells(A) <= 6000000) return pfDownload('/portfolio_mtm_report', 'Portfolio_Daily_MTM_Report_' + A.lo + '_to_' + A.hi + '.xlsx', dlMtmLocal, 'Portfolio MTM report');
+    try {
+      saveBlob('Portfolio_Daily_MTM_Report_' + A.lo + '_to_' + A.hi + '.xlsx', buildXlsx(mtmSheets({ ...A, strats: [] })));
+      saveBlob('Portfolio_Strategy_Minute_MTM_' + A.lo + '_to_' + A.hi + '.csv', new Blob(mtmCsvParts(A), { type: 'text/csv' }));
+    } catch (e) { window.alert('MTM export failed: ' + (e.message || e)); }
+    return undefined;
+  };
   const dlFullLocal = () => {
     try { saveBlob('Portfolio_Report_' + A.lo + '_to_' + A.hi + '.xlsx', buildXlsx(fullSheets(A))); } catch (e) { window.alert('Excel export failed: ' + (e.message || e)); }
   };
