@@ -1381,15 +1381,14 @@ export default function BulkStrategyRunner({ user, isSubscribed, userCredits }) 
     let nextPrep = prepChunk(0);
     let ok = 0; let done = 0;
     const fail = [];
-    for (let li = 0; li < list.length; li++) {
-      const s = list[li];
-      if (svRef.current.cancel) break;
-      if (li % PCH === 0) { prepErr = await nextPrep; nextPrep = prepChunk(li + PCH); } /* FASTPIPE_V1 */
+    /* SAVEPAR_V1: several Firestore saves in flight at once */
+    const PAR = 6;
+    const saveOne = async (s) => {
       try {
         if (!keepRef.current[s.no]) throw new Error(prepErr || 'Could not rebuild this run on the server. Run it in the normal engine.');
         await saveCurToPortfolio(uid, s.no, keepRef.current[s.no], fid, (sv.copyName || '').trim() ? (list.length === 1 ? (sv.copyName || '').trim() : (sv.copyName || '').trim() + ' #' + s.no) : '');
         if (!(sv.copyName || '').trim()) markSaved(s.no, fid); else setRow(s.no, { saved: true, saveErr: '' });
-        if ((rows[s.no] || {}).fast) delete keepRef.current[s.no]; /* FASTPIPE_V1: free the rebuilt run (about 1 MB each) once it is saved */
+        if ((rows[s.no] || {}).fast) delete keepRef.current[s.no]; /* FASTPIPE_V1: free the rebuilt run once it is saved */
         ok += 1;
       } catch (e) {
         const m = (e && e.message) || 'save failed';
@@ -1398,6 +1397,14 @@ export default function BulkStrategyRunner({ user, isSubscribed, userCredits }) 
       }
       done += 1;
       setSv((p) => ({ ...p, done, ok, fail: fail.slice() }));
+    };
+    for (let li = 0; li < list.length; li += PCH) {
+      if (svRef.current.cancel) break;
+      prepErr = await nextPrep; nextPrep = prepChunk(li + PCH); /* FASTPIPE_V1 */
+      const queue = list.slice(li, li + PCH);
+      await Promise.all(Array.from({ length: PAR }, async () => {
+        while (queue.length && !svRef.current.cancel) await saveOne(queue.shift());
+      }));
     }
     setSv((p) => ({ ...p, step: 'done', cancelled: svRef.current.cancel, folder: fid }));
     setSel(new Set());
