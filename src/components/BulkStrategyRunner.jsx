@@ -571,6 +571,23 @@ function qtSetTarget(text, v) {
   if (QT_NO_TGT.test(t)) return t.replace(QT_NO_TGT, next);
   return t.replace(/(Risk Management:[^\r\n]*?)(\.?[ \t]*)(?=\r?\n|$)/i, '$1; ' + next + '$2');
 }
+/* QTSL_V1: overall MTM SL box is always shown */
+const QT_SL = /overall MTM stop loss\s*(?:Rs\.?\s*|INR\s*|\u20B9\s*)?(\d+(?:,\d+)*(?:\.\d+)?)(?![\d,]|\.\d|\s*(?:%|percent|pct|pts|point|k\b|lakh))/i;
+const QT_NO_SL = /no overall MTM stop loss/i;
+function qtStop(text) {
+  const t = String(text || '');
+  const m = t.match(QT_SL);
+  if (m) return { value: m[1].replace(/,/g, ''), custom: false };
+  return { value: '', custom: !QT_NO_SL.test(t) && /overall MTM stop loss(?!\.)/i.test(t) };
+}
+function qtSetStop(text, v) {
+  const t = String(text || '');
+  const next = v ? 'Overall MTM Stop Loss Rs ' + v : 'No overall MTM stop loss';
+  if (QT_SL.test(t)) return t.replace(QT_SL, next);
+  if (!v) return t;
+  if (QT_NO_SL.test(t)) return t.replace(QT_NO_SL, next);
+  return t.replace(/(Risk Management:[ \t]*)/i, '$1' + next + '; ');
+}
 function qtParse(text) {
   const lines = String(text || '').split(/\r?\n/);
   const legs = [];
@@ -633,6 +650,7 @@ function qtWhole(v) {
 function QuickTweak({ text, onChange, disabled }) {
   const info = qtParse(text);
   if (!info.legs.length) return null;
+  const stop = qtStop(text);
   const inp = 'w-16 rounded border border-slate-300 bg-white px-1.5 py-1 text-[12px] disabled:opacity-50';
   return (
     <div className="mx-4 mb-3 rounded-lg border border-indigo-200 bg-indigo-50/50 p-3">
@@ -663,11 +681,13 @@ function QuickTweak({ text, onChange, disabled }) {
           )}
         </div>
       ))}
-      {info.mtm !== null ? (
+      {stop.custom ? (
+        <div className="mt-1 text-[12px] text-amber-700">Overall MTM SL is in % or points. Edit it in the prompt text.</div>
+      ) : (
         <label className="mt-1 flex items-center gap-1 text-[12px] text-slate-700">Overall MTM SL Rs
-          <input type="number" min="1" step="1" disabled={disabled} value={info.mtm} onChange={(e) => { const v = qtWhole(e.target.value); if (v) onChange(String(text).replace(/(Overall MTM Stop Loss Rs\s*)[\d.]+/i, '$1' + v)); }} className={inp + ' w-24'} />
+          <input type="number" min="0" step="1" placeholder="none" disabled={disabled} value={stop.value} onChange={(e) => onChange(qtSetStop(text, qtWhole(e.target.value)))} className={inp + ' w-24'} />
         </label>
-      ) : null}
+      )}
       {info.tgt.custom ? (
         <div className="mt-1 text-[12px] text-amber-700">Overall MTM target is in % or points. Edit it in the prompt text.</div>
       ) : (
