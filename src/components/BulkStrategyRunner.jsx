@@ -478,8 +478,26 @@ async function fastPass(list, cfg, cancelRef, setRow, onFinished, wantRuns, onJo
   }
 }
 
+/* SAVEWAIT_V1: spinner, running seconds and server step, so the screen never looks stuck */
+function SaveWait({ prep }) {
+  const [secs, setSecs] = useState(0);
+  useEffect(() => {
+    const t0 = Date.now();
+    const id = setInterval(() => setSecs(Math.floor((Date.now() - t0) / 1000)), 1000);
+    return () => clearInterval(id);
+  }, []);
+  const key = Object.keys(prep || {}).map(Number).sort((a, b) => a - b).find((k) => prep[k].pct < 100);
+  const c = key === undefined ? null : prep[key];
+  return (
+    <div className="mt-3 flex items-center gap-2 text-[12px] text-slate-700">
+      <span className="inline-block h-3.5 w-3.5 animate-spin rounded-full border-2 border-emerald-600 border-t-transparent" />
+      <span>{c ? 'Preparing ' + (key + 1) + ' to ' + (key + c.size) + ' on server: ' + (c.msg || 'working') + ' (' + Math.round(c.pct) + '%)' : 'Saving to portfolio'} · {secs}s</span>
+    </div>
+  );
+}
+
 /* FASTRUNS_V1: rebuild trades + minute MTM on the server for fast-lane rows that were not kept in memory */
-async function fetchFastRuns(items, cfg, isCancelled) {
+async function fetchFastRuns(items, cfg, isCancelled, onProg) { /* SAVEWAIT_V1 */
   const out = {};
   const SIZE = 40; /* FASTPIPE_V1 */
   for (let i = 0; i < items.length; i += SIZE) {
@@ -508,6 +526,7 @@ async function fetchFastRuns(items, cfg, isCancelled) {
         if (failures >= 10) throw new Error('Lost connection to server');
         continue;
       }
+      if (onProg) onProg(Number(st.percent) || 0, st.message || '');
       if (st.status === 'done' || st.status === 'error') break;
     }
     if (st.status === 'error') throw new Error(st.error || 'Rebuild failed');
@@ -1366,16 +1385,19 @@ export default function BulkStrategyRunner({ user, isSubscribed, userCredits }) 
     let fid = '';
     try { fid = await svResolveFolder(); } catch (e) { setSv((p) => ({ ...p, step: 'setup', err: (e && e.message) || 'Could not prepare the folder.' })); return; }
     const list = svList.slice();
-    setSv((p) => ({ ...p, step: 'saving', done: 0, total: list.length, ok: 0, fail: [], err: '', cancelled: false, savedTo: p.folder === '__new__' ? (p.newName || '').trim() : svFolderName }));
+    setSv((p) => ({ ...p, step: 'saving', prep: {}, done: 0, total: list.length, ok: 0, fail: [], err: '', cancelled: false, savedTo: p.folder === '__new__' ? (p.newName || '').trim() : svFolderName }));
     let prepErr = ''; /* FASTRUNS_V1 */
     /* FASTPIPE_V1: rebuild 40 at a time, save each chunk as soon as it is ready, prepare the next chunk while saving */
     const PCH = 40;
     const prepCfg = cfgRef.current || { dateMode, fromDate, toDate, slippage, weekdays, dtes };
     const prepChunk = (idx) => {
       const part = list.slice(idx, idx + PCH).filter((s) => !keepRef.current[s.no] && (rows[s.no] || {}).fast);
-      if (!part.length) return Promise.resolve('');
-      return fetchFastRuns(part, prepCfg, () => svRef.current.cancel)
-        .then((got) => { Object.keys(got).forEach((n) => { keepRef.current[n] = got[n]; }); return ''; })
+      const size = list.slice(idx, idx + PCH).length;
+      const mark = (pct, msg) => setSv((p) => ({ ...p, prep: { ...(p.prep || {}), [idx]: { pct, msg, size } } }));
+      if (!part.length) { if (size) mark(100, ''); return Promise.resolve(''); }
+      mark(0, 'Starting');
+      return fetchFastRuns(part, prepCfg, () => svRef.current.cancel, mark)
+        .then((got) => { Object.keys(got).forEach((n) => { keepRef.current[n] = got[n]; }); mark(100, ''); return ''; })
         .catch((e) => (e && e.message) || 'Rebuild failed');
     };
     let nextPrep = prepChunk(0);
@@ -2219,10 +2241,11 @@ export default function BulkStrategyRunner({ user, isSubscribed, userCredits }) 
                   {sv.step === 'saving' ? (
                     <div className="py-4">
                       <div className="flex items-baseline gap-3">
-                        <span className="text-[26px] font-bold" style={{ color: NAVY }}>{sv.total ? Math.round((sv.done / sv.total) * 100) : 0}%</span>
+                        <span className="text-[26px] font-bold" style={{ color: NAVY }}>{(sv.total ? Math.min(100, Math.round(((sv.done + Object.values(sv.prep || {}).reduce((a, c) => a + (c.size * c.pct) / 100, 0)) / (2 * sv.total)) * 100)) : 0)}%</span>
                         <span className="text-[12px] text-slate-600">{sv.done} of {sv.total} saved to <b>{sv.savedTo || 'Unfiled'}</b></span>
                       </div>
-                      <div className="mt-2 h-3 overflow-hidden rounded-full bg-slate-100"><div className="h-full rounded-full bg-emerald-500 transition-all" style={{ width: (sv.total ? (sv.done / sv.total) * 100 : 0) + '%' }} /></div>
+                      <div className="mt-2 h-3 overflow-hidden rounded-full bg-slate-100"><div className="h-full rounded-full bg-emerald-500 transition-all" style={{ width: (sv.total ? Math.min(100, Math.round(((sv.done + Object.values(sv.prep || {}).reduce((a, c) => a + (c.size * c.pct) / 100, 0)) / (2 * sv.total)) * 100)) : 0) + '%' }} /></div>
+                      <SaveWait prep={sv.prep} />
                       <div className="mt-2 text-[11px] text-slate-500">{sv.fail.length ? sv.fail.length + ' failed so far. ' : ''}Keep this tab open until it finishes.</div>
                     </div>
                   ) : null}
