@@ -553,7 +553,7 @@ async function fastPass(list, cfg, cancelRef, setRow, onFinished, wantRuns, onJo
   }
 }
 
-/* QUICKTWEAK_V1: change Target / SL / Re-entry / Re-execute / MTM SL of an exact-time prompt without typing, then press Re-test */
+/* QUICKTWEAK_V1: change Target / SL / Re-entry / Re-execute / MTM SL of an exact-time prompt without typing, then press Re-test */ /* QUICKTWEAK2_V1: Re-entry 0-10, Re-execute 0-10 */
 function qtParse(text) {
   const lines = String(text || '').split(/\r?\n/);
   const legs = [];
@@ -611,18 +611,17 @@ function QuickTweak({ text, onChange, disabled }) {
       <div className="mb-2 text-[12px] font-semibold text-indigo-800">Quick tweak <span className="font-normal text-slate-500">(edits the prompt above, then press Re-test. Tick Fast lane in step 2 to run it in seconds)</span></div>
       {info.legs.map((g, i) => (
         <div key={i} className="mb-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px] text-slate-700">
-          <span className="w-full text-[11px] text-slate-500">{g.title}</span>
+          <span className="w-full text-[11px] text-slate-500">{g.title}{Number(g.re) > 1 ? <b className="ml-2 text-amber-700">Re-entry above 1 runs with the normal engine (not Fast lane)</b> : null}</span>
           {g.ok ? (
             <>
               <label className="flex items-center gap-1">Target %<input type="number" min="0" step="1" disabled={disabled} value={g.tp} onChange={(e) => onChange(qtSetLeg(text, i, { tp: qtWhole(e.target.value) }))} className={inp} /></label>
               <label className="flex items-center gap-1">SL %<input type="number" min="0" step="1" disabled={disabled} value={g.sl} onChange={(e) => onChange(qtSetLeg(text, i, { sl: qtWhole(e.target.value) }))} className={inp} /></label>
               <label className="flex items-center gap-1">Re-entry after SL
-                <select disabled={disabled || !g.sl} value={Number(g.re) > 0 ? '1' : '0'} onChange={(e) => onChange(qtSetLeg(text, i, { re: e.target.value }))} className={inp}>
-                  <option value="0">0</option>
-                  <option value="1">1</option>
+                <select disabled={disabled || !g.sl} value={String(Number(g.re) || 0)} onChange={(e) => onChange(qtSetLeg(text, i, { re: e.target.value }))} className={inp}>
+                  {[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((n) => <option key={n} value={String(n)}>{n}</option>)}
                 </select>
               </label>
-              <label className="flex items-center gap-1">Re-execute after TP<input type="number" min="0" max="9" step="1" disabled={disabled} value={g.rx} onChange={(e) => onChange(qtSetLeg(text, i, { rx: String(Math.min(9, Number(qtWhole(e.target.value)) || 0)) }))} className={inp} /></label>
+              <label className="flex items-center gap-1">Re-execute after TP<input type="number" min="0" max="10" step="1" disabled={disabled} value={g.rx} onChange={(e) => onChange(qtSetLeg(text, i, { rx: String(Math.min(10, Number(qtWhole(e.target.value)) || 0)) }))} className={inp} /></label>
             </>
           ) : (
             <span className="text-amber-700">Custom risk line (points or other format). Edit it in the prompt text.</span>
