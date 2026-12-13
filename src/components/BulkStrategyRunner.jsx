@@ -1814,9 +1814,9 @@ export default function BulkStrategyRunner({ user, isSubscribed, userCredits }) 
                   <div><Lbl>Slippage (%)</Lbl><input type="number" min="0" step="0.05" placeholder="0" disabled={running} value={slippage} onChange={(e) => setSlippage(e.target.value)} className={fieldCls + ' w-full'} /></div>
                   <div>
                     <Lbl>Fast mode</Lbl>
-                    <label className="flex items-center gap-2 text-xs text-slate-700" title="Exact-time Nifty strategies are calculated in seconds. Not used with Save to Portfolio, Weekday / DTE filters or Re-test. Anything it cannot do exactly runs the normal way.">
+                    <label className="flex items-center gap-2 text-xs text-slate-700" title="Exact-time Nifty and Sensex strategies are calculated in seconds. Works with Weekday / DTE filters and Save to Portfolio. Not used with Re-test. Anything it cannot do exactly runs the normal way.">
                       <input type="checkbox" disabled={running} checked={fastMode} onChange={(e) => setFastMode(e.target.checked)} />
-                      Fast lane (exact-time Nifty)
+                      Fast lane (exact-time Nifty / Sensex)
                     </label>
                   </div>
                 </div>
