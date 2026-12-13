@@ -305,6 +305,7 @@ function summarize(data) {
           avgWinD: wn ? Math.round(w / wn) : null,
           avgLossD: ln ? Math.round(l / ln) : null,
           ddDays: bestRun,
+          daily: days.map((k, i) => [k, Math.round(vals[i] * 100) / 100]), /* COMBINED_V1 */
           monthly,
           yearly: Object.keys(yr).sort().map((y) => ({ y, pnl: Math.round(yr[y].pnl), dd: Math.round(yr[y].dd), rm: yr[y].dd < 0 ? Math.round((yr[y].pnl / Math.abs(yr[y].dd)) * 100) / 100 : null })),
         };
@@ -323,6 +324,80 @@ function summarize(data) {
     rmdd: rmddV,
     ...ext,
   };
+}
+
+/* COMBINED_V1: all strategies together, same day-basis formulas as PortfolioView.analyze */
+function CombinedMatrix({ rows }) {
+  const list = Object.values(rows).filter((r) => r && r.status === 'done' && r.res && r.res.trades > 0);
+  const have = list.filter((r) => Array.isArray(r.res.daily));
+  if (!have.length) return null;
+  const by = {};
+  let nTrades = 0;
+  have.forEach((r) => { nTrades += r.res.trades; r.res.daily.forEach(([d, v]) => { by[d] = (by[d] || 0) + v; }); });
+  const dates = Object.keys(by).sort();
+  const nets = dates.map((d) => by[d]);
+  const n = nets.length;
+  if (!n) return null;
+  const sum = (a) => a.reduce((x, y) => x + y, 0);
+  const net = sum(nets);
+  const wins = nets.filter((v) => v > 0);
+  const losses = nets.filter((v) => v < 0);
+  const sw = sum(wins);
+  const sl = Math.abs(sum(losses));
+  const avgWin = wins.length ? sw / wins.length : 0;
+  const avgLoss = losses.length ? -sl / losses.length : 0;
+  const pf = sl ? sw / sl : null;
+  const winRate = (100 * wins.length) / n;
+  const mean = net / n;
+  let cum = 0, peak = 0, maxDd = 0, run = 0, dip = 0;
+  nets.forEach((v) => { cum += v; if (cum >= peak) { peak = cum; run = 0; } else { run += 1; if (run > dip) dip = run; } if (cum - peak < maxDd) maxDd = cum - peak; });
+  const sdv = n > 1 ? Math.sqrt(sum(nets.map((v) => (v - mean) * (v - mean))) / (n - 1)) : 0;
+  const sharpe = n > 1 && sdv ? (mean / sdv) * Math.sqrt(252) : null;
+  const expRatio = avgLoss ? mean / Math.abs(avgLoss) : null;
+  const recov = maxDd ? net / Math.abs(maxDd) : null;
+  const c01 = (x) => Math.max(0, Math.min(1, x));
+  const edge = Math.round(
+    30 * (recov === null ? (net > 0 ? 1 : 0) : c01(recov / 5)) +
+    25 * (pf === null ? (wins.length ? 1 : 0) : c01((pf - 1) / 2)) +
+    20 * c01(winRate / 100) +
+    15 * (expRatio === null ? (net > 0 ? 1 : 0) : c01(expRatio)) +
+    10 * (sharpe === null ? 0 : c01(sharpe / 4))
+  );
+  const grade = edge >= 75 ? 'Elite' : edge >= 60 ? 'Strong' : edge >= 40 ? 'Average' : 'Weak';
+  let bi = 0, wi = 0;
+  nets.forEach((v, i) => { if (v > nets[bi]) bi = i; if (v < nets[wi]) wi = i; });
+  const day = (d) => new Date(d + 'T00:00:00').toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }).replace(/ /g, '-');
+  const cards = [
+    ['Net P&L', inr(Math.round(net)), n + ' day(s), ' + nTrades + ' trades'],
+    ['Max drawdown', inr(Math.round(maxDd)), 'Longest dip ' + dip + ' day(s)'],
+    ['MDD edge score', edge + ' / 100', grade + ' | day basis'],
+    ['Win rate (days)', Math.round(winRate) + '%', wins.length + ' of ' + n + ' days'],
+    ['Profit factor', pf === null ? '-' : pf.toFixed(2), 'Day basis'],
+    ['Expectancy / day', inr(Math.round(mean)), 'Average result of one day'],
+    ['Expectancy ratio', expRatio === null ? '-' : expRatio.toFixed(2), 'Avg day / avg loss day'],
+    ['Risk : reward', avgLoss ? '1 : ' + (avgWin / Math.abs(avgLoss)).toFixed(2) : '-', 'Day basis'],
+    ['Recovery factor', recov === null ? '-' : recov.toFixed(2), 'Net / max drawdown'],
+    ['Avg win day', inr(Math.round(avgWin)), ''],
+    ['Avg loss day', inr(Math.round(avgLoss)), ''],
+    ['Best day (net)', inr(Math.round(nets[bi])), day(dates[bi])],
+    ['Worst day (net)', inr(Math.round(nets[wi])), day(dates[wi])],
+    ['Losing days', String(losses.length), ''],
+  ];
+  return (
+    <div className="mt-3 rounded-lg border border-slate-200 p-3">
+      <div className="mb-2 text-[12px] font-semibold uppercase tracking-wider text-slate-600">Combined portfolio ({have.length} strategies)</div>
+      {have.length < list.length ? <div className="mb-2 text-[11px] text-amber-700">{list.length - have.length} strategies have no day-wise data and are not included. Run them again.</div> : null}
+      <div className="grid grid-cols-2 gap-2 md:grid-cols-4 xl:grid-cols-7">
+        {cards.map((c) => (
+          <div key={c[0]} className="rounded-lg border border-slate-200 bg-white px-3 py-2">
+            <div className="text-[10px] uppercase text-slate-500">{c[0]}</div>
+            <div className="text-[15px] font-bold text-slate-800">{c[1]}</div>
+            <div className="text-[10px] text-slate-400">{c[2]}</div>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
 }
 
 function describeCfg(cfg, ai) {
@@ -1854,31 +1929,13 @@ export default function BulkStrategyRunner({ user, isSubscribed, userCredits }) 
 
                 {parsed.length ? (
                   <>
+                    <CombinedMatrix rows={rows} />
                     <div className="mt-3 grid grid-cols-2 gap-2 md:grid-cols-3 xl:grid-cols-5">
                       <Stat label="Strategies" value={parsed.length} />
                       <Stat label="Done with trades" value={agg.withTrades} cls="text-emerald-700" />
                       <Stat label="No trades" value={agg.noTrades} cls={agg.noTrades ? 'text-amber-700' : ''} />
                       <Stat label="Failed" value={stats.error + stats.stopped} cls={stats.error + stats.stopped ? 'text-rose-700' : ''} />
                       <Stat label="Saved to portfolio" value={saveP || agg.saved ? agg.saved : '-'} />
-            {(() => {
-              const xs = Object.entries(rows).map(([no, r]) => ({ no, x: r && r.res })).filter((o) => o.x && o.x.trades > 0);
-              const eds = xs.filter((o) => typeof o.x.expDay === 'number');
-              const rms = xs.filter((o) => typeof o.x.rmdd === 'number');
-              let wdd = null;
-              xs.forEach((o) => { if (typeof o.x.maxDD === 'number' && (wdd === null || o.x.maxDD < wdd.v)) wdd = { no: o.no, v: o.x.maxDD }; });
-              const avgE = eds.length ? Math.round(eds.reduce((a, o) => a + o.x.expDay, 0) / eds.length) : null;
-              const avgR = rms.length ? (rms.reduce((a, o) => a + o.x.rmdd, 0) / rms.length).toFixed(2) : null;
-              return (
-                <>
-                  <Stat label="Avg expectancy / day" value={avgE === null ? '-' : inr(avgE)} cls={avgE === null ? '' : pnlColor(avgE)} />
-                  <Stat label="Avg expectancy ratio" value={(() => { const q = xs.filter((o) => typeof o.x.expRatio === 'number'); return q.length ? (q.reduce((a, o) => a + o.x.expRatio, 0) / q.length).toFixed(2) : '-'; })()} />
-                  <Stat label="Avg R/MDD" value={avgR === null ? '-' : avgR} />
-                  {/* [DAYBASIS_DD_V1] average profit factor, day basis */}
-                  <Stat label="Avg profit factor (days)" value={(() => { const q = xs.filter((o) => o.x.pf !== null && o.x.pf !== undefined && o.x.pf !== '' && Number.isFinite(Number(o.x.pf))); return q.length ? (q.reduce((a, o) => a + Number(o.x.pf), 0) / q.length).toFixed(2) : '-'; })()} />
-                  <Stat label="Worst drawdown" value={wdd ? '#' + wdd.no + ' ' + inr(wdd.v) : '-'} cls="text-rose-700" />
-                </>
-              );
-            })()}
                       <Stat label="Profitable" value={agg.withTrades ? agg.profit + ' (' + agg.hit + '%)' : '-'} cls="text-emerald-700" />
                       <Stat label="Losing" value={agg.withTrades ? agg.loss : '-'} cls={agg.loss ? 'text-rose-700' : ''} />
                       <Stat label="Total P&L" value={agg.withTrades ? inr(Math.round(agg.total)) : '-'} cls={pnlColor(agg.total)} />
