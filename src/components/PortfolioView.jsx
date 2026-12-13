@@ -1861,13 +1861,25 @@ export const ReportBody = ({ A, strats }) => {
       mtm,
     };
   };
+  /* [pf_gzip v1] gzip the JSON body of /portfolio_report in the browser (about 10x smaller upload) */
+  const pfGzInit = async (json, path) => {
+    const init = { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: json };
+    try {
+      if (path === '/portfolio_report' && typeof CompressionStream !== 'undefined' && json.length > 200000) {
+        const gz = await new Response(new Blob([json]).stream().pipeThrough(new CompressionStream('gzip'))).blob();
+        init.headers = { 'Content-Type': 'application/json', 'Content-Encoding': 'gzip' };
+        init.body = gz;
+      }
+    } catch (e) { console.warn('gzip skipped', e); }
+    return init;
+  };
   const pfDownload = async (path, fileName, localFn, what) => {
     try {
-      const res = await fetch(PF_API + path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(((pl) => {
+      const res = await fetch(PF_API + path, await pfGzInit(JSON.stringify(((pl) => {
         /* REPORTSLIM_V1: /portfolio_report reads only the portfolio total of real minute days */
         if (path === '/portfolio_report') Object.keys(pl.mtm).forEach((d) => { if (pl.mtm[d].est) delete pl.mtm[d]; else delete pl.mtm[d].lines; });
         return pl;
-      })(pfPayload())) });
+      })(pfPayload())), path));
       if (!res.ok) throw new Error('server ' + res.status);
       saveBlob(fileName, await res.blob());
     } catch (e) {
