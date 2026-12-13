@@ -554,6 +554,23 @@ async function fastPass(list, cfg, cancelRef, setRow, onFinished, wantRuns, onJo
 }
 
 /* QUICKTWEAK_V1: change Target / SL / Re-entry / Re-execute / MTM SL of an exact-time prompt without typing, then press Re-test */ /* QUICKTWEAK2_V1: Re-entry 0-10, Re-execute 0-10 */
+/* QTMTP_V1: overall MTM target (Rs) box in Quick tweak */
+const QT_TGT = /overall MTM target\s*(?:Rs\.?\s*|INR\s*|\u20B9\s*)?(\d+(?:,\d+)*(?:\.\d+)?)(?![\d,]|\.\d|\s*(?:%|percent|pct|pts|point|k\b|lakh))/i;
+const QT_NO_TGT = /no overall MTM target/i;
+function qtTarget(text) {
+  const t = String(text || '');
+  const m = t.match(QT_TGT);
+  if (m) return { value: m[1].replace(/,/g, ''), custom: false };
+  return { value: '', custom: !QT_NO_TGT.test(t) && /overall MTM target(?!\.)/i.test(t) };
+}
+function qtSetTarget(text, v) {
+  const t = String(text || '');
+  const next = v ? 'overall MTM target Rs ' + v : 'no overall MTM target';
+  if (QT_TGT.test(t)) return t.replace(QT_TGT, next);
+  if (!v) return t;
+  if (QT_NO_TGT.test(t)) return t.replace(QT_NO_TGT, next);
+  return t.replace(/(Risk Management:[^\r\n]*?)(\.?[ \t]*)(?=\r?\n|$)/i, '$1; ' + next + '$2');
+}
 function qtParse(text) {
   const lines = String(text || '').split(/\r?\n/);
   const legs = [];
@@ -577,7 +594,7 @@ function qtParse(text) {
     g.rx = m2 ? m2[1] : '0';
   });
   const mm = String(text || '').match(/Overall MTM Stop Loss Rs\s*([\d.]+)/i);
-  return { legs, mtm: mm ? mm[1] : null };
+  return { legs, mtm: mm ? mm[1] : null, tgt: qtTarget(text) };
 }
 function qtBuildLine(ln, g) {
   const lead = (ln.match(/^\s*-?\s*/) || [''])[0];
@@ -633,6 +650,13 @@ function QuickTweak({ text, onChange, disabled }) {
           <input type="number" min="1" step="1" disabled={disabled} value={info.mtm} onChange={(e) => { const v = qtWhole(e.target.value); if (v) onChange(String(text).replace(/(Overall MTM Stop Loss Rs\s*)[\d.]+/i, '$1' + v)); }} className={inp + ' w-24'} />
         </label>
       ) : null}
+      {info.tgt.custom ? (
+        <div className="mt-1 text-[12px] text-amber-700">Overall MTM target is in % or points. Edit it in the prompt text.</div>
+      ) : (
+        <label className="mt-1 flex items-center gap-1 text-[12px] text-slate-700">Overall MTM target Rs
+          <input type="number" min="0" step="1" placeholder="none" disabled={disabled} value={info.tgt.value} onChange={(e) => onChange(qtSetTarget(text, qtWhole(e.target.value)))} className={inp + ' w-24'} />
+        </label>
+      )}
     </div>
   );
 }
