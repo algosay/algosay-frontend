@@ -1250,7 +1250,7 @@ export default function BulkStrategyRunner({ user, isSubscribed, userCredits }) 
     }
     const cost = isSubscribed ? 'no credit (subscribed)' : '1 credit';
     const ask = single
-      ? 'Re-test strategy #' + list[0].no + '? The AI reads it again and runs it. This uses ' + cost + '.'
+      ? 'Re-test strategy #' + list[0].no + (fastMode ? '? Fast lane runs it in seconds when it can do it exactly, otherwise the AI reads it again and runs it normally. This uses ' : '? The AI reads it again and runs it. This uses ') + cost + '.'
       : 'Run ' + list.length + ' strategies? The AI reads each one first, same as Analyze on the normal screen. This uses ' + cost + ' for the whole run. Keep this tab open until it finishes (you can close this panel, the run continues).';
     if (!window.confirm(ask)) return;
     let folderId = '';
@@ -1282,7 +1282,7 @@ export default function BulkStrategyRunner({ user, isSubscribed, userCredits }) 
     const failList = [];
     let crash = '';
     let queue = list.slice();
-    if (fastMode && !single) { /* BULK_FAST_UI_V1 */
+    if (fastMode) { /* FASTRETEST_V1: Re-test (single) tries the fast lane first too */ /* BULK_FAST_UI_V1 */
       const fp = await fastPass(list, cfg, cancelRef, setRow, (n) => setProg((p) => ({ ...p, finished: p.finished + n })), saveP, (pc, ms) => setFastP(pc == null ? null : { pct: pc, msg: ms }));
       queue = fp.left.slice();
       okN += fp.done;
@@ -1814,7 +1814,7 @@ export default function BulkStrategyRunner({ user, isSubscribed, userCredits }) 
                   <div><Lbl>Slippage (%)</Lbl><input type="number" min="0" step="0.05" placeholder="0" disabled={running} value={slippage} onChange={(e) => setSlippage(e.target.value)} className={fieldCls + ' w-full'} /></div>
                   <div>
                     <Lbl>Fast mode</Lbl>
-                    <label className="flex items-center gap-2 text-xs text-slate-700" title="Exact-time Nifty and Sensex strategies are calculated in seconds. Works with Weekday / DTE filters and Save to Portfolio. Not used with Re-test. Anything it cannot do exactly runs the normal way.">
+                    <label className="flex items-center gap-2 text-xs text-slate-700" title="Exact-time Nifty and Sensex strategies are calculated in seconds. Works with Weekday / DTE filters and Save to Portfolio. Also used by Re-test when ticked. Anything it cannot do exactly runs the normal way.">
                       <input type="checkbox" disabled={running} checked={fastMode} onChange={(e) => setFastMode(e.target.checked)} />
                       Fast lane (exact-time Nifty / Sensex)
                     </label>
@@ -2534,7 +2534,7 @@ export default function BulkStrategyRunner({ user, isSubscribed, userCredits }) 
                   <button type="button" disabled={running || !draft.trim()} onClick={() => { const ns = applyEdit(detail.no, draft); if (ns) flash('ok', 'Edit saved for #' + detail.no + '. Press Re-test to run it.'); }} className={btnCls}>Save edit only</button>
                   <button type="button" disabled={running} onClick={() => deleteNos([detail.no])} className={btnDanger + ' ml-auto'}>Delete</button>
                 </div>
-                <div className="px-4 pb-3 text-[11px] text-slate-400">Re-test reads the prompt with the AI again, then runs only this strategy with the settings in step 2. {isSubscribed ? 'No credit used (subscribed).' : 'It uses 1 credit.'}{running ? ' A run is in progress, wait or press Stop.' : ''}</div>
+                <div className="px-4 pb-3 text-[11px] text-slate-400">Re-test reads the prompt with the AI again, then runs only this strategy with the settings in step 2. If Fast lane is ticked and the prompt is an exact-time one, it runs in seconds without the AI. {isSubscribed ? 'No credit used (subscribed).' : 'It uses 1 credit.'}{running ? ' A run is in progress, wait or press Stop.' : ''}</div>
               </div>
             </div>
           ) : null}
