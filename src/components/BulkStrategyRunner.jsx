@@ -418,7 +418,7 @@ async function runOne(payload, onProgress, cancelRef, onResult) {
 }
 
 /* BULK_FAST_UI_V1: one request for the whole list. Strategies the fast lane cannot do exactly come back as "engine" and run the normal way. */
-async function fastPass(list, cfg, cancelRef, setRow, onFinished, wantRuns) { /* FASTSAVE_V1 */
+async function fastPass(list, cfg, cancelRef, setRow, onFinished, wantRuns, onJob) { /* FASTSAVE_V1 */
   const all = { left: list.slice(), done: 0, note: '' };
   try {
     const sj = await (await fetch(API + '/bulk_fast_status', { cache: 'no-store' })).json();
@@ -449,8 +449,10 @@ async function fastPass(list, cfg, cancelRef, setRow, onFinished, wantRuns) { /*
         continue;
       }
       if (st.status === 'done' || st.status === 'error') break;
+      if (onJob) onJob(st.percent || 0, st.message || ''); /* FASTPROG_V1 */
     }
     if (st.status === 'error') throw new Error(st.error || 'failed');
+    if (onJob) onJob(null); /* FASTPROG_V1 */
     const byNo = {}; const runs = {};
     ((st.result && st.result.results) || []).forEach((x) => { byNo[x.no] = x; });
     const left = [];
@@ -469,6 +471,7 @@ async function fastPass(list, cfg, cancelRef, setRow, onFinished, wantRuns) { /*
     if (onFinished) onFinished(done);
     return { left, done, note: '', runs };
   } catch (e) {
+    if (onJob) onJob(null); /* FASTPROG_V1 */
     list.forEach((s) => setRow(s.no, { status: 'queued', pct: 0, msg: '' }));
     if (e && e.message === 'Cancelled') return { ...all, note: '' };
     return { ...all, note: 'Fast mode skipped (' + ((e && e.message) || e) + '). Running normally.' };
@@ -750,7 +753,7 @@ export default function BulkStrategyRunner({ user, isSubscribed, userCredits }) 
   const [parsed, setParsed] = useState([]);
   const [rows, setRows] = useState({});
   const [running, setRunning] = useState(false);
-  const [prog, setProg] = useState({ total: 0, finished: 0 });
+  const [prog, setProg] = useState({ total: 0, finished: 0 }); const [fastP, setFastP] = useState(null); /* FASTPROG_V1 */
   const [sel, setSel] = useState(() => new Set());
   const [sort, setSort] = useState({ key: 'no', dir: 1 });
   const [page, setPage] = useState(0);
@@ -1186,7 +1189,7 @@ export default function BulkStrategyRunner({ user, isSubscribed, userCredits }) 
     let crash = '';
     let queue = list.slice();
     if (fastMode && !single) { /* BULK_FAST_UI_V1 */
-      const fp = await fastPass(list, cfg, cancelRef, setRow, (n) => setProg((p) => ({ ...p, finished: p.finished + n })), saveP);
+      const fp = await fastPass(list, cfg, cancelRef, setRow, (n) => setProg((p) => ({ ...p, finished: p.finished + n })), saveP, (pc, ms) => setFastP(pc == null ? null : { pct: pc, msg: ms }));
       queue = fp.left.slice();
       okN += fp.done;
       if (saveP) { /* FASTSAVE_V1: save fast-lane results exactly like the normal path */
@@ -1494,7 +1497,7 @@ export default function BulkStrategyRunner({ user, isSubscribed, userCredits }) 
 
   const elapsed = running ? (Date.now() - startedAt.current) / 1000 : 0;
   const eta = running && prog.finished > 0 ? Math.round((elapsed / prog.finished) * (prog.total - prog.finished)) : null;
-  const pct = prog.total ? Math.round((prog.finished / prog.total) * 100) : 0;
+  const pct = fastP ? fastP.pct : (prog.total ? Math.round((prog.finished / prog.total) * 100) : 0); /* FASTPROG_V1 */
   const chip = (on, tone) => 'px-2.5 py-0.5 text-[11px] font-semibold rounded-full border cursor-pointer disabled:cursor-not-allowed ' + (on ? tone : 'bg-white text-slate-500 border-slate-200 hover:border-slate-400');
   // [bulk v8] Date column shows the dates that will really be used
   const periodOf = (s, r) => {
@@ -1812,7 +1815,7 @@ export default function BulkStrategyRunner({ user, isSubscribed, userCredits }) 
                   <div className="mt-3 rounded-lg border border-slate-200 bg-white p-3">
                     <div className="flex flex-wrap items-baseline gap-3">
                       <span className="text-[22px] font-bold" style={{ color: NAVY }}>{pct}%</span>
-                      <span className="text-[12px] text-slate-600">{prog.finished} of {prog.total} finished</span>
+                      <span className="text-[12px] text-slate-600">{fastP ? ((fastP.msg || 'Fast lane') + ' ' + fastP.pct + '%') : (prog.finished + ' of ' + prog.total + ' finished')}</span>
                       {running ? <span className="text-[12px] text-slate-500">time left about {fmtEta(eta)}</span> : <span className="text-[12px] font-semibold text-emerald-700">Run finished</span>}
                       <span className="ml-auto text-[11px] text-slate-500">{stats.active} running / queued | {stats.error + stats.stopped} failed</span>
                     </div>
