@@ -478,11 +478,11 @@ async function fastPass(list, cfg, cancelRef, setRow, onFinished, wantRuns) { /*
 /* FASTRUNS_V1: rebuild trades + minute MTM on the server for fast-lane rows that were not kept in memory */
 async function fetchFastRuns(items, cfg, isCancelled) {
   const out = {};
-  const SIZE = 20;
+  const SIZE = 40; /* FASTPIPE_V1 */
   for (let i = 0; i < items.length; i += SIZE) {
     if (isCancelled()) break;
     const part = items.slice(i, i + SIZE);
-    const body = JSON.stringify({ portfolio: true, weekdays: cfg.weekdays || [], dtes: cfg.dtes || [], prompts: part.map((s) => ({ no: s.no, raw: s.raw })), fromDate: cfg.fromDate, toDate: cfg.toDate, dateMode: cfg.dateMode, slippage: cfg.slippage === '' ? 0 : Number(cfg.slippage) });
+    const body = JSON.stringify({ portfolio: true, rebuildOnly: true, weekdays: cfg.weekdays || [], dtes: cfg.dtes || [], prompts: part.map((s) => ({ no: s.no, raw: s.raw })), fromDate: cfg.fromDate, toDate: cfg.toDate, dateMode: cfg.dateMode, slippage: cfg.slippage === '' ? 0 : Number(cfg.slippage) });
     const start = await fetch(API + '/bulk_fast_async', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body });
     if (!start.ok) throw new Error('Server could not start the rebuild (' + start.status + ')');
     const job = await start.json();
@@ -1365,21 +1365,28 @@ export default function BulkStrategyRunner({ user, isSubscribed, userCredits }) 
     const list = svList.slice();
     setSv((p) => ({ ...p, step: 'saving', done: 0, total: list.length, ok: 0, fail: [], err: '', cancelled: false, savedTo: p.folder === '__new__' ? (p.newName || '').trim() : svFolderName }));
     let prepErr = ''; /* FASTRUNS_V1 */
-    const need = list.filter((s) => !keepRef.current[s.no] && (rows[s.no] || {}).fast);
-    if (need.length) {
-      try {
-        const got = await fetchFastRuns(need, cfgRef.current || { dateMode, fromDate, toDate, slippage, weekdays, dtes }, () => svRef.current.cancel);
-        Object.keys(got).forEach((n) => { keepRef.current[n] = got[n]; });
-      } catch (e) { prepErr = (e && e.message) || 'Rebuild failed'; }
-    }
+    /* FASTPIPE_V1: rebuild 40 at a time, save each chunk as soon as it is ready, prepare the next chunk while saving */
+    const PCH = 40;
+    const prepCfg = cfgRef.current || { dateMode, fromDate, toDate, slippage, weekdays, dtes };
+    const prepChunk = (idx) => {
+      const part = list.slice(idx, idx + PCH).filter((s) => !keepRef.current[s.no] && (rows[s.no] || {}).fast);
+      if (!part.length) return Promise.resolve('');
+      return fetchFastRuns(part, prepCfg, () => svRef.current.cancel)
+        .then((got) => { Object.keys(got).forEach((n) => { keepRef.current[n] = got[n]; }); return ''; })
+        .catch((e) => (e && e.message) || 'Rebuild failed');
+    };
+    let nextPrep = prepChunk(0);
     let ok = 0; let done = 0;
     const fail = [];
-    for (const s of list) {
+    for (let li = 0; li < list.length; li++) {
+      const s = list[li];
       if (svRef.current.cancel) break;
+      if (li % PCH === 0) { prepErr = await nextPrep; nextPrep = prepChunk(li + PCH); } /* FASTPIPE_V1 */
       try {
         if (!keepRef.current[s.no]) throw new Error(prepErr || 'Could not rebuild this run on the server. Run it in the normal engine.');
         await saveCurToPortfolio(uid, s.no, keepRef.current[s.no], fid, (sv.copyName || '').trim() ? (list.length === 1 ? (sv.copyName || '').trim() : (sv.copyName || '').trim() + ' #' + s.no) : '');
         if (!(sv.copyName || '').trim()) markSaved(s.no, fid); else setRow(s.no, { saved: true, saveErr: '' });
+        if ((rows[s.no] || {}).fast) delete keepRef.current[s.no]; /* FASTPIPE_V1: free the rebuilt run (about 1 MB each) once it is saved */
         ok += 1;
       } catch (e) {
         const m = (e && e.message) || 'save failed';
