@@ -583,15 +583,22 @@ function qtParse(text) {
   legs.forEach((g) => {
     if (g.line < 0) { g.ok = false; return; }
     const ln = lines[g.line];
-    const mt = ln.match(/Target:\s*(?:(\d+(?:\.\d+)?)%\s*of premium|No target)/i);
-    const ms = ln.match(/Stop Loss:\s*(?:(\d+(?:\.\d+)?)%\s*of premium|No stop loss)/i);
+    /* QTOPT_V1: %, points, Rs + all four re-entry / re-execute options */
+    const num = '(\\d+(?:\\.\\d+)?)';
+    const read = (label, none) => {
+      const m = ln.match(new RegExp(label + ':\\s*(?:' + num + '%\\s*of premium|' + num + '\\s*points|Rs\\.?\\s*' + num + '|' + none + ')', 'i'));
+      return m ? { v: m[1] || m[2] || m[3] || '', u: m[2] ? 'pts' : m[3] ? 'rs' : 'pct' } : null;
+    };
+    const mt = read('Target', 'No target');
+    const ms = read('Stop Loss', 'No stop loss');
     g.ok = !!mt && !!ms;
-    g.tp = mt && mt[1] ? mt[1] : '';
-    g.sl = ms && ms[1] ? ms[1] : '';
-    const m1 = ln.match(/Re-entry\s+(\d+)x after SL/i);
-    const m2 = ln.match(/Re-execute\s+(\d+)x after TP/i);
-    g.re = m1 ? m1[1] : '0';
-    g.rx = m2 ? m2[1] : '0';
+    g.tp = mt ? mt.v : ''; g.tpu = mt ? mt.u : 'pct';
+    g.sl = ms ? ms.v : ''; g.slu = ms ? ms.u : 'pct';
+    const cnt = (re) => { const m = ln.match(re); return m ? m[1] : '0'; };
+    g.re = cnt(/Re-entry\s+(\d+)x after SL/i);
+    g.sx = cnt(/Re-execute\s+(\d+)x after SL/i);
+    g.te = cnt(/Re-entry\s+(\d+)x after TP/i);
+    g.rx = cnt(/Re-execute\s+(\d+)x after TP/i);
   });
   const mm = String(text || '').match(/Overall MTM Stop Loss Rs\s*([\d.]+)/i);
   return { legs, mtm: mm ? mm[1] : null, tgt: qtTarget(text) };
@@ -599,9 +606,13 @@ function qtParse(text) {
 function qtBuildLine(ln, g) {
   const lead = (ln.match(/^\s*-?\s*/) || [''])[0];
   const body = ln.slice(lead.length);
-  const rest = body.split('|').map((x) => x.trim()).filter((x) => x && !/^(Target:|Stop Loss:|Re-entry\s|Re-execute\s)/i.test(x));
-  const segs = ['Target: ' + (g.tp ? g.tp + '% of premium' : 'No target'), 'Stop Loss: ' + (g.sl ? g.sl + '% of premium' : 'No stop loss')];
+  const any = [g.re, g.sx, g.te, g.rx].some((n) => Number(n) > 0);
+  const rest = body.split('|').map((x) => x.trim()).filter((x) => x && !/^(Target:|Stop Loss:|Re-entry\s|Re-execute\s)/i.test(x) && !(any && /^No re-entry/i.test(x)));
+  const val = (v, u, none) => (!v ? none : u === 'pts' ? v + ' points' : u === 'rs' ? 'Rs ' + v : v + '% of premium');
+  const segs = ['Target: ' + val(g.tp, g.tpu, 'No target'), 'Stop Loss: ' + val(g.sl, g.slu, 'No stop loss')];
   if (g.sl && Number(g.re) > 0) segs.push('Re-entry ' + Number(g.re) + 'x after SL');
+  if (g.sl && Number(g.sx) > 0) segs.push('Re-execute ' + Number(g.sx) + 'x after SL');
+  if (Number(g.te) > 0) segs.push('Re-entry ' + Number(g.te) + 'x after TP');
   if (Number(g.rx) > 0) segs.push('Re-execute ' + Number(g.rx) + 'x after TP');
   return lead + segs.concat(rest).join(' | ');
 }
@@ -628,17 +639,24 @@ function QuickTweak({ text, onChange, disabled }) {
       <div className="mb-2 text-[12px] font-semibold text-indigo-800">Quick tweak <span className="font-normal text-slate-500">(edits the prompt above, then press Re-test. Tick Fast lane in step 2 to run it in seconds)</span></div>
       {info.legs.map((g, i) => (
         <div key={i} className="mb-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px] text-slate-700">
-          <span className="w-full text-[11px] text-slate-500">{g.title}{Number(g.re) > 1 ? <b className="ml-2 text-amber-700">Re-entry above 1 runs with the normal engine (not Fast lane)</b> : null}</span>
+          <span className="w-full text-[11px] text-slate-500">{g.title}{Number(g.re) > 1 || Number(g.sx) > 0 || Number(g.te) > 0 || g.tpu === 'rs' || g.slu === 'rs' ? <b className="ml-2 text-amber-700">This runs with the normal engine (not Fast lane)</b> : null}</span>
           {g.ok ? (
             <>
-              <label className="flex items-center gap-1">Target %<input type="number" min="0" step="1" disabled={disabled} value={g.tp} onChange={(e) => onChange(qtSetLeg(text, i, { tp: qtWhole(e.target.value) }))} className={inp} /></label>
-              <label className="flex items-center gap-1">SL %<input type="number" min="0" step="1" disabled={disabled} value={g.sl} onChange={(e) => onChange(qtSetLeg(text, i, { sl: qtWhole(e.target.value) }))} className={inp} /></label>
-              <label className="flex items-center gap-1">Re-entry after SL
-                <select disabled={disabled || !g.sl} value={String(Number(g.re) || 0)} onChange={(e) => onChange(qtSetLeg(text, i, { re: e.target.value }))} className={inp}>
-                  {[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((n) => <option key={n} value={String(n)}>{n}</option>)}
-                </select>
-              </label>
-              <label className="flex items-center gap-1">Re-execute after TP<input type="number" min="0" max="10" step="1" disabled={disabled} value={g.rx} onChange={(e) => onChange(qtSetLeg(text, i, { rx: String(Math.min(10, Number(qtWhole(e.target.value)) || 0)) }))} className={inp} /></label>
+              {[['Target', 'tp', 'tpu'], ['SL', 'sl', 'slu']].map(([name, k, u]) => (
+                <label key={k} className="flex items-center gap-1">{name}
+                  <input type="number" min="0" step="1" disabled={disabled} value={g[k]} onChange={(e) => onChange(qtSetLeg(text, i, { [k]: qtWhole(e.target.value) }))} className={inp} />
+                  <select disabled={disabled || !g[k]} value={g[u]} onChange={(e) => onChange(qtSetLeg(text, i, { [u]: e.target.value }))} className={inp}>
+                    <option value="pct">%</option><option value="pts">Pts</option><option value="rs">Rs</option>
+                  </select>
+                </label>
+              ))}
+              {[['Re-entry after SL', 're', 'sx', 'sl'], ['Re-execute after SL', 'sx', 're', 'sl'], ['Re-entry after TP', 'te', 'rx', 'tp'], ['Re-execute after TP', 'rx', 'te', 'tp']].map(([name, k, other, need]) => (
+                <label key={k} className="flex items-center gap-1">{name}
+                  <select disabled={disabled || !g[need]} value={String(Number(g[k]) || 0)} onChange={(e) => onChange(qtSetLeg(text, i, e.target.value === '0' ? { [k]: '0' } : { [k]: e.target.value, [other]: '0' }))} className={inp}>
+                    {[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((n) => <option key={n} value={String(n)}>{n}</option>)}
+                  </select>
+                </label>
+              ))}
             </>
           ) : (
             <span className="text-amber-700">Custom risk line (points or other format). Edit it in the prompt text.</span>
