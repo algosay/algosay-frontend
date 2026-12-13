@@ -475,6 +475,45 @@ async function fastPass(list, cfg, cancelRef, setRow, onFinished, wantRuns) { /*
   }
 }
 
+/* FASTRUNS_V1: rebuild trades + minute MTM on the server for fast-lane rows that were not kept in memory */
+async function fetchFastRuns(items, cfg, isCancelled) {
+  const out = {};
+  const SIZE = 20;
+  for (let i = 0; i < items.length; i += SIZE) {
+    if (isCancelled()) break;
+    const part = items.slice(i, i + SIZE);
+    const body = JSON.stringify({ portfolio: true, weekdays: cfg.weekdays || [], dtes: cfg.dtes || [], prompts: part.map((s) => ({ no: s.no, raw: s.raw })), fromDate: cfg.fromDate, toDate: cfg.toDate, dateMode: cfg.dateMode, slippage: cfg.slippage === '' ? 0 : Number(cfg.slippage) });
+    const start = await fetch(API + '/bulk_fast_async', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body });
+    if (!start.ok) throw new Error('Server could not start the rebuild (' + start.status + ')');
+    const job = await start.json();
+    if (!job || !job.job_id) throw new Error('Server did not return a job id');
+    const began = Date.now();
+    let failures = 0;
+    let st = null;
+    for (;;) {
+      if (isCancelled()) return out;
+      await sleep(1500);
+      if (Date.now() - began > 15 * 60 * 1000) throw new Error('Rebuild timed out');
+      try {
+        const r = await fetch(API + '/run_strategy_progress/' + job.job_id, { cache: 'no-store' });
+        if (r.status === 404) throw new Error('Rebuild job expired');
+        st = await r.json();
+        failures = 0;
+      } catch (e) {
+        if (String((e && e.message) || e).indexOf('expired') >= 0) throw e;
+        failures += 1;
+        if (failures >= 10) throw new Error('Lost connection to server');
+        continue;
+      }
+      if (st.status === 'done' || st.status === 'error') break;
+    }
+    if (st.status === 'error') throw new Error(st.error || 'Rebuild failed');
+    ((st.result && st.result.results) || []).forEach((x) => {
+      if (x && x.run && x.run.summary && x.run.payload) out[x.no] = { cur: { summary: x.run.summary, payload: x.run.payload }, name: x.run.name || ('fast #' + x.no) };
+    });
+  }
+  return out;
+}
 /* ---------- file reading: txt, md, csv, json, docx, log ---------- */
 function decodeBytes(buf) {
   const u = new Uint8Array(buf);
@@ -736,7 +775,7 @@ export default function BulkStrategyRunner({ user, isSubscribed, userCredits }) 
   const [saveP, setSaveP] = useState(false);
   const [saveMode, setSaveMode] = useState('all');
   /* PATCH_SAVEPF_V1: save to portfolio after the run */
-  const keepRef = useRef({});
+  const keepRef = useRef({}); const cfgRef = useRef(null); /* FASTRUNS_V1 */
   const svRef = useRef({ cancel: false });
   const [sv, setSv] = useState({ open: false, step: 'setup', src: 'profit', topN: 50, folder: '', newName: '', done: 0, total: 0, ok: 0, fail: [], used: null, err: '', cancelled: false, savedTo: '' });
   const [folders, setFolders] = useState([]);
@@ -1127,6 +1166,7 @@ export default function BulkStrategyRunner({ user, isSubscribed, userCredits }) 
     }
 
     const cfg = { uid, dateMode, fromDate, toDate, timeframe, slippage, weekdays, dtes };
+    cfgRef.current = cfg; /* FASTRUNS_V1 */
     cancelRef.current = false;
     lastPct.current = {};
     startedAt.current = Date.now();
@@ -1262,7 +1302,7 @@ export default function BulkStrategyRunner({ user, isSubscribed, userCredits }) 
   /* PATCH_SAVEPF_V1: save to portfolio after the run */
   const saveable = useMemo(() => parsed.filter((s) => {
     const r = rows[s.no] || {};
-    return r.status === 'done' && !r.noTrades && !!keepRef.current[s.no] && r.res && typeof r.res.pnl === 'number';
+    return r.status === 'done' && !r.noTrades && (!!keepRef.current[s.no] || !!r.fast) && r.res && typeof r.res.pnl === 'number';
   }), [parsed, rows]);
   const svTargetId = sv.folder === '__new__' ? ((folders.find((f) => String(f.name).toLowerCase() === (sv.newName || '').trim().toLowerCase()) || {}).id ?? null) : (sv.folder || '');
   const svAvail = useMemo(() => saveable.filter((s) => (sv.copyName || '').trim() !== '' || svTargetId === null || !(((rows[s.no] || {}).savedIn) || []).includes(svTargetId)), [saveable, rows, svTargetId, sv.copyName]);
@@ -1324,11 +1364,20 @@ export default function BulkStrategyRunner({ user, isSubscribed, userCredits }) 
     try { fid = await svResolveFolder(); } catch (e) { setSv((p) => ({ ...p, step: 'setup', err: (e && e.message) || 'Could not prepare the folder.' })); return; }
     const list = svList.slice();
     setSv((p) => ({ ...p, step: 'saving', done: 0, total: list.length, ok: 0, fail: [], err: '', cancelled: false, savedTo: p.folder === '__new__' ? (p.newName || '').trim() : svFolderName }));
+    let prepErr = ''; /* FASTRUNS_V1 */
+    const need = list.filter((s) => !keepRef.current[s.no] && (rows[s.no] || {}).fast);
+    if (need.length) {
+      try {
+        const got = await fetchFastRuns(need, cfgRef.current || { dateMode, fromDate, toDate, slippage, weekdays, dtes }, () => svRef.current.cancel);
+        Object.keys(got).forEach((n) => { keepRef.current[n] = got[n]; });
+      } catch (e) { prepErr = (e && e.message) || 'Rebuild failed'; }
+    }
     let ok = 0; let done = 0;
     const fail = [];
     for (const s of list) {
       if (svRef.current.cancel) break;
       try {
+        if (!keepRef.current[s.no]) throw new Error(prepErr || 'Could not rebuild this run on the server. Run it in the normal engine.');
         await saveCurToPortfolio(uid, s.no, keepRef.current[s.no], fid, (sv.copyName || '').trim() ? (list.length === 1 ? (sv.copyName || '').trim() : (sv.copyName || '').trim() + ' #' + s.no) : '');
         if (!(sv.copyName || '').trim()) markSaved(s.no, fid); else setRow(s.no, { saved: true, saveErr: '' });
         ok += 1;
