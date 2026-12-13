@@ -418,13 +418,13 @@ async function runOne(payload, onProgress, cancelRef, onResult) {
 }
 
 /* BULK_FAST_UI_V1: one request for the whole list. Strategies the fast lane cannot do exactly come back as "engine" and run the normal way. */
-async function fastPass(list, cfg, cancelRef, setRow, onFinished) {
+async function fastPass(list, cfg, cancelRef, setRow, onFinished, wantRuns) { /* FASTSAVE_V1 */
   const all = { left: list.slice(), done: 0, note: '' };
   try {
     const sj = await (await fetch(API + '/bulk_fast_status', { cache: 'no-store' })).json();
     if (!sj || !sj.available) return { ...all, note: 'Fast mode is not available on the server' + (sj && sj.reason ? ' (' + sj.reason + ')' : '') + '. Running normally.' };
     list.forEach((s) => setRow(s.no, { status: 'running', pct: 0, stage: 'run', msg: 'Fast lane' }));
-    const body = JSON.stringify({ prompts: list.map((s) => ({ no: s.no, raw: s.raw })), fromDate: cfg.fromDate, toDate: cfg.toDate, dateMode: cfg.dateMode, slippage: cfg.slippage === '' ? 0 : Number(cfg.slippage) });
+    const body = JSON.stringify({ portfolio: !!wantRuns, prompts: list.map((s) => ({ no: s.no, raw: s.raw })), fromDate: cfg.fromDate, toDate: cfg.toDate, dateMode: cfg.dateMode, slippage: cfg.slippage === '' ? 0 : Number(cfg.slippage) });
     const start = await fetch(API + '/bulk_fast_async', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body });
     if (!start.ok) throw new Error('could not start (' + start.status + ')');
     const job = await start.json();
@@ -450,7 +450,7 @@ async function fastPass(list, cfg, cancelRef, setRow, onFinished) {
       if (st.status === 'done' || st.status === 'error') break;
     }
     if (st.status === 'error') throw new Error(st.error || 'failed');
-    const byNo = {};
+    const byNo = {}; const runs = {};
     ((st.result && st.result.results) || []).forEach((x) => { byNo[x.no] = x; });
     const left = [];
     let done = 0;
@@ -458,6 +458,7 @@ async function fastPass(list, cfg, cancelRef, setRow, onFinished) {
       const x = byNo[s.no];
       if (x && x.status === 'done' && x.res) {
         done += 1;
+        if (x.run && x.run.summary && x.run.payload) runs[s.no] = { cur: { summary: x.run.summary, payload: x.run.payload }, name: x.run.name || ('fast #' + s.no) };
         setRow(s.no, { status: 'done', pct: 100, msg: '', err: '', res: x.res, noTrades: !(x.res.trades > 0), fast: true, used: describeCfg(cfg) + ' | fast lane' });
       } else {
         setRow(s.no, { status: 'queued', pct: 0, msg: '' });
@@ -465,7 +466,7 @@ async function fastPass(list, cfg, cancelRef, setRow, onFinished) {
       }
     });
     if (onFinished) onFinished(done);
-    return { left, done, note: '' };
+    return { left, done, note: '', runs };
   } catch (e) {
     list.forEach((s) => setRow(s.no, { status: 'queued', pct: 0, msg: '' }));
     if (e && e.message === 'Cancelled') return { ...all, note: '' };
@@ -1143,10 +1144,23 @@ export default function BulkStrategyRunner({ user, isSubscribed, userCredits }) 
     const failList = [];
     let crash = '';
     let queue = list.slice();
-    if (fastMode && !single && !saveP && !weekdays.length && !dtes.length) { /* BULK_FAST_UI_V1 */
-      const fp = await fastPass(list, cfg, cancelRef, setRow, (n) => setProg((p) => ({ ...p, finished: p.finished + n })));
+    if (fastMode && !single && !weekdays.length && !dtes.length) { /* BULK_FAST_UI_V1 */
+      const fp = await fastPass(list, cfg, cancelRef, setRow, (n) => setProg((p) => ({ ...p, finished: p.finished + n })), saveP);
       queue = fp.left.slice();
       okN += fp.done;
+      if (saveP) { /* FASTSAVE_V1: save fast-lane results exactly like the normal path */
+        const fruns = fp.runs || {};
+        for (const s of list) {
+          if (cancelRef.current) break;
+          const k = fruns[s.no];
+          if (!k) continue;
+          const sm = k.cur.summary;
+          if (!(sm.tradesCount > 0)) continue;
+          keepRef.current[s.no] = k;
+          if (saveMode === 'profit' && !(sm.totalPnl > 0)) { setRow(s.no, { saved: false, saveErr: '', skipped: true }); continue; }
+          try { await saveCurToPortfolio(uid, s.no, k, folderId, ''); markSaved(s.no, folderId); } catch (e) { setRow(s.no, { saveErr: (e && e.message) || 'save failed' }); }
+        }
+      }
       if (fp.note) flash('err', fp.note);
     }
     const worker = async () => {
