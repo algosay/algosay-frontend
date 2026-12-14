@@ -925,7 +925,7 @@ function QuickTweak({ text, onChange, disabled }) {
                     </div>
                   ) : null}
                 </QtCard>
-                <QtCard title="SL to cost" hint="Move SL to entry once profit reaches the trigger" on={costOn} disabled={disabled || g.cxCustom} onToggle={(v) => set({ cx: v ? '20' : '', cxu: 'pts' })}>
+                <QtCard title="SL to cost" hint="Move SL to entry once profit reaches the trigger" on={costOn} disabled={disabled || g.cxCustom} onToggle={(v) => set({ cx: v ? '10' : '', cxu: 'pct' }) /* QTPCT_V1 */}>
                   {g.cxCustom ? <div className="text-[11px] text-amber-700">Custom wording in the prompt. Edit it there.</div> : null}
                   {costOn ? (
                     <div className="grid grid-cols-2 gap-2">
@@ -934,7 +934,7 @@ function QuickTweak({ text, onChange, disabled }) {
                     </div>
                   ) : null}
                 </QtCard>
-                <QtCard title="Lock and trail" hint="At profit, lock; then for every + more, move the lock" on={lockOn} disabled={disabled || g.lkCustom} onToggle={(v) => set(v ? { lkt: '20', lkp: '8', lkx: '10', lky: '5', lku: 'pts' } : { lkt: '', lkp: '', lkx: '', lky: '' })}>
+                <QtCard title="Lock and trail" hint="At profit, lock; then for every + more, move the lock" on={lockOn} disabled={disabled || g.lkCustom} onToggle={(v) => set(v ? { lkt: '15', lkp: '5', lkx: '5', lky: '3', lku: 'pct' } : { lkt: '', lkp: '', lkx: '', lky: '' })}>
                   {g.lkCustom ? <div className="text-[11px] text-amber-700">Custom wording in the prompt. Edit it there.</div> : null}
                   {lockOn ? (
                     <div className="grid grid-cols-2 gap-2">
