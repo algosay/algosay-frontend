@@ -779,26 +779,27 @@ function QuickTweak({ text, onChange, disabled }) {
   );
 }
 
-/* TWEAKLAB_V1: Quick tweak -> Baseline / Variant / Delta with REAL numbers (fast lane, else normal engine) */
-const TW_ROWS = [
-  ['Net P&L', 'net', 'inr', 1], ['Trades', 'trades', 'int', 0], ['Win %', 'winPct', 'pct', 1],
-  ['Profit factor', 'pf', 'dec', 1], ['Max drawdown', 'maxDD', 'inr', 1], ['Avg win', 'avgWin', 'inr', 1],
-  ['Avg loss', 'avgLoss', 'inr', -1], ['Expectancy / trade', 'expectancy', 'inr', 1], ['Expectancy ratio', 'expRatio', 'dec', 1],
+/* TWEAKLAB_V2: Tweak lab with grouped matrix, verdict, full screen */
+const TW_GROUPS = [
+  ['Returns', [['Net P&L', 'net', 'inr', 1], ['Max profit (1 trade)', 'maxProfit', 'inr', 1], ['Max loss (1 trade)', 'maxLoss', 'inr', 1], ['Best day', 'bestDay', 'inr', 1], ['Worst day', 'worstDay', 'inr', 1]]],
+  ['Risk', [['Max drawdown', 'maxDD', 'inr', 1], ['Longest DD (days)', 'ddDays', 'int', -1], ['R / MDD', 'rmdd', 'dec', 1], ['Profit factor', 'pf', 'dec', 1]]],
+  ['Trade quality', [['Trades', 'trades', 'int', 0], ['Win %', 'winPct', 'pct', 1], ['Day win %', 'dayWin', 'pct', 1], ['Avg win', 'avgWin', 'inr', 1], ['Avg loss', 'avgLoss', 'inr', -1], ['Risk : reward', 'rr', 'rr', 1], ['Expectancy / trade', 'expectancy', 'inr', 1], ['Expectancy ratio', 'expRatio', 'dec', 1]]],
 ];
 function twMetrics(rows) {
   const n = rows.length;
-  if (!n) return { trades: 0, net: 0, winPct: null, pf: null, maxDD: 0, avgWin: null, avgLoss: null, expectancy: null, expRatio: null, exits: {} };
+  if (!n) return { trades: 0, net: 0, winPct: null, dayWin: null, pf: null, maxDD: 0, ddDays: 0, rmdd: null, maxProfit: null, maxLoss: null, bestDay: null, worstDay: null, avgWin: null, avgLoss: null, rr: null, expectancy: null, expRatio: null, exits: {} };
   const sum = (a) => a.reduce((x, y) => x + y, 0);
   const nets = rows.map((r) => r.net);
   const w = nets.filter((x) => x > 0); const l = nets.filter((x) => x < 0);
   const daily = {};
   rows.forEach((r) => { const d = String(r.d).slice(0, 10); daily[d] = (daily[d] || 0) + r.net; });
-  let cum = 0; let peak = 0; let dd = 0;
-  Object.keys(daily).sort().forEach((d) => { cum += daily[d]; if (cum > peak) peak = cum; if (cum - peak < dd) dd = cum - peak; });
+  const days = Object.keys(daily).sort(); const dv = days.map((d) => daily[d]);
+  let cum = 0; let peak = 0; let dd = 0; let run = 0; let bestRun = 0;
+  dv.forEach((v) => { cum += v; if (cum >= peak) { peak = cum; run = 0; } else { run += 1; if (run > bestRun) bestRun = run; } if (cum - peak < dd) dd = cum - peak; });
   const net = sum(nets); const avgWin = w.length ? sum(w) / w.length : 0; const avgLoss = l.length ? -sum(l) / l.length : 0; const exp = net / n;
   const exits = {};
   rows.forEach((r) => { exits[r.rsn] = (exits[r.rsn] || 0) + 1; });
-  return { trades: n, net, winPct: (100 * w.length) / n, pf: l.length ? sum(w) / Math.abs(sum(l)) : null, maxDD: dd, avgWin, avgLoss, expectancy: exp, expRatio: avgLoss ? exp / avgLoss : null, exits };
+  return { trades: n, net, winPct: (100 * w.length) / n, dayWin: (100 * dv.filter((x) => x > 0).length) / dv.length, pf: l.length ? sum(w) / Math.abs(sum(l)) : null, maxDD: dd, ddDays: bestRun, rmdd: dd ? net / Math.abs(dd) : null, maxProfit: Math.max(...nets), maxLoss: Math.min(...nets), bestDay: Math.max(...dv), worstDay: Math.min(...dv), avgWin, avgLoss, rr: avgLoss ? avgWin / avgLoss : null, expectancy: exp, expRatio: avgLoss ? exp / avgLoss : null, exits };
 }
 async function twFast(baseline, variant, cfg) {
   const body = JSON.stringify({ baseline, variant, fromDate: cfg.fromDate, toDate: cfg.toDate, dateMode: cfg.dateMode, slippage: cfg.slippage === '' ? 0 : Number(cfg.slippage), weekdays: cfg.weekdays || [], dtes: cfg.dtes || [] });
@@ -842,9 +843,10 @@ async function twNormal(prompt, cfg, cancelRef) {
 }
 function twFmt(kind, v) {
   if (v === null || v === undefined || Number.isNaN(v)) return '-';
-  if (kind === 'inr') return Math.round(v).toLocaleString('en-IN');
+  if (kind === 'inr') return (v < 0 ? '\u2212' : '') + '\u20B9' + Math.abs(Math.round(v)).toLocaleString('en-IN');
   if (kind === 'int') return String(Math.round(v));
   if (kind === 'pct') return Number(v).toFixed(2) + '%';
+  if (kind === 'rr') return '1 : ' + Number(v).toFixed(2);
   return Number(v).toFixed(2);
 }
 function TweakCompare({ baseText, variantText, cfg, uid, isSubscribed, disabled }) {
@@ -853,8 +855,15 @@ function TweakCompare({ baseText, variantText, cfg, uid, isSubscribed, disabled 
   const [cur, setCur] = useState(null);
   const [hist, setHist] = useState([]);
   const [baseOv, setBaseOv] = useState(null);
+  const [fs, setFs] = useState(false);
   const cancel = useRef(false);
   const baseline = baseOv ? baseOv.text : baseText;
+  useEffect(() => {
+    if (!fs) return undefined;
+    const h = (e) => { if (e.key === 'Escape') setFs(false); };
+    window.addEventListener('keydown', h);
+    return () => window.removeEventListener('keydown', h);
+  }, [fs]);
   const chipCls = (v) => (v === null || v === undefined ? 'bg-slate-100 text-slate-500' : v >= 0.3 ? 'bg-emerald-100 text-emerald-800' : v >= 0 ? 'bg-amber-100 text-amber-800' : 'bg-rose-100 text-rose-800');
   const go = async () => {
     if (busy) return;
@@ -882,53 +891,80 @@ function TweakCompare({ baseText, variantText, cfg, uid, isSubscribed, disabled 
     } catch (e) { setMsg('Failed: ' + ((e && e.message) || e)); }
     setBusy(false);
   };
-  const eng = cur ? cur.v : null;
   const bm = cur && cur.b.metrics; const vm = cur && cur.v.metrics;
+  let better = 0; let worse = 0; let tot = 0;
+  if (bm && vm) {
+    TW_GROUPS.forEach((g) => g[1].forEach(([, k, , dir]) => {
+      const a = bm[k]; const b = vm[k];
+      if (!dir || a === null || a === undefined || b === null || b === undefined) return;
+      const d = b - a;
+      if (Math.abs(d) < 1e-9) return;
+      tot += 1;
+      if (d * dir > 0) better += 1; else worse += 1;
+    }));
+  }
+  const netD = bm && vm ? vm.net - bm.net : 0;
   return (
-    <div className="mx-4 mb-3 max-h-[38vh] overflow-y-auto rounded-lg border border-emerald-200 bg-emerald-50/40 p-3">
+    <div className={fs ? 'fixed inset-0 z-[10020] overflow-y-auto bg-white p-5' : 'mx-4 mb-3 max-h-[42vh] overflow-y-auto rounded-xl border border-emerald-200 bg-emerald-50/40 p-3'}>
       <div className="mb-2 flex flex-wrap items-center gap-2">
-        <span className="text-[12px] font-semibold text-emerald-800">Tweak lab</span>
-        <span className="text-[11px] text-slate-500">Baseline = {baseOv ? 'saved baseline' : 'original prompt'}, Variant = the prompt in the box above</span>
-        <button type="button" disabled={busy || disabled || !variantText.trim()} onClick={go} className="ml-auto cursor-pointer rounded-lg bg-emerald-600 px-3 py-1 text-[12px] font-semibold text-white disabled:opacity-40">{busy ? 'Working...' : 'Compare'}</button>
-        {baseOv ? <button type="button" onClick={() => setBaseOv(null)} className="cursor-pointer text-[11px] font-semibold text-indigo-600 hover:underline">Back to original baseline</button> : null}
+        <span className="text-[13px] font-bold text-emerald-800">Tweak lab</span>
+        <span className="text-[11px] text-slate-500">Baseline = {baseOv ? 'saved baseline' : 'original prompt'} | Variant = the prompt in the box above</span>
+        <div className="ml-auto flex items-center gap-2">
+          {baseOv ? <button type="button" onClick={() => setBaseOv(null)} className="cursor-pointer text-[11px] font-semibold text-indigo-600 hover:underline">Back to original baseline</button> : null}
+          <button type="button" onClick={() => setFs((v) => !v)} className="cursor-pointer rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-[12px] font-semibold text-slate-700 hover:bg-slate-100">{fs ? 'Close full screen' : 'Full screen'}</button>
+          <button type="button" disabled={busy || disabled || !variantText.trim()} onClick={go} className="cursor-pointer rounded-lg bg-emerald-600 px-4 py-1 text-[12px] font-semibold text-white disabled:opacity-40">{busy ? 'Working...' : 'Compare'}</button>
+        </div>
       </div>
       {msg ? <div className="mb-2 text-[12px] text-slate-600">{msg}</div> : null}
-      {eng ? (
+      {cur ? (
         <div className="mb-2 flex flex-wrap gap-2 text-[11px] font-semibold">
           {[['Baseline', cur.b], ['Variant', cur.v]].map(([nm, s]) => (
-            <span key={nm} className={'rounded-full border px-2 py-0.5 ' + (s.engine === 'fast' ? 'border-emerald-300 bg-white text-emerald-700' : 'border-amber-300 bg-white text-amber-800')}>{nm}: {s.engine === 'fast' ? '\u26A1 Fast lane' : '\u21A9 Normal engine \u00B7 ' + (s.reason || 'ran in normal engine')}</span>
+            <span key={nm} className={'rounded-full border bg-white px-2 py-0.5 ' + (s.engine === 'fast' ? 'border-emerald-300 text-emerald-700' : 'border-amber-300 text-amber-800')}>{nm}: {s.engine === 'fast' ? '\u26A1 Fast lane' : '\u21A9 Normal engine \u00B7 ' + (s.reason || 'ran in normal engine')}</span>
           ))}
         </div>
       ) : null}
       {bm && vm ? (
-        <table className="min-w-full text-[12px]">
-          <thead className="text-left text-slate-500"><tr><th className="py-1 pr-3">Metric</th><th className="py-1 pr-3">Baseline</th><th className="py-1 pr-3">Variant</th><th className="py-1">\u0394</th></tr></thead>
-          <tbody>
-            {TW_ROWS.map(([lab, k, kind, dir]) => {
-              const a = bm[k]; const b = vm[k];
-              const d = a === null || a === undefined || b === null || b === undefined ? null : b - a;
-              const zero = d !== null && Math.abs(d) < 1e-9;
-              const cls = d === null || zero || dir === 0 ? 'text-slate-500' : d * dir > 0 ? 'text-emerald-700 font-semibold' : 'text-rose-700 font-semibold';
-              return (
-                <tr key={k} className="border-t border-emerald-100">
-                  <td className="py-1 pr-3 text-slate-600">{lab}</td>
-                  <td className="py-1 pr-3">{k === 'expRatio' ? <span className={'rounded px-1.5 py-0.5 ' + chipCls(a)}>{twFmt(kind, a)}</span> : twFmt(kind, a)}</td>
-                  <td className="py-1 pr-3">{k === 'expRatio' ? <span className={'rounded px-1.5 py-0.5 ' + chipCls(b)}>{twFmt(kind, b)}</span> : twFmt(kind, b)}</td>
-                  <td className={'py-1 ' + cls}>{d === null ? '-' : (d > 0 && !zero ? '+' : '') + twFmt(kind, zero ? 0 : d)}</td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
+        <>
+          <div className={'mb-2 rounded-lg border px-3 py-2 text-[13px] font-bold ' + (tot === 0 ? 'border-slate-200 bg-white text-slate-700' : better >= worse ? 'border-emerald-300 bg-emerald-50 text-emerald-800' : 'border-rose-300 bg-rose-50 text-rose-800')}>
+            {tot === 0 ? 'No difference. \u0394 = 0 on every metric.' : (better >= worse ? '\u25B2 ' : '\u25BC ') + 'Variant is better on ' + better + ' of ' + tot + ' metrics | Net ' + (netD >= 0 ? '+' : '\u2212') + '\u20B9' + Math.abs(Math.round(netD)).toLocaleString('en-IN')}
+          </div>
+          <table className="min-w-full text-[12px]">
+            <thead className="text-left text-slate-500"><tr><th className="py-1 pr-3">Metric</th><th className="py-1 pr-3">Baseline</th><th className="py-1 pr-3">Variant</th><th className="py-1">{'\u0394'}</th></tr></thead>
+            <tbody>
+              {TW_GROUPS.map(([gn, rows]) => (
+                <React.Fragment key={gn}>
+                  <tr><td colSpan={4} className="bg-slate-100 px-2 py-1 text-[10px] font-bold uppercase tracking-wider text-slate-500">{gn}</td></tr>
+                  {rows.map(([lab, k, kind, dir]) => {
+                    const a = bm[k]; const b = vm[k];
+                    const ok = a !== null && a !== undefined && b !== null && b !== undefined && !Number.isNaN(a) && !Number.isNaN(b);
+                    const d = ok ? b - a : null;
+                    const zero = ok && Math.abs(d) < 1e-9;
+                    const cls = !ok || zero || dir === 0 ? 'text-slate-500' : d * dir > 0 ? 'text-emerald-700 font-semibold' : 'text-rose-700 font-semibold';
+                    const pc = ok && !zero && kind === 'inr' && a !== 0 ? ' (' + (d > 0 ? '+' : '') + ((d / Math.abs(a)) * 100).toFixed(1) + '%)' : '';
+                    const cell = (v) => (k === 'expRatio' ? <span className={'rounded px-1.5 py-0.5 font-semibold ' + chipCls(v)}>{twFmt(kind, v)}</span> : twFmt(kind, v));
+                    return (
+                      <tr key={k} className="border-t border-emerald-100">
+                        <td className="py-1 pr-3 text-slate-600">{lab}</td>
+                        <td className="py-1 pr-3">{cell(a)}</td>
+                        <td className="py-1 pr-3">{cell(b)}</td>
+                        <td className={'py-1 ' + cls}>{!ok ? '-' : zero ? '0' : (d > 0 ? '+' : '') + (kind === 'inr' ? Math.round(d).toLocaleString('en-IN') : kind === 'int' ? String(Math.round(d)) : d.toFixed(2)) + pc}</td>
+                      </tr>
+                    );
+                  })}
+                </React.Fragment>
+              ))}
+            </tbody>
+          </table>
+          <div className="mt-1 text-[11px] text-slate-500">Exit mix (variant): {Object.keys(vm.exits || {}).map((k) => k + ' ' + vm.exits[k]).join(' | ') || '-'}. Drawdown, best / worst day and day win % are on a day basis. R / MDD = Net / Max drawdown.</div>
+        </>
       ) : null}
-      {bm && vm ? <div className="mt-1 text-[11px] text-slate-500">Exit mix (variant): {Object.keys(vm.exits || {}).map((k) => k + ' ' + vm.exits[k]).join(' | ') || '-'}. Max drawdown is on a day basis.</div> : null}
       {hist.length ? (
-        <div className="mt-2">
+        <div className="mt-3">
           <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">Tweak history</div>
           {hist.map((h, i) => (
             <div key={i} className="flex items-center gap-2 border-t border-emerald-100 py-1 text-[11px] text-slate-600">
               <span>{h.t}</span><span>{h.engine === 'fast' ? '\u26A1' : '\u21A9'}</span>
-              <span>Net {h.m ? twFmt('inr', h.m.net) : '-'} | Trades {h.m ? h.m.trades : '-'} | PF {h.m ? twFmt('dec', h.m.pf) : '-'}</span>
+              <span>Net {h.m ? twFmt('inr', h.m.net) : '-'} | Trades {h.m ? h.m.trades : '-'} | PF {h.m ? twFmt('dec', h.m.pf) : '-'} | R/MDD {h.m ? twFmt('dec', h.m.rmdd) : '-'}</span>
               <button type="button" onClick={() => { setBaseOv({ text: h.text }); setCur(null); setMsg('Baseline set. Press Compare.'); }} className="ml-auto cursor-pointer font-semibold text-indigo-600 hover:underline">Set as baseline</button>
             </div>
           ))}
