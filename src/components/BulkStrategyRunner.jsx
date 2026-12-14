@@ -849,7 +849,8 @@ function twFmt(kind, v) {
   if (kind === 'rr') return '1 : ' + Number(v).toFixed(2);
   return Number(v).toFixed(2);
 }
-function TweakCompare({ baseText, variantText, cfg, uid, isSubscribed, disabled }) {
+function TweakCompare({ baseText, variantText, cfg, uid, isSubscribed, disabled, signal, onSignalUsed }) {
+  const rootRef = useRef(null); /* FULLVIEW_V1 */
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState('');
   const [cur, setCur] = useState(null);
@@ -891,6 +892,13 @@ function TweakCompare({ baseText, variantText, cfg, uid, isSubscribed, disabled 
     } catch (e) { setMsg('Failed: ' + ((e && e.message) || e)); }
     setBusy(false);
   };
+  useEffect(() => { /* FULLVIEW_V1 */
+    if (!signal) return;
+    if (onSignalUsed) onSignalUsed();
+    if (rootRef.current) rootRef.current.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    go();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [signal]);
   const bm = cur && cur.b.metrics; const vm = cur && cur.v.metrics;
   let better = 0; let worse = 0; let tot = 0;
   if (bm && vm) {
@@ -905,7 +913,7 @@ function TweakCompare({ baseText, variantText, cfg, uid, isSubscribed, disabled 
   }
   const netD = bm && vm ? vm.net - bm.net : 0;
   return (
-    <div className={fs ? 'fixed inset-0 z-[10020] overflow-y-auto bg-white p-5' : 'mx-4 mb-3 max-h-[42vh] overflow-y-auto rounded-xl border border-emerald-200 bg-emerald-50/40 p-3'}>
+    <div ref={rootRef} className={fs ? 'fixed inset-0 z-[10020] overflow-y-auto bg-white p-5' : 'rounded-xl border border-emerald-200 bg-emerald-50/40 p-3'}>
       <div className="mb-2 flex flex-wrap items-center gap-2">
         <span className="text-[13px] font-bold text-emerald-800">Tweak lab</span>
         <span className="text-[11px] text-slate-500">Baseline = {baseOv ? 'saved baseline' : 'original prompt'} | Variant = the prompt in the box above</span>
@@ -1247,6 +1255,48 @@ const Stat = ({ label, value, cls }) => (
   </div>
 );
 
+/* FULLVIEW_V1: grouped full matrix, with Before -> After after an edit and re-test */
+const FM_GROUPS = [
+  ['Returns', [['P&L', 'pnl', 'inr', 1], ['After charges', 'afterCharges', 'inr', 1], ['Expectancy / day', 'expDay', 'inr', 1], ['Avg win day', 'avgWinD', 'inr', 1], ['Avg loss day', 'avgLossD', 'inr', 1]]],
+  ['Risk', [['Max DD', 'maxDD', 'inr', 1], ['Worst day', 'worstDay', 'inr', 1], ['Longest DD (days)', 'ddDays', 'num', -1], ['R / MDD', 'rmdd', 'num', 1]]],
+  ['Trade quality', [['Trades', 'trades', 'num', 0], ['Trade win %', 'tradeWin', 'num', 1], ['Day win %', 'dayWin', 'num', 1], ['Profit factor (days)', 'pf', 'num', 1], ['Expectancy ratio', 'expRatio', 'num', 1]]],
+];
+function FullMatrix({ res, before, stale }) {
+  const has = (v) => v !== undefined && v !== null && v !== '';
+  const show = (kind, v) => (!has(v) ? '-' : kind === 'inr' ? inr(v) : String(Math.round(Number(v) * 100) / 100));
+  return (
+    <div className={'space-y-2 ' + (stale ? 'opacity-60' : '')}>
+      <div className="flex flex-wrap items-center gap-2">
+        <div className="text-[13px] font-bold text-slate-800">Full matrix</div>
+        {stale ? <span className="rounded bg-amber-100 px-2 py-0.5 text-[11px] font-semibold text-amber-800">Old result (before your edit). Press Re-test.</span> : null}
+        {before ? <span className="text-[11px] text-slate-500">Small line = value before your edit</span> : null}
+      </div>
+      <div className="grid gap-3 xl:grid-cols-3">
+        {FM_GROUPS.map(([title, list]) => (
+          <div key={title} className="rounded-lg border border-slate-200 bg-white p-3">
+            <div className="mb-1 text-[12px] font-bold text-slate-700">{title}</div>
+            {list.map(([label, k, kind, dir]) => {
+              const v = res[k];
+              const old = before ? before[k] : undefined;
+              const d = has(v) && has(old) ? Number(v) - Number(old) : 0;
+              const tone = kind === 'inr' && has(v) ? pnlColor(v) : 'text-slate-800';
+              return (
+                <div key={k} className="flex items-start justify-between gap-2 border-t border-slate-100 py-1.5">
+                  <span className="text-[12px] text-slate-500">{label}</span>
+                  <span className="text-right">
+                    <span className={'block text-[14px] font-bold tabular-nums ' + tone}>{show(kind, v)}</span>
+                    {before ? <span className={'block text-[11px] tabular-nums ' + (!d || !dir ? 'text-slate-400' : d * dir > 0 ? 'text-emerald-700' : 'text-rose-700')}>{'before ' + show(kind, old)}</span> : null}
+                  </span>
+                </div>
+              );
+            })}
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 export default function BulkStrategyRunner({ user, isSubscribed, userCredits }) {
   const init = useRef(loadSettings()).current;
   const uid = user && user.uid;
@@ -1302,6 +1352,8 @@ export default function BulkStrategyRunner({ user, isSubscribed, userCredits }) 
   const [notice, setNotice] = useState(null);
   const [pillOff, setPillOff] = useState(0); /* PATCH_BULKPILL_V1 */
   const [detailNo, setDetailNo] = useState(null);
+  const [prevRes, setPrevRes] = useState(null); /* FULLVIEW_V1 */
+  const [cmpSig, setCmpSig] = useState(0); /* FULLVIEW_V1 */
   const [draft, setDraft] = useState('');
   const [checkBusy, setCheckBusy] = useState(false);
   const cancelRef = useRef(false);
@@ -1789,6 +1841,7 @@ export default function BulkStrategyRunner({ user, isSubscribed, userCredits }) 
     if (list.length > 1) flash('info', 'The edit has ' + list.length + ' strategies. Only the first one is used here.');
     const base = list[0] || old;
     const ns = { ...base, no, raw: list.length > 1 ? list[0].raw : txt, orig: old.orig || old.raw, warn: [], ticker: detectIndex(txt), pFrom: (extractPeriod(txt) || {}).from || '', pTo: (extractPeriod(txt) || {}).to || '' };
+    if (rows[no] && rows[no].res) setPrevRes({ key: old.orig || old.raw, res: rows[no].res }); /* FULLVIEW_V1 */
     setParsed((p) => p.map((s) => (s.no === no ? ns : s)));
     setRows((p) => { const n = { ...p }; if (n[no]) n[no] = { status: 'edited' }; return n; });
     return ns;
@@ -1798,6 +1851,7 @@ export default function BulkStrategyRunner({ user, isSubscribed, userCredits }) 
     if (running) { flash('err', 'A run is in progress. Wait or press Stop first.'); return; }
     const ns = applyEdit(detailNo, draft);
     if (!ns) return;
+    if (detailRow.res) setPrevRes({ key: ns.orig || ns.raw, res: detailRow.res }); /* FULLVIEW_V1 */
     run([ns], true);
   };
 
@@ -2769,22 +2823,26 @@ export default function BulkStrategyRunner({ user, isSubscribed, userCredits }) 
             </div>
           ) : null}
 
-          {detail ? (
-            <div className="fixed inset-0 z-[10000] flex justify-end bg-black/30" onClick={() => setDetailNo(null)}>
-              <div className="flex h-full w-full max-w-[620px] flex-col bg-white shadow-2xl" onClick={(e) => e.stopPropagation()}>
-                <div className="flex items-center gap-2 border-b border-slate-200 px-4 py-3">
-                  <div className="min-w-0 flex-1">
-                    <div className="truncate text-[14px] font-bold" style={{ color: NAVY }}>Strategy #{detail.no}</div>
-                    <div className="truncate text-[11px] text-slate-500">{fieldsOf(detail, detailRow).legsTxt || '-'}</div>
-                  </div>
-                  <button type="button" disabled={!prevS} onClick={() => setDetailNo(prevS.no)} className={btnCls}>Prev</button>
-                  <button type="button" disabled={!nextS} onClick={() => setDetailNo(nextS.no)} className={btnCls}>Next</button>
-                  <button type="button" onClick={() => setDetailNo(null)} aria-label="Close" className="cursor-pointer rounded-lg border border-slate-300 p-1.5 text-slate-600 hover:bg-slate-100">
-                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.25" strokeLinecap="round" strokeLinejoin="round"><path d="M18 6L6 18M6 6l12 12" /></svg>
-                  </button>
+          {detail ? (() => { /* FULLVIEW_V1: View / edit opens one strategy in full screen */
+            const sKey = detail.orig || detail.raw;
+            const before = prevRes && prevRes.key === sKey ? prevRes.res : null;
+            const shownRes = detailRow.res || before;
+            const stale = !detailRow.res && !!before;
+            return (
+            <div className="fixed inset-0 z-[10000] flex flex-col bg-slate-100">
+              <div className="flex flex-wrap items-center gap-2 px-5 py-3 text-white" style={{ background: NAVY }}>
+                <div className="min-w-0 flex-1">
+                  <div className="text-[16px] font-bold">Strategy #{detail.no}</div>
+                  <div className="truncate text-[12px] text-slate-300" title={fieldsOf(detail, detailRow).legsTxt || ''}>{fieldsOf(detail, detailRow).legsTxt || '-'}</div>
                 </div>
+                <button type="button" disabled={!prevS} onClick={() => setDetailNo(prevS.no)} className={btnCls}>Prev</button>
+                <button type="button" disabled={!nextS} onClick={() => setDetailNo(nextS.no)} className={btnCls}>Next</button>
+                <button type="button" onClick={() => setDetailNo(null)} className={btnCls}>Close</button>
+              </div>
 
-                <div className="flex-1 space-y-4 overflow-y-auto p-4">
+              <div className="min-h-0 flex-1 overflow-y-auto lg:flex lg:overflow-hidden">
+                <div className="min-w-0 space-y-4 p-4 lg:flex-1 lg:overflow-y-auto">
+                  <div className="rounded-lg border border-slate-200 bg-white p-3">
                   <div>
                     <span className={'inline-block rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ' + (BADGE[statusOf(detail, detailRow)] || '')}>{statusOf(detail, detailRow)}</span>
                     {detailRow.err ? <div className="mt-2 rounded-lg border border-rose-200 bg-rose-50 p-2 text-[12px] text-rose-700">{detailRow.err}</div> : null}
@@ -2797,6 +2855,66 @@ export default function BulkStrategyRunner({ user, isSubscribed, userCredits }) 
                     ) : null}
                   </div>
 
+                  </div>
+                  {shownRes ? <FullMatrix res={shownRes} before={stale ? null : before} stale={stale} /> : (
+                    <div className="rounded-lg border border-dashed border-slate-300 bg-white p-4 text-[12px] text-slate-500">No result yet. Press Re-test to fill the matrix.</div>
+                  )}
+                  <div className="rounded-lg bg-white">
+                  {shownRes && shownRes.monthly ? (() => {
+                    const mo = shownRes.monthly;
+                    const yl = shownRes.yearly || [];
+                    const ys = Array.from(new Set(Object.keys(mo).map((k) => k.slice(0, 4)))).sort();
+                    const MN = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+                    const fm = (v) => (v === undefined || v === null || v === 0 ? '-' : Math.round(v).toLocaleString('en-IN'));
+                    return (
+                      <div className="rounded-lg border border-slate-200">
+                        <div className="px-3 pt-2"><Lbl>Monthly P&L matrix (day basis)</Lbl></div>
+                        <div className="overflow-x-auto">
+                          <table className="min-w-full text-[12px]">
+                            <thead className="bg-slate-50 text-slate-600">
+                              <tr><th className="px-2 py-1 text-left">Year</th>{MN.map((m) => <th key={m} className="px-1.5 py-1 text-right">{m}</th>)}<th className="px-2 py-1 text-right">Total</th><th className="px-2 py-1 text-right">Max DD</th><th className="px-2 py-1 text-right">R/MDD</th></tr>
+                            </thead>
+                            <tbody>
+                              {ys.map((y) => {
+                                const yr = yl.find((o) => o.y === y) || {};
+                                return (
+                                  <tr key={y} className="border-t border-slate-100">
+                                    <td className="px-2 py-1 font-semibold">{y}</td>
+                                    {MN.map((m, i) => { const v = mo[y + '-' + String(i + 1).padStart(2, '0')]; return <td key={m} className={'px-1.5 py-1 text-right tabular-nums ' + (v ? pnlColor(v) : 'text-slate-300')}>{fm(v)}</td>; })}
+                                    <td className={'px-2 py-1 text-right font-semibold tabular-nums ' + pnlColor(yr.pnl)}>{fm(yr.pnl)}</td>
+                                    <td className="px-2 py-1 text-right tabular-nums text-rose-700">{fm(yr.dd)}</td>
+                                    <td className="px-2 py-1 text-right tabular-nums font-semibold">{yr.rm === undefined || yr.rm === null ? '-' : yr.rm}</td>
+                                  </tr>
+                                );
+                              })}
+                            </tbody>
+                          </table>
+                        </div>
+                      </div>
+                    );
+                  })() : null}
+
+                  </div>
+                  {shownRes && !shownRes.monthly ? <div className="rounded-lg border border-slate-200 bg-white p-3 text-[12px] text-slate-500">This result has no month-wise data. Press Re-test to build the monthly matrix.</div> : null}
+                  {detailRow.noTrades ? (() => {
+                    const ff = fieldsOf(detail, detailRow);
+                    const lastEntry = String(ff.entry || '').split(' / ').pop();
+                    return (
+                      <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-[12px] text-amber-900">
+                        <div className="mb-1 font-bold">Why 0 trades? Things to check</div>
+                        <div className="space-y-1">
+                          {lastEntry >= '15:00' ? <div>Entry {lastEntry} is after 15:00. Bulk now sends cutoff 15:29, so this is allowed. If it is still 0, the backend may block late entries.</div> : null}
+                          {weekdays.length || dtes.length ? <div>Weekday / DTE filter is ON ({weekdays.length ? weekdays.join(',') : 'all days'} | DTE {dtes.length ? dtes.join(',') : 'all'}). Only matching days ran. Clear the filters in step 2 to test every day.</div> : null}
+                          {/"timeframe":\s*"(?!1m")[^"]+"/.test(String(detailRow.payloadText || '')) ? <div>Timeframe is not 1m in the request above. An exact-time entry (example 13:37 or 15:01) cannot fire on a 15m candle. Set Timeframe to 1m in step 2 and re-test.</div> : null}
+                          <div>Check that the date range has trading days with the expiry this strategy needs (current week / next week).</div>
+                          <div>Open "Exact request sent to the backtest engine" above and compare entry time, strike and expiry with your prompt.</div>
+                        </div>
+                      </div>
+                    );
+                  })() : null}
+
+                  <TweakCompare key={detail.no} signal={cmpSig} onSignalUsed={() => setCmpSig(0)} baseText={detail.orig || detail.raw} variantText={draft} cfg={{ uid, dateMode, fromDate, toDate, timeframe, slippage, weekdays, dtes }} uid={uid} isSubscribed={isSubscribed} disabled={running} />
+                  <div className="bg-white">
                   {(() => {
                     const ff = fieldsOf(detail, detailRow);
                     const lt = ff.legTimes || [];
@@ -2826,76 +2944,8 @@ export default function BulkStrategyRunner({ user, isSubscribed, userCredits }) 
                     );
                   })()}
 
-                  {detailRow.res ? (
-                    <div className="grid grid-cols-3 gap-2">
-                      <Stat label="Trades" value={detailRow.res.trades} />
-                      <Stat label="P&L" value={inr(detailRow.res.pnl)} cls={pnlColor(detailRow.res.pnl)} />
-                      <Stat label="After charges" value={inr(detailRow.res.afterCharges)} cls={pnlColor(detailRow.res.afterCharges)} />
-                      <Stat label="Trade win %" value={detailRow.res.tradeWin ?? '-'} />
-                      <Stat label="Day win %" value={detailRow.res.dayWin ?? '-'} />
-                      <Stat label="Max DD" value={inr(detailRow.res.maxDD)} cls="text-rose-700" />
-                      <Stat label="Expectancy / day" value={detailRow.res.expDay === undefined || detailRow.res.expDay === null ? '-' : inr(detailRow.res.expDay)} cls={pnlColor(detailRow.res.expDay)} />
-                      <Stat label="Expectancy ratio" value={detailRow.res.expRatio === undefined || detailRow.res.expRatio === null ? '-' : Number(detailRow.res.expRatio).toFixed(2)} cls={pnlColor(detailRow.res.expRatio)} />
-                      <Stat label="R / MDD" value={detailRow.res.rmdd ?? '-'} />
-                      <Stat label="Profit factor (days)" value={detailRow.res.pf ?? '-'} />
-                      <Stat label="Worst day" value={detailRow.res.worstDay === undefined ? '-' : inr(detailRow.res.worstDay)} cls="text-rose-700" />
-                      <Stat label="Avg win day" value={detailRow.res.avgWinD === undefined || detailRow.res.avgWinD === null ? '-' : inr(detailRow.res.avgWinD)} cls="text-emerald-700" />
-                      <Stat label="Avg loss day" value={detailRow.res.avgLossD === undefined || detailRow.res.avgLossD === null ? '-' : inr(detailRow.res.avgLossD)} cls="text-rose-700" />
-                      <Stat label="Longest DD (days)" value={detailRow.res.ddDays ?? '-'} />
-                    </div>
-                  ) : null}
-
-                  {detailRow.res && detailRow.res.monthly ? (() => {
-                    const mo = detailRow.res.monthly;
-                    const yl = detailRow.res.yearly || [];
-                    const ys = Array.from(new Set(Object.keys(mo).map((k) => k.slice(0, 4)))).sort();
-                    const MN = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-                    const fm = (v) => (v === undefined || v === null || v === 0 ? '-' : Math.round(v).toLocaleString('en-IN'));
-                    return (
-                      <div className="rounded-lg border border-slate-200">
-                        <div className="px-3 pt-2"><Lbl>Monthly P&L matrix (day basis)</Lbl></div>
-                        <div className="overflow-x-auto">
-                          <table className="min-w-full text-[10.5px]">
-                            <thead className="bg-slate-50 text-slate-600">
-                              <tr><th className="px-2 py-1 text-left">Year</th>{MN.map((m) => <th key={m} className="px-1.5 py-1 text-right">{m}</th>)}<th className="px-2 py-1 text-right">Total</th><th className="px-2 py-1 text-right">Max DD</th><th className="px-2 py-1 text-right">R/MDD</th></tr>
-                            </thead>
-                            <tbody>
-                              {ys.map((y) => {
-                                const yr = yl.find((o) => o.y === y) || {};
-                                return (
-                                  <tr key={y} className="border-t border-slate-100">
-                                    <td className="px-2 py-1 font-semibold">{y}</td>
-                                    {MN.map((m, i) => { const v = mo[y + '-' + String(i + 1).padStart(2, '0')]; return <td key={m} className={'px-1.5 py-1 text-right tabular-nums ' + (v ? pnlColor(v) : 'text-slate-300')}>{fm(v)}</td>; })}
-                                    <td className={'px-2 py-1 text-right font-semibold tabular-nums ' + pnlColor(yr.pnl)}>{fm(yr.pnl)}</td>
-                                    <td className="px-2 py-1 text-right tabular-nums text-rose-700">{fm(yr.dd)}</td>
-                                    <td className="px-2 py-1 text-right tabular-nums font-semibold">{yr.rm === undefined || yr.rm === null ? '-' : yr.rm}</td>
-                                  </tr>
-                                );
-                              })}
-                            </tbody>
-                          </table>
-                        </div>
-                      </div>
-                    );
-                  })() : null}
-
-                  {detailRow.noTrades ? (() => {
-                    const ff = fieldsOf(detail, detailRow);
-                    const lastEntry = String(ff.entry || '').split(' / ').pop();
-                    return (
-                      <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-[12px] text-amber-900">
-                        <div className="mb-1 font-bold">Why 0 trades? Things to check</div>
-                        <div className="space-y-1">
-                          {lastEntry >= '15:00' ? <div>Entry {lastEntry} is after 15:00. Bulk now sends cutoff 15:29, so this is allowed. If it is still 0, the backend may block late entries.</div> : null}
-                          {weekdays.length || dtes.length ? <div>Weekday / DTE filter is ON ({weekdays.length ? weekdays.join(',') : 'all days'} | DTE {dtes.length ? dtes.join(',') : 'all'}). Only matching days ran. Clear the filters in step 2 to test every day.</div> : null}
-                          {/"timeframe":\s*"(?!1m")[^"]+"/.test(String(detailRow.payloadText || '')) ? <div>Timeframe is not 1m in the request above. An exact-time entry (example 13:37 or 15:01) cannot fire on a 15m candle. Set Timeframe to 1m in step 2 and re-test.</div> : null}
-                          <div>Check that the date range has trading days with the expiry this strategy needs (current week / next week).</div>
-                          <div>Open "Exact request sent to the backtest engine" above and compare entry time, strike and expiry with your prompt.</div>
-                        </div>
-                      </div>
-                    );
-                  })() : null}
-
+                  </div>
+                  <div className="rounded-lg border border-slate-200 bg-white p-3">
                   <div>
                     <div className="mb-1 flex items-center justify-between">
                       <Lbl>Prompt (edit here, this exact text goes to the AI)</Lbl>
@@ -2904,10 +2954,11 @@ export default function BulkStrategyRunner({ user, isSubscribed, userCredits }) 
                         <button type="button" disabled={!(detail.orig && detail.orig !== draft)} onClick={() => setDraft(detail.orig)} className="cursor-pointer text-[11px] font-semibold text-indigo-600 hover:underline disabled:opacity-40">Reset to original</button>
                       </div>
                     </div>
-                    <textarea value={draft} onChange={(e) => setDraft(e.target.value)} rows={13} spellCheck={false} className="w-full rounded-lg border border-slate-300 p-2.5 font-mono text-[11px] text-slate-800 outline-none focus:border-indigo-400" />
+                    <textarea value={draft} onChange={(e) => setDraft(e.target.value)} rows={Math.max(14, Math.min(40, draft.split('\n').length + 3))} spellCheck={false} className="w-full rounded-lg border border-slate-300 p-2.5 bg-white font-mono text-[12.5px] leading-relaxed text-slate-800 outline-none focus:border-indigo-400" />
                     <div className="mt-1 text-[11px] text-slate-400">Sent to the AI: {promptFor(draft).length} characters.</div>
                   </div>
 
+                  </div>
                   <div className="rounded-lg border border-slate-200 bg-slate-50 p-3">
                     <div className="mb-1 flex items-center justify-between gap-2">
                       <Lbl>How the AI reads this prompt</Lbl>
@@ -2950,17 +3001,25 @@ export default function BulkStrategyRunner({ user, isSubscribed, userCredits }) 
                   </div>
                 </div>
 
-                <QuickTweak text={draft} onChange={setDraft} disabled={running} />
-                <TweakCompare baseText={detail.orig || detail.raw} variantText={draft} cfg={{ uid, dateMode, fromDate, toDate, timeframe, slippage, weekdays, dtes }} uid={uid} isSubscribed={isSubscribed} disabled={running} />
-                <div className="flex flex-wrap items-center gap-2 border-t border-slate-200 px-4 py-3">
-                  <button type="button" disabled={running || !draft.trim()} onClick={retest} className={btnPrimary} style={{ background: '#4F46E5' }}>Re-test this strategy</button>
-                  <button type="button" disabled={running || !draft.trim()} onClick={() => { const ns = applyEdit(detail.no, draft); if (ns) flash('ok', 'Edit saved for #' + detail.no + '. Press Re-test to run it.'); }} className={btnCls}>Save edit only</button>
-                  <button type="button" disabled={running} onClick={() => deleteNos([detail.no])} className={btnDanger + ' ml-auto'}>Delete</button>
-                </div>
-                <div className="px-4 pb-3 text-[11px] text-slate-400">Re-test reads the prompt with the AI again, then runs only this strategy with the settings in step 2. If Fast lane is ticked and the prompt is an exact-time one, it runs in seconds without the AI. {isSubscribed ? 'No credit used (subscribed).' : 'It uses 1 credit.'}{running ? ' A run is in progress, wait or press Stop.' : ''}</div>
+                <aside className="flex flex-col border-t border-slate-200 bg-white lg:w-[420px] lg:shrink-0 lg:border-l lg:border-t-0">
+                  <div className="min-h-0 flex-1 pt-3 lg:overflow-y-auto">
+                    <QuickTweak text={draft} onChange={setDraft} disabled={running} />
+                  </div>
+                  <div className="space-y-2 border-t border-slate-200 p-4">
+                    {draft !== detail.raw ? <div className="rounded border border-amber-200 bg-amber-50 px-2 py-1 text-[11px] text-amber-800">Prompt changed. Press Re-test to update the matrix.</div> : null}
+                    <div className="grid grid-cols-2 gap-2">
+                      <button type="button" disabled={running || !draft.trim()} onClick={retest} className={btnPrimary} style={{ background: '#4F46E5' }}>{detailRow.status === 'running' ? 'Running ' + (detailRow.pct || 0) + '%' : 'Re-test'}</button>
+                      <button type="button" disabled={running || !draft.trim()} onClick={() => setCmpSig((n) => n + 1)} className={btnPrimary} style={{ background: '#059669' }}>Compare</button>
+                      <button type="button" disabled={running || !draft.trim()} onClick={() => { const ns = applyEdit(detail.no, draft); if (ns) flash('ok', 'Edit saved for #' + detail.no + '. Press Re-test to run it.'); }} className={btnCls}>Save edit only</button>
+                      <button type="button" disabled={running} onClick={() => deleteNos([detail.no])} className={btnDanger}>Delete</button>
+                    </div>
+                <div className="text-[11px] leading-relaxed text-slate-400">Re-test reads the prompt with the AI again, then runs only this strategy with the settings in step 2. If Fast lane is ticked and the prompt is an exact-time one, it runs in seconds without the AI. {isSubscribed ? 'No credit used (subscribed).' : 'It uses 1 credit.'}{running ? ' A run is in progress, wait or press Stop.' : ''}</div>
+                  </div>
+                </aside>
               </div>
             </div>
-          ) : null}
+            );
+          })() : null}
         </div>
       ) : null}
     </>
