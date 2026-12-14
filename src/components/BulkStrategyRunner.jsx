@@ -740,7 +740,7 @@ function qtExtras(ln, g) {
   g.lkCustom = m ? new Set([m[2], m[4], m[6], m[8]].map((u) => (u === '%' ? '%' : 'p'))).size > 1 : /Lock and trail|Lock & trail/i.test(ln);
 }
 
-/* why this prompt cannot use Fast lane (same rules as backend bulk_parse.py) */
+/* why this prompt cannot use Fast lane (same rules as backend bulk_parse.py) */ /* FASTREENTRY_V1 */
 function qtFastIssues(text, info) {
   const out = [];
   const lots = [];
@@ -750,12 +750,8 @@ function qtFastIssues(text, info) {
     if (!g.ok) return;
     const n = 'Leg ' + (i + 1) + ': ';
     const re = Number(g.re) > 0, sx = Number(g.sx) > 0, te = Number(g.te) > 0, rx = Number(g.rx) > 0;
-    const prem = /premium closest/i.test(g.title);
-    const other = /premium range|% of spot|straddle width/i.test(g.title);
     const cost = !!g.cx, lock = !!g.lkt, trail = Number(g.trx) > 0;
     if ((re && sx) || (rx && te)) out.push(n + 'Use either Re-entry or Re-execute for the same exit, not both.');
-    if (prem && (re || sx || te)) out.push(n + 'Premium closest with Re-entry after SL, Re-execute after SL or Re-entry after TP is not verified in Fast lane.');
-    if (other && (re || sx || te)) out.push(n + 'Premium range, % of spot and straddle width with Re-entry after SL, Re-execute after SL or Re-entry after TP are not verified in Fast lane.');
     if (trail && (re || sx || te || rx)) out.push(n + 'Trailing SL with re-entry / re-execute.');
     if ((cost || lock) && (re || sx || te || rx)) out.push(n + 'SL to cost / Lock and trail with re-entry / re-execute.');
     if ((cost && lock) || ((cost || lock) && trail)) out.push(n + 'Only one of Trailing SL, SL to cost, Lock and trail.');
