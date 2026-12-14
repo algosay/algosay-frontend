@@ -588,6 +588,54 @@ function qtSetStop(text, v) {
   if (QT_NO_SL.test(t)) return t.replace(QT_NO_SL, next);
   return t.replace(/(Risk Management:[ \t]*)/i, '$1' + next + '; ');
 }
+/* QTSTRIKE_V1: strike selection in Quick tweak */
+const QT_HEAD = /^(\s*Leg\s+\d+\s*\((CE|PE)\)\s*:\s*)(.*)$/i;
+function qtStrikeInfo(line) {
+  const m = line.match(QT_HEAD);
+  if (!m || !/Sell/i.test(m[3])) return null;
+  const lots = (m[3].match(/(\d+) Lot/i) || [])[1];
+  if (!lots) return null;
+  const base = { lead: m[1], type: m[2].toUpperCase(), lots };
+  const p = m[3].match(/premium closest to ~?\s*(\d+(?:\.\d+)?)/i);
+  if (p) return { ...base, mode: 'prem', value: p[1] };
+  const a = m[3].match(/Sell ATM([+-]\d+)? /i);
+  return a ? { ...base, mode: 'atm', value: String(Number(a[1] || 0)) } : null;
+}
+function qtStrikeLine(s, mode, value) {
+  const name = s.type === 'CE' ? 'CALL (CE)' : 'PUT (PE)';
+  const lots = ', ' + s.lots + ' Lot.';
+  if (mode === 'prem') return s.lead + 'Sell ' + name + ' with premium closest to ~' + value + lots;
+  const n = Number(value);
+  if (!n) return s.lead + 'Sell ATM (at the money) ' + name + lots;
+  return s.lead + 'Sell ATM' + (n > 0 ? '+' + n : n) + ' (' + Math.abs(n) + ' points ' + (n > 0 ? 'above' : 'below') + ' ATM) ' + name + lots;
+}
+function QtStrike({ text, leg, onChange, disabled, inp }) {
+  const eol = /\r\n/.test(text) ? '\r\n' : '\n';
+  const lines = String(text).split(/\r?\n/);
+  const at = lines.map((l, k) => (QT_HEAD.test(l) ? k : -1)).filter((k) => k >= 0)[leg];
+  const s = at === undefined ? null : qtStrikeInfo(lines[at]);
+  if (!s) return null;
+  const step = /Asset & Timeframe:\s*(Sensex|Bank)/i.test(text) ? 100 : 50;
+  const offs = Array.from({ length: 21 }, (_, k) => (k - 10) * step);
+  if (s.mode === 'atm' && !offs.includes(Number(s.value))) offs.push(Number(s.value));
+  const set = (mode, value) => { const next = lines.slice(); next[at] = qtStrikeLine(s, mode, value); onChange(next.join(eol)); };
+  return (
+    <>
+      <label className="flex items-center gap-1">Strike by
+        <select disabled={disabled} value={s.mode} onChange={(e) => set(e.target.value, e.target.value === 'prem' ? '100' : '0')} className={inp + ' w-32'}>
+          <option value="atm">ATM offset</option><option value="prem">Premium closest</option>
+        </select>
+      </label>
+      {s.mode === 'atm' ? (
+        <select disabled={disabled} value={s.value} onChange={(e) => set('atm', e.target.value)} className={inp + ' w-28'}>
+          {offs.sort((a, b) => a - b).map((n) => <option key={n} value={String(n)}>{n === 0 ? 'ATM' : 'ATM' + (n > 0 ? '+' : '') + n}</option>)}
+        </select>
+      ) : (
+        <label className="flex items-center gap-1">Rs<input type="number" min="1" step="1" disabled={disabled} value={s.value} onChange={(e) => { const v = qtWhole(e.target.value); if (v) set('prem', v); }} className={inp} /></label>
+      )}
+    </>
+  );
+}
 function qtParse(text) {
   const lines = String(text || '').split(/\r?\n/);
   const legs = [];
@@ -658,6 +706,7 @@ function QuickTweak({ text, onChange, disabled }) {
       {info.legs.map((g, i) => (
         <div key={i} className="mb-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px] text-slate-700">
           <span className="w-full text-[11px] text-slate-500">{g.title}{Number(g.re) > 1 || Number(g.sx) > 0 || Number(g.te) > 0 || g.tpu === 'rs' || g.slu === 'rs' ? <b className="ml-2 text-amber-700">This runs with the normal engine (not Fast lane)</b> : null}</span>
+          <QtStrike text={text} leg={i} onChange={onChange} disabled={disabled} inp={inp} />
           {g.ok ? (
             <>
               {[['Target', 'tp', 'tpu'], ['SL', 'sl', 'slu']].map(([name, k, u]) => (
