@@ -281,6 +281,10 @@ export function mapParsedToState(data, promptText) {
 
   const globalTrailX = risk.trailMoveX ?? risk.trail_x ?? risk.trailX ?? data.trailMoveX ?? data.trailX ?? data.trail_x ?? '';
   const globalTrailY = risk.trailPointY ?? risk.trailMoveY ?? risk.trail_y ?? risk.trailY ?? data.trailMoveY ?? data.trailPointY ?? data.trailY ?? data.trail_y ?? '';
+  // [TRAILUNIT_V1] global trail unit from extractor (risk_management.trailUnitX / trailUnitY)
+  const _trUnitNorm = (v) => { const s = String(v ?? '').trim().toLowerCase(); if (!s) return ''; if (s.includes('%') || s.startsWith('pct') || s.includes('percent')) return '%'; if (s.startsWith('pt') || s.includes('point')) return 'Pts'; return ''; };
+  const globalTrailUnitX = _trUnitNorm(risk.trailUnitX ?? risk.trail_unit_x ?? risk.trailUnit ?? data.trailUnitX ?? data.trailUnit ?? '');
+  const globalTrailUnitY = _trUnitNorm(risk.trailUnitY ?? risk.trail_unit_y ?? risk.trailUnit ?? data.trailUnitY ?? data.trailUnit ?? '') || globalTrailUnitX;
 
   const timeLoopLimit = risk.timeLoopLimit ?? risk.time_loop_limit ?? data.timeLoopLimit ?? data.time_loop_limit ?? 1;
   const slNum = Number(data.slippage);
@@ -377,7 +381,7 @@ export function mapParsedToState(data, promptText) {
       const trailSlObj = leg.trail_sl || {};
 
       let rawTrailX = leg.trailX ?? leg.trailMoveX ?? trailSlObj.x ?? trailSlObj.trailMoveX ?? leg.trail_x ?? leg.trailMove ?? leg.trail_move ?? leg.move ?? leg.trail_points ?? globalTrailX ?? '';
-      let extractedTrailUnitX = leg.trailUnitX ?? leg.trail_unit_x ?? leg.trailUnit ?? '';
+      let extractedTrailUnitX = leg.trailUnitX ?? leg.trail_unit_x ?? leg.trailUnit ?? (globalTrailUnitX || '');
       if (typeof rawTrailX === 'string') {
         if (rawTrailX.includes('%')) extractedTrailUnitX = '%';
         else if (rawTrailX.toLowerCase().includes('pt') || rawTrailX.toLowerCase().includes('point')) extractedTrailUnitX = 'Pts';
@@ -385,7 +389,7 @@ export function mapParsedToState(data, promptText) {
       }
 
       let rawTrailY = leg.trailY ?? leg.trailMoveY ?? leg.trailPointY ?? trailSlObj.y ?? trailSlObj.trailMoveY ?? trailSlObj.trailPointY ?? leg.trail_y ?? leg.stopLossMove ?? leg.stop_loss_move ?? leg.slMove ?? leg.sl_move ?? globalTrailY ?? '';
-      let extractedTrailUnitY = leg.trailUnitY ?? leg.trail_unit_y ?? leg.trailUnit ?? '';
+      let extractedTrailUnitY = leg.trailUnitY ?? leg.trail_unit_y ?? leg.trailUnit ?? (globalTrailUnitY || '');
       if (typeof rawTrailY === 'string') {
         if (rawTrailY.includes('%')) extractedTrailUnitY = '%';
         else if (rawTrailY.toLowerCase().includes('pt') || rawTrailY.toLowerCase().includes('point')) extractedTrailUnitY = 'Pts';
