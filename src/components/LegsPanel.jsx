@@ -208,7 +208,7 @@ const LegCard = ({ leg, index, updateLeg, removeLeg }) => {
                     </select>
                   </Field>
                   <Field label="Timeframe">
-                    <select value={leg.timeframe || '15m'} onChange={(e) => updateLeg(leg.id, 'timeframe', e.target.value)} className={SELECT}>
+                    <select value={leg.timeframe || '1m'} onChange={(e) => updateLeg(leg.id, 'timeframe', e.target.value)} className={SELECT}>
                       <option value="1m">1 Min</option>
                       <option value="5m">5 Min</option>
                       <option value="15m">15 Min</option>
