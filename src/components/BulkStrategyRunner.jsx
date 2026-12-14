@@ -687,7 +687,7 @@ function qtParse(text) {
     g.sx = cnt(/Re-execute\s+(\d+)x after SL/i);
     g.te = cnt(/Re-entry\s+(\d+)x after TP/i);
     g.rx = cnt(/Re-execute\s+(\d+)x after TP/i);
-    { const tm_ = ln.match(/Trailing SL: every (\d+(?:\.\d+)?) points?, SL moves (\d+(?:\.\d+)?) points?/i); g.trx = tm_ ? tm_[1] : ''; g.tr_y = tm_ ? tm_[2] : ''; } /* TRAIL_P_V1 */
+    { const tm_ = ln.match(/Trailing SL: every (\d+(?:\.\d+)?)\s*(points?|%)(?: of premium)?,?\s*SL moves (\d+(?:\.\d+)?)\s*(points?|%)(?: of premium)?/i); g.trx = tm_ ? tm_[1] : ''; g.tr_y = tm_ ? tm_[3] : ''; g.tru = tm_ && tm_[2] === '%' ? 'pct' : 'pts'; g.trCustom = !!tm_ && ((tm_[2] === '%') !== (tm_[4] === '%')); } /* TRAILPCT_FAST_V1 */ /* TRAIL_P_V1 */
     qtExtras(ln, g); /* QTPANEL_V2 */
   });
   const mm = String(text || '').match(/Overall MTM Stop Loss Rs\s*([\d.]+)/i);
@@ -698,14 +698,14 @@ function qtBuildLine(ln, g) {
   const body = ln.slice(lead.length);
   const any = [g.re, g.sx, g.te, g.rx].some((n) => Number(n) > 0);
   const kept = body.split('|').map((x) => x.replace(g.cxCustom ? /$^/ : QT_COST, '').replace(g.lkCustom ? /$^/ : QT_LOCK, '').trim()).filter((x) => x && x !== '.').join('|'); /* QTPANEL_V2 */
-  const rest = kept.split('|').filter((x) => x && !/^(Target:|Stop Loss:|Trailing SL:|Re-entry\s|Re-execute\s)/i.test(x) && !(any && /^No re-entry/i.test(x)));
+  const rest = kept.split('|').filter((x) => x && !/^(Target:|Stop Loss:|Re-entry\s|Re-execute\s)/i.test(x) && !(!g.trCustom && /^Trailing SL:/i.test(x)) && !(any && /^No re-entry/i.test(x)));
   const val = (v, u, none) => (!v ? none : u === 'pts' ? v + ' points' : u === 'rs' ? 'Rs ' + v : v + '% of premium');
   const segs = ['Target: ' + val(g.tp, g.tpu, 'No target'), 'Stop Loss: ' + val(g.sl, g.slu, 'No stop loss')];
   if (g.sl && Number(g.re) > 0) segs.push('Re-entry ' + Number(g.re) + 'x after SL');
   if (g.sl && Number(g.sx) > 0) segs.push('Re-execute ' + Number(g.sx) + 'x after SL');
   if (Number(g.te) > 0) segs.push('Re-entry ' + Number(g.te) + 'x after TP');
   if (Number(g.rx) > 0) segs.push('Re-execute ' + Number(g.rx) + 'x after TP');
-  if (g.sl && Number(g.trx) > 0 && Number(g.tr_y) > 0) segs.push('Trailing SL: every ' + Number(g.trx) + ' points, SL moves ' + Number(g.tr_y) + ' points');
+  if (g.sl && !g.trCustom && Number(g.trx) > 0 && Number(g.tr_y) > 0) { const tu_ = g.tru === 'pct' ? '% of premium' : ' points'; segs.push('Trailing SL: every ' + Number(g.trx) + tu_ + ', SL moves ' + Number(g.tr_y) + tu_); }
   if (g.cx && !g.cxCustom) segs.push(qtCostText(g.cx, g.cxu)); /* QTPANEL_V2 */
   if (g.lkt && g.lkp && g.lkx && g.lky && !g.lkCustom) segs.push(qtLockText(g.lkt, g.lkp, g.lkx, g.lky, g.lku));
   return lead + segs.concat(rest).join(' | ');
@@ -754,6 +754,7 @@ function qtFastIssues(text, info) {
     if ((re && sx) || (rx && te)) out.push(n + 'Use either Re-entry or Re-execute for the same exit, not both.');
     /* COMBO2_V1: trail / SL to cost / lock and trail now run in Fast lane with SL re-entry / re-execute */
     if ((cost || lock || trail) && !g.sl) out.push(n + 'Trailing, SL to cost and Lock and trail need a Stop Loss.');
+    if (g.trCustom) out.push(n + 'Trailing every / SL moves must use the same unit for Fast lane.');
   });
   if (new Set(lots).size > 1) out.push('Legs have different lots.');
   return out;
@@ -891,7 +892,7 @@ function QuickTweak({ text, onChange, disabled }) {
         const lots = (g.title.match(/(\d+) Lot/i) || [])[1];
         const lockOn = !!g.lkt;
         const costOn = !!g.cx;
-        const trailOn = Number(g.trx) > 0;
+        const trailOn = Number(g.trx) > 0 && !g.trCustom;
         return (
           <div key={i} className="space-y-2 rounded-xl border border-indigo-200 bg-indigo-50/50 p-2">
             <div className="flex items-center gap-2">
@@ -917,11 +918,12 @@ function QuickTweak({ text, onChange, disabled }) {
                     ))}
                   </div>
                 </QtCard>
-                <QtCard title="Trailing SL" hint={g.sl ? 'Points only' : 'Set a Stop loss first'} on={trailOn} disabled={disabled || !g.sl} onToggle={(v) => set({ trx: v ? '10' : '', tr_y: v ? '5' : '' })}>
+                <QtCard title="Trailing SL" hint={g.trCustom ? 'Custom wording in the prompt. Edit it there.' : (g.sl ? 'Move SL as profit grows' : 'Set a Stop loss first')} on={trailOn} disabled={disabled || !g.sl || g.trCustom} onToggle={(v) => set({ trx: v ? '10' : '', tr_y: v ? '5' : '', tru: 'pct' })}>
                   {trailOn ? (
                     <div className="grid grid-cols-2 gap-2">
-                      <QtField label="Trail every (pts)"><QtNum value={g.trx} disabled={disabled} onCommit={(v) => set({ trx: v })} /></QtField>
-                      <QtField label="SL moves (pts)"><QtNum value={g.tr_y} disabled={disabled} onCommit={(v) => set({ tr_y: v })} /></QtField>
+                      <QtField label={g.tru === 'pct' ? 'Trail every (%)' : 'Trail every (pts)'}><QtNum value={g.trx} disabled={disabled} onCommit={(v) => set({ trx: v })} /></QtField>
+                      <QtField label={g.tru === 'pct' ? 'SL moves (%)' : 'SL moves (pts)'}><QtNum value={g.tr_y} disabled={disabled} onCommit={(v) => set({ tr_y: v })} /></QtField>
+                      <QtField label="Unit"><select className={sel} disabled={disabled} value={g.tru === 'pct' ? 'pct' : 'pts'} onChange={(e) => set({ tru: e.target.value })}><option value="pct">%</option><option value="pts">Pts</option></select></QtField>
                     </div>
                   ) : null}
                 </QtCard>
