@@ -779,6 +779,165 @@ function QuickTweak({ text, onChange, disabled }) {
   );
 }
 
+/* TWEAKLAB_V1: Quick tweak -> Baseline / Variant / Delta with REAL numbers (fast lane, else normal engine) */
+const TW_ROWS = [
+  ['Net P&L', 'net', 'inr', 1], ['Trades', 'trades', 'int', 0], ['Win %', 'winPct', 'pct', 1],
+  ['Profit factor', 'pf', 'dec', 1], ['Max drawdown', 'maxDD', 'inr', 1], ['Avg win', 'avgWin', 'inr', 1],
+  ['Avg loss', 'avgLoss', 'inr', -1], ['Expectancy / trade', 'expectancy', 'inr', 1], ['Expectancy ratio', 'expRatio', 'dec', 1],
+];
+function twMetrics(rows) {
+  const n = rows.length;
+  if (!n) return { trades: 0, net: 0, winPct: null, pf: null, maxDD: 0, avgWin: null, avgLoss: null, expectancy: null, expRatio: null, exits: {} };
+  const sum = (a) => a.reduce((x, y) => x + y, 0);
+  const nets = rows.map((r) => r.net);
+  const w = nets.filter((x) => x > 0); const l = nets.filter((x) => x < 0);
+  const daily = {};
+  rows.forEach((r) => { const d = String(r.d).slice(0, 10); daily[d] = (daily[d] || 0) + r.net; });
+  let cum = 0; let peak = 0; let dd = 0;
+  Object.keys(daily).sort().forEach((d) => { cum += daily[d]; if (cum > peak) peak = cum; if (cum - peak < dd) dd = cum - peak; });
+  const net = sum(nets); const avgWin = w.length ? sum(w) / w.length : 0; const avgLoss = l.length ? -sum(l) / l.length : 0; const exp = net / n;
+  const exits = {};
+  rows.forEach((r) => { exits[r.rsn] = (exits[r.rsn] || 0) + 1; });
+  return { trades: n, net, winPct: (100 * w.length) / n, pf: l.length ? sum(w) / Math.abs(sum(l)) : null, maxDD: dd, avgWin, avgLoss, expectancy: exp, expRatio: avgLoss ? exp / avgLoss : null, exits };
+}
+async function twFast(baseline, variant, cfg) {
+  const body = JSON.stringify({ baseline, variant, fromDate: cfg.fromDate, toDate: cfg.toDate, dateMode: cfg.dateMode, slippage: cfg.slippage === '' ? 0 : Number(cfg.slippage), weekdays: cfg.weekdays || [], dtes: cfg.dtes || [] });
+  const r = await fetch(API + '/bulk/tweak', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body });
+  if (r.status === 404) throw new Error('Server is not updated for /bulk/tweak (restart the backend after git pull)');
+  if (!r.ok) throw new Error('Server could not start the tweak run (' + r.status + ')');
+  const job = await r.json();
+  if (!job || !job.job_id) throw new Error('Server did not return a job id');
+  const began = Date.now();
+  let failures = 0;
+  for (;;) {
+    await sleep(1500);
+    if (Date.now() - began > 10 * 60 * 1000) throw new Error('Tweak run timed out');
+    let st;
+    try {
+      const pr = await fetch(API + '/run_strategy_progress/' + job.job_id, { cache: 'no-store' });
+      if (pr.status === 404) throw new Error('Tweak job expired');
+      st = await pr.json();
+      failures = 0;
+    } catch (e) {
+      if (String((e && e.message) || e).indexOf('expired') >= 0) throw e;
+      failures += 1;
+      if (failures >= 10) throw new Error('Lost connection to server');
+      continue;
+    }
+    if (st.status === 'done') return st.result;
+    if (st.status === 'error') throw new Error(st.error || 'Tweak failed');
+  }
+}
+async function twNormal(prompt, cfg, cancelRef) {
+  const prep = await prepareRun(prompt, cfg, cancelRef);
+  let data = null;
+  await runOne(prep.payload, () => {}, cancelRef, async (d) => { data = d; });
+  const res = (data && data.results) || data || {};
+  const ledger = findLedger(res, 0) || [];
+  const first = ledger[0] || {};
+  const pk = PNL_KEYS.find((k) => k in first);
+  const dk = Object.keys(first).find((k) => /^date$/i.test(k)) || Object.keys(first).find((k) => /date/i.test(k));
+  const rk = Object.keys(first).find((k) => /reason/i.test(k));
+  return twMetrics(ledger.map((r) => ({ d: dk ? String(r[dk]) : '', net: num(r[pk]), rsn: rk ? String(r[rk]) : '?' })));
+}
+function twFmt(kind, v) {
+  if (v === null || v === undefined || Number.isNaN(v)) return '-';
+  if (kind === 'inr') return Math.round(v).toLocaleString('en-IN');
+  if (kind === 'int') return String(Math.round(v));
+  if (kind === 'pct') return Number(v).toFixed(2) + '%';
+  return Number(v).toFixed(2);
+}
+function TweakCompare({ baseText, variantText, cfg, uid, isSubscribed, disabled }) {
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState('');
+  const [cur, setCur] = useState(null);
+  const [hist, setHist] = useState([]);
+  const [baseOv, setBaseOv] = useState(null);
+  const cancel = useRef(false);
+  const baseline = baseOv ? baseOv.text : baseText;
+  const chipCls = (v) => (v === null || v === undefined ? 'bg-slate-100 text-slate-500' : v >= 0.3 ? 'bg-emerald-100 text-emerald-800' : v >= 0 ? 'bg-amber-100 text-amber-800' : 'bg-rose-100 text-rose-800');
+  const go = async () => {
+    if (busy) return;
+    setBusy(true); setMsg('Running...'); setCur(null);
+    try {
+      const res = await twFast(baseline, variantText, cfg);
+      const sides = res.sides.slice();
+      const need = [0, 1].filter((i) => sides[i].engine === 'normal');
+      if (need.length) {
+        if (!uid) throw new Error('Please log in to use the normal engine.');
+        const same = baseline.trim() === variantText.trim();
+        if (!window.confirm('Fast lane cannot do ' + (need.length === 2 ? 'both' : 'one') + ' of these exactly (' + need.map((i) => sides[i].reason).join(' / ') + '). Run it in the normal engine? This uses ' + (isSubscribed ? 'no credit (subscribed)' : '1 credit') + '.')) { setMsg('Cancelled. Nothing was run in the normal engine.'); setCur({ b: sides[0], v: sides[1] }); setBusy(false); return; }
+        if (!isSubscribed) { const d = await deductUserCredit(uid); if (!d) throw new Error('Could not deduct the credit.'); }
+        cancel.current = false;
+        for (let k = 0; k < need.length; k++) {
+          const i = need[k];
+          setMsg('Normal engine: ' + (i === 0 ? 'baseline' : 'variant') + '...');
+          if (same && k === 1) { sides[i] = { engine: 'normal', reason: sides[i].reason, metrics: sides[need[0]].metrics }; continue; }
+          sides[i] = { engine: 'normal', reason: sides[i].reason, metrics: await twNormal(i === 0 ? baseline : variantText, cfg, cancel) };
+        }
+      }
+      setCur({ b: sides[0], v: sides[1] });
+      setHist((h) => [{ t: new Date().toLocaleTimeString(), text: variantText, engine: sides[1].engine, m: sides[1].metrics }].concat(h).slice(0, 15));
+      setMsg('');
+    } catch (e) { setMsg('Failed: ' + ((e && e.message) || e)); }
+    setBusy(false);
+  };
+  const eng = cur ? cur.v : null;
+  const bm = cur && cur.b.metrics; const vm = cur && cur.v.metrics;
+  return (
+    <div className="mx-4 mb-3 max-h-[38vh] overflow-y-auto rounded-lg border border-emerald-200 bg-emerald-50/40 p-3">
+      <div className="mb-2 flex flex-wrap items-center gap-2">
+        <span className="text-[12px] font-semibold text-emerald-800">Tweak lab</span>
+        <span className="text-[11px] text-slate-500">Baseline = {baseOv ? 'saved baseline' : 'original prompt'}, Variant = the prompt in the box above</span>
+        <button type="button" disabled={busy || disabled || !variantText.trim()} onClick={go} className="ml-auto cursor-pointer rounded-lg bg-emerald-600 px-3 py-1 text-[12px] font-semibold text-white disabled:opacity-40">{busy ? 'Working...' : 'Compare'}</button>
+        {baseOv ? <button type="button" onClick={() => setBaseOv(null)} className="cursor-pointer text-[11px] font-semibold text-indigo-600 hover:underline">Back to original baseline</button> : null}
+      </div>
+      {msg ? <div className="mb-2 text-[12px] text-slate-600">{msg}</div> : null}
+      {eng ? (
+        <div className="mb-2 flex flex-wrap gap-2 text-[11px] font-semibold">
+          {[['Baseline', cur.b], ['Variant', cur.v]].map(([nm, s]) => (
+            <span key={nm} className={'rounded-full border px-2 py-0.5 ' + (s.engine === 'fast' ? 'border-emerald-300 bg-white text-emerald-700' : 'border-amber-300 bg-white text-amber-800')}>{nm}: {s.engine === 'fast' ? '\u26A1 Fast lane' : '\u21A9 Normal engine \u00B7 ' + (s.reason || 'ran in normal engine')}</span>
+          ))}
+        </div>
+      ) : null}
+      {bm && vm ? (
+        <table className="min-w-full text-[12px]">
+          <thead className="text-left text-slate-500"><tr><th className="py-1 pr-3">Metric</th><th className="py-1 pr-3">Baseline</th><th className="py-1 pr-3">Variant</th><th className="py-1">\u0394</th></tr></thead>
+          <tbody>
+            {TW_ROWS.map(([lab, k, kind, dir]) => {
+              const a = bm[k]; const b = vm[k];
+              const d = a === null || a === undefined || b === null || b === undefined ? null : b - a;
+              const zero = d !== null && Math.abs(d) < 1e-9;
+              const cls = d === null || zero || dir === 0 ? 'text-slate-500' : d * dir > 0 ? 'text-emerald-700 font-semibold' : 'text-rose-700 font-semibold';
+              return (
+                <tr key={k} className="border-t border-emerald-100">
+                  <td className="py-1 pr-3 text-slate-600">{lab}</td>
+                  <td className="py-1 pr-3">{k === 'expRatio' ? <span className={'rounded px-1.5 py-0.5 ' + chipCls(a)}>{twFmt(kind, a)}</span> : twFmt(kind, a)}</td>
+                  <td className="py-1 pr-3">{k === 'expRatio' ? <span className={'rounded px-1.5 py-0.5 ' + chipCls(b)}>{twFmt(kind, b)}</span> : twFmt(kind, b)}</td>
+                  <td className={'py-1 ' + cls}>{d === null ? '-' : (d > 0 && !zero ? '+' : '') + twFmt(kind, zero ? 0 : d)}</td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      ) : null}
+      {bm && vm ? <div className="mt-1 text-[11px] text-slate-500">Exit mix (variant): {Object.keys(vm.exits || {}).map((k) => k + ' ' + vm.exits[k]).join(' | ') || '-'}. Max drawdown is on a day basis.</div> : null}
+      {hist.length ? (
+        <div className="mt-2">
+          <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">Tweak history</div>
+          {hist.map((h, i) => (
+            <div key={i} className="flex items-center gap-2 border-t border-emerald-100 py-1 text-[11px] text-slate-600">
+              <span>{h.t}</span><span>{h.engine === 'fast' ? '\u26A1' : '\u21A9'}</span>
+              <span>Net {h.m ? twFmt('inr', h.m.net) : '-'} | Trades {h.m ? h.m.trades : '-'} | PF {h.m ? twFmt('dec', h.m.pf) : '-'}</span>
+              <button type="button" onClick={() => { setBaseOv({ text: h.text }); setCur(null); setMsg('Baseline set. Press Compare.'); }} className="ml-auto cursor-pointer font-semibold text-indigo-600 hover:underline">Set as baseline</button>
+            </div>
+          ))}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
 /* SAVEWAIT_V1: spinner, running seconds and server step, so the screen never looks stuck */
 function SaveWait({ prep }) {
   const [secs, setSecs] = useState(0);
@@ -2756,6 +2915,7 @@ export default function BulkStrategyRunner({ user, isSubscribed, userCredits }) 
                 </div>
 
                 <QuickTweak text={draft} onChange={setDraft} disabled={running} />
+                <TweakCompare baseText={detail.orig || detail.raw} variantText={draft} cfg={{ uid, dateMode, fromDate, toDate, timeframe, slippage, weekdays, dtes }} uid={uid} isSubscribed={isSubscribed} disabled={running} />
                 <div className="flex flex-wrap items-center gap-2 border-t border-slate-200 px-4 py-3">
                   <button type="button" disabled={running || !draft.trim()} onClick={retest} className={btnPrimary} style={{ background: '#4F46E5' }}>Re-test this strategy</button>
                   <button type="button" disabled={running || !draft.trim()} onClick={() => { const ns = applyEdit(detail.no, draft); if (ns) flash('ok', 'Edit saved for #' + detail.no + '. Press Re-test to run it.'); }} className={btnCls}>Save edit only</button>
