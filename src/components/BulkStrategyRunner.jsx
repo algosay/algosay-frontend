@@ -688,6 +688,7 @@ function qtParse(text) {
     g.te = cnt(/Re-entry\s+(\d+)x after TP/i);
     g.rx = cnt(/Re-execute\s+(\d+)x after TP/i);
     { const tm_ = ln.match(/Trailing SL: every (\d+(?:\.\d+)?) points?, SL moves (\d+(?:\.\d+)?) points?/i); g.trx = tm_ ? tm_[1] : ''; g.tr_y = tm_ ? tm_[2] : ''; } /* TRAIL_P_V1 */
+    qtExtras(ln, g); /* QTPANEL_V2 */
   });
   const mm = String(text || '').match(/Overall MTM Stop Loss Rs\s*([\d.]+)/i);
   return { legs, mtm: mm ? mm[1] : null, tgt: qtTarget(text) };
@@ -696,7 +697,8 @@ function qtBuildLine(ln, g) {
   const lead = (ln.match(/^\s*-?\s*/) || [''])[0];
   const body = ln.slice(lead.length);
   const any = [g.re, g.sx, g.te, g.rx].some((n) => Number(n) > 0);
-  const rest = body.split('|').map((x) => x.trim()).filter((x) => x && !/^(Target:|Stop Loss:|Trailing SL:|Re-entry\s|Re-execute\s)/i.test(x) && !(any && /^No re-entry/i.test(x)));
+  const kept = body.split('|').map((x) => x.replace(g.cxCustom ? /$^/ : QT_COST, '').replace(g.lkCustom ? /$^/ : QT_LOCK, '').trim()).filter((x) => x && x !== '.').join('|'); /* QTPANEL_V2 */
+  const rest = kept.split('|').filter((x) => x && !/^(Target:|Stop Loss:|Trailing SL:|Re-entry\s|Re-execute\s)/i.test(x) && !(any && /^No re-entry/i.test(x)));
   const val = (v, u, none) => (!v ? none : u === 'pts' ? v + ' points' : u === 'rs' ? 'Rs ' + v : v + '% of premium');
   const segs = ['Target: ' + val(g.tp, g.tpu, 'No target'), 'Stop Loss: ' + val(g.sl, g.slu, 'No stop loss')];
   if (g.sl && Number(g.re) > 0) segs.push('Re-entry ' + Number(g.re) + 'x after SL');
@@ -704,6 +706,8 @@ function qtBuildLine(ln, g) {
   if (Number(g.te) > 0) segs.push('Re-entry ' + Number(g.te) + 'x after TP');
   if (Number(g.rx) > 0) segs.push('Re-execute ' + Number(g.rx) + 'x after TP');
   if (g.sl && Number(g.trx) > 0 && Number(g.tr_y) > 0) segs.push('Trailing SL: every ' + Number(g.trx) + ' points, SL moves ' + Number(g.tr_y) + ' points');
+  if (g.cx && !g.cxCustom) segs.push(qtCostText(g.cx, g.cxu)); /* QTPANEL_V2 */
+  if (g.lkt && g.lkp && g.lkx && g.lky && !g.lkCustom) segs.push(qtLockText(g.lkt, g.lkp, g.lkx, g.lky, g.lku));
   return lead + segs.concat(rest).join(' | ');
 }
 function qtSetLeg(text, i, patch) {
@@ -720,61 +724,219 @@ function qtWhole(v) {
   const n = Math.max(0, Math.floor(Number(v)));
   return Number.isFinite(n) && n > 0 ? String(n) : '';
 }
+/* QTPANEL_V2: all leg options in Quick tweak */
+const QT_COST = /(?<!ove )SL to cost:\s*(?:move SL to entry price\s*)?(?:once|at|after)\s+profit\s+(?:(?:of|reaches)\s+)?(?:(the SL distance)|(\d+(?:\.\d+)?)\s*(points?|pts|%)(?: of premium)?)/i;
+const QT_LOCK = /Lock and trail:\s*at profit (\d+(?:\.\d+)?)\s*(points?|pts|%)(?: of premium)?\s*lock (\d+(?:\.\d+)?)\s*(points?|pts|%)(?: of premium)?,?\s*then for every (\d+(?:\.\d+)?)\s*(points?|pts|%)(?: of premium)?\s*more profit,?\s*move the lock (\d+(?:\.\d+)?)\s*(points?|pts|%)(?: of premium)?/i;
+const qtCostText = (v, u) => 'SL to cost: move SL to entry price once profit reaches ' + (u === 'sl' ? 'the SL distance' : v + (u === 'pct' ? '% of premium' : ' points'));
+const qtLockText = (t, l, x, y, u) => { const s = u === 'pct' ? '% of premium' : ' points'; return 'Lock and trail: at profit ' + t + s + ' lock ' + l + s + ', then for every ' + x + s + ' more profit move the lock ' + y + s; };
+function qtExtras(ln, g) {
+  const c = ln.match(QT_COST);
+  g.cxu = c ? (c[1] ? 'sl' : c[3] === '%' ? 'pct' : 'pts') : 'pts';
+  g.cx = c ? (c[1] ? 'sl' : c[2]) : '';
+  g.cxCustom = !c && /(?<!ove )SL[\s-]*to[\s-]*cost/i.test(ln);
+  const m = ln.match(QT_LOCK);
+  g.lkt = m ? m[1] : ''; g.lkp = m ? m[3] : ''; g.lkx = m ? m[5] : ''; g.lky = m ? m[7] : '';
+  g.lku = m && m[2] === '%' ? 'pct' : 'pts';
+  g.lkCustom = m ? new Set([m[2], m[4], m[6], m[8]].map((u) => (u === '%' ? '%' : 'p'))).size > 1 : /Lock and trail|Lock & trail/i.test(ln);
+}
+
+/* why this prompt cannot use Fast lane (same rules as backend bulk_parse.py) */
+function qtFastIssues(text, info) {
+  const out = [];
+  const lots = [];
+  if (info.legs.length > 2) out.push('More than 2 legs.');
+  info.legs.forEach((g, i) => {
+    const m = g.title.match(/(\d+) Lot/i); if (m) lots.push(m[1]);
+    if (!g.ok) return;
+    const n = 'Leg ' + (i + 1) + ': ';
+    const re = Number(g.re) > 0, sx = Number(g.sx) > 0, te = Number(g.te) > 0, rx = Number(g.rx) > 0;
+    const prem = /premium closest/i.test(g.title);
+    const other = /premium range|% of spot|straddle width/i.test(g.title);
+    const cost = !!g.cx, lock = !!g.lkt, trail = Number(g.trx) > 0;
+    if ((re && sx) || (rx && te)) out.push(n + 'Use either Re-entry or Re-execute for the same exit, not both.');
+    if (prem && (re || sx || te)) out.push(n + 'Premium closest with Re-entry after SL, Re-execute after SL or Re-entry after TP is not verified in Fast lane.');
+    if (other && (re || sx || te)) out.push(n + 'Premium range, % of spot and straddle width with Re-entry after SL, Re-execute after SL or Re-entry after TP are not verified in Fast lane.');
+    if (trail && (re || sx || te || rx)) out.push(n + 'Trailing SL with re-entry / re-execute.');
+    if ((cost || lock) && (re || sx || te || rx)) out.push(n + 'SL to cost / Lock and trail with re-entry / re-execute.');
+    if ((cost && lock) || ((cost || lock) && trail)) out.push(n + 'Only one of Trailing SL, SL to cost, Lock and trail.');
+    if ((cost || lock || trail) && !g.sl) out.push(n + 'Trailing, SL to cost and Lock and trail need a Stop Loss.');
+  });
+  if (new Set(lots).size > 1) out.push('Legs have different lots.');
+  return out;
+}
+
+/* add / remove a leg by copying or deleting its block of lines */
+function qtBlocks(lines) {
+  const out = [];
+  lines.forEach((l, i) => {
+    if (!QT_HEAD.test(l)) return;
+    let j = i + 1;
+    while (j < lines.length && lines[j].trim() && !QT_HEAD.test(lines[j]) && !/Risk Management/i.test(lines[j])) j += 1;
+    out.push([i, j]);
+  });
+  return out;
+}
+function qtRenumber(lines) {
+  let n = 0;
+  return lines.map((l) => (QT_HEAD.test(l) ? l.replace(/Leg\s+\d+/i, 'Leg ' + (++n)) : l));
+}
+function qtAddLeg(text) {
+  const eol = /\r\n/.test(text) ? '\r\n' : '\n';
+  const lines = String(text).split(/\r?\n/);
+  const bl = qtBlocks(lines);
+  if (!bl.length) return text;
+  const [s, e] = bl[bl.length - 1];
+  const copy = lines.slice(s, e);
+  const wasCE = /\(CE\)/i.test(copy[0]);
+  copy[0] = copy[0].replace(/(Leg\s+\d+\s*)\((CE|PE)\)/i, '$1(' + (wasCE ? 'PE' : 'CE') + ')').replace(/(CALL|PUT) \((CE|PE)\)/i, wasCE ? 'PUT (PE)' : 'CALL (CE)');
+  lines.splice(e, 0, ...copy);
+  return qtRenumber(lines).join(eol);
+}
+function qtRemoveLeg(text, i) {
+  const eol = /\r\n/.test(text) ? '\r\n' : '\n';
+  const lines = String(text).split(/\r?\n/);
+  const bl = qtBlocks(lines);
+  if (bl.length < 2 || !bl[i]) return text;
+  lines.splice(bl[i][0], bl[i][1] - bl[i][0]);
+  return qtRenumber(lines).join(eol);
+}
+function qtSetLots(text, i, v) {
+  const eol = /\r\n/.test(text) ? '\r\n' : '\n';
+  const lines = String(text).split(/\r?\n/);
+  const bl = qtBlocks(lines);
+  if (!bl[i]) return text;
+  lines[bl[i][0]] = lines[bl[i][0]].replace(/\d+ Lot/i, v + ' Lot');
+  return lines.join(eol);
+}
+
+/* number box that lets you clear and retype; writes only values above 0 */
+function QtNum({ value, onCommit, disabled, allowEmpty }) {
+  const [t, setT] = useState(null);
+  return (
+    <input type="number" min="0" step="1" disabled={disabled} value={t === null ? value : t} placeholder="0"
+      onChange={(e) => { setT(e.target.value); const v = qtWhole(e.target.value); if (v || allowEmpty) onCommit(v); }}
+      onBlur={() => setT(null)} className="w-full rounded border border-slate-300 bg-white px-2 py-1 text-[12px] disabled:opacity-50" />
+  );
+}
+const QtField = ({ label, children }) => (<label className="block min-w-0"><span className="mb-0.5 block text-[11px] text-slate-500">{label}</span>{children}</label>);
+const QtCard = ({ title, hint, on, onToggle, disabled, children }) => (
+  <div className="rounded-lg border border-slate-200 bg-white p-2">
+    <div className="mb-1 flex items-center justify-between gap-2">
+      <span className="text-[12px] font-bold text-slate-700">{title}</span>
+      {onToggle ? <label className="flex cursor-pointer items-center gap-1 text-[11px] text-slate-600"><input type="checkbox" checked={on} disabled={disabled} onChange={(e) => onToggle(e.target.checked)} />On</label> : null}
+    </div>
+    {hint ? <div className="mb-1 text-[10.5px] text-slate-400">{hint}</div> : null}
+    {children}
+  </div>
+);
+
 function QuickTweak({ text, onChange, disabled }) {
   const info = qtParse(text);
-  if (!info.legs.length) return null;
+  if (!info.legs.length) return <div className="mx-4 mb-3 rounded-lg border border-amber-200 bg-amber-50 p-3 text-[12px] text-amber-800">Quick tweak needs lines like "Leg 1 (CE): ..." in the prompt. Edit this strategy in the prompt box.</div>;
   const stop = qtStop(text);
+  const issues = qtFastIssues(text, info);
+  const sel = 'w-full rounded border border-slate-300 bg-white px-1.5 py-1 text-[12px] disabled:opacity-50';
   const inp = 'w-16 rounded border border-slate-300 bg-white px-1.5 py-1 text-[12px] disabled:opacity-50';
+  const stepBtn = 'h-6 w-6 cursor-pointer rounded border border-slate-300 bg-white text-[13px] leading-none disabled:opacity-40';
   return (
-    <div className="mx-4 mb-3 rounded-lg border border-indigo-200 bg-indigo-50/50 p-3">
-      <div className="mb-2 text-[12px] font-semibold text-indigo-800">Quick tweak <span className="font-normal text-slate-500">(edits the prompt above, then press Re-test. Tick Fast lane in step 2 to run it in seconds)</span></div>
-      {info.legs.map((g, i) => (
-        <div key={i} className="mb-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px] text-slate-700">
-          <span className="w-full text-[11px] text-slate-500">{g.title}{/premium closest|premium range|% of spot|straddle width/i.test(g.title) && (Number(g.re) > 0 || Number(g.sx) > 0 || Number(g.te) > 0) ? <b className="ml-2 text-amber-700">This runs with the normal engine (not Fast lane)</b> : null}</span>
-          <QtStrike text={text} leg={i} onChange={onChange} disabled={disabled} inp={inp} />
-          {g.ok ? (
-            <>
-              {[['Target', 'tp', 'tpu'], ['SL', 'sl', 'slu']].map(([name, k, u]) => (
-                <label key={k} className="flex items-center gap-1">{name}
-                  <input type="number" min="0" step="1" disabled={disabled} value={g[k]} onChange={(e) => onChange(qtSetLeg(text, i, { [k]: qtWhole(e.target.value) }))} className={inp} />
-                  <select disabled={disabled || !g[k]} value={g[u]} onChange={(e) => onChange(qtSetLeg(text, i, { [u]: e.target.value }))} className={inp}>
-                    <option value="pct">%</option><option value="pts">Pts</option><option value="rs">Rs</option>
-                  </select>
-                </label>
-              ))}
-              {[['Trail every', 'trx'], ['SL moves', 'tr_y']].map(([name, k]) => (
-                <label key={k} className="flex items-center gap-1">{name}
-                  <input type="number" min="0" step="1" disabled={disabled || !g.sl} value={g[k] || ''} onChange={(e) => onChange(qtSetLeg(text, i, { [k]: qtWhole(e.target.value) }))} className={inp} />
-                </label>
-              ))}
-              <span className="text-[11px] text-slate-400">trail pts</span>
-              {[['Re-entry after SL', 're', 'sx', 'sl'], ['Re-execute after SL', 'sx', 're', 'sl'], ['Re-entry after TP', 'te', 'rx', 'tp'], ['Re-execute after TP', 'rx', 'te', 'tp']].map(([name, k, other, need]) => (
-                <label key={k} className="flex items-center gap-1">{name}
-                  <select disabled={disabled || !g[need]} value={String(Number(g[k]) || 0)} onChange={(e) => onChange(qtSetLeg(text, i, e.target.value === '0' ? { [k]: '0' } : { [k]: e.target.value, [other]: '0' }))} className={inp}>
-                    {[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((n) => <option key={n} value={String(n)}>{n}</option>)}
-                  </select>
-                </label>
-              ))}
-            </>
-          ) : (
-            <span className="text-amber-700">Custom risk line (points or other format). Edit it in the prompt text.</span>
-          )}
+    <div className="mx-3 mb-3 space-y-3">
+      <div className="text-[13px] font-bold text-indigo-800">Quick tweak <span className="text-[11px] font-normal text-slate-500">edits the prompt, then press Re-test</span></div>
+      {issues.length ? (
+        <div className="rounded-lg border border-amber-200 bg-amber-50 p-2 text-[11px] text-amber-800">
+          <b>Runs in the normal engine, not Fast lane:</b>
+          {issues.map((x) => <div key={x}>{x}</div>)}
         </div>
-      ))}
-      {stop.custom ? (
-        <div className="mt-1 text-[12px] text-amber-700">Overall MTM SL is in % or points. Edit it in the prompt text.</div>
-      ) : (
-        <label className="mt-1 flex items-center gap-1 text-[12px] text-slate-700">Overall MTM SL Rs
-          <input type="number" min="0" step="1" placeholder="none" disabled={disabled} value={stop.value} onChange={(e) => onChange(qtSetStop(text, qtWhole(e.target.value)))} className={inp + ' w-24'} />
-        </label>
-      )}
-      {info.tgt.custom ? (
-        <div className="mt-1 text-[12px] text-amber-700">Overall MTM target is in % or points. Edit it in the prompt text.</div>
-      ) : (
-        <label className="mt-1 flex items-center gap-1 text-[12px] text-slate-700">Overall MTM target Rs
-          <input type="number" min="0" step="1" placeholder="none" disabled={disabled} value={info.tgt.value} onChange={(e) => onChange(qtSetTarget(text, qtWhole(e.target.value)))} className={inp + ' w-24'} />
-        </label>
-      )}
+      ) : <div className="rounded-lg border border-emerald-200 bg-emerald-50 p-2 text-[11px] text-emerald-800">No Fast lane blocker found in these leg settings.</div>}
+
+      {info.legs.map((g, i) => {
+        const set = (patch) => onChange(qtSetLeg(text, i, patch));
+        const lots = (g.title.match(/(\d+) Lot/i) || [])[1];
+        const lockOn = !!g.lkt;
+        const costOn = !!g.cx;
+        const trailOn = Number(g.trx) > 0;
+        return (
+          <div key={i} className="space-y-2 rounded-xl border border-indigo-200 bg-indigo-50/50 p-2">
+            <div className="flex items-center gap-2">
+              <span className="text-[12px] font-bold text-indigo-900">Leg {i + 1}</span>
+              <span className="min-w-0 flex-1 truncate text-[10.5px] text-slate-500" title={g.title}>{g.title}</span>
+              {info.legs.length > 1 ? <button type="button" disabled={disabled} onClick={() => onChange(qtRemoveLeg(text, i))} className="cursor-pointer text-[11px] font-semibold text-rose-600 hover:underline">Remove</button> : null}
+            </div>
+            <QtCard title="Strike and lots">
+              <div className="flex flex-wrap items-center gap-2 text-[12px] text-slate-700">
+                <QtStrike text={text} leg={i} onChange={onChange} disabled={disabled} inp={inp} />
+                {lots ? <label className="flex items-center gap-1">Lots<span className="w-16"><QtNum value={lots} disabled={disabled} onCommit={(v) => onChange(qtSetLots(text, i, v))} /></span></label> : null}
+              </div>
+            </QtCard>
+            {!g.ok ? <div className="text-[12px] text-amber-700">Custom risk line. Edit it in the prompt text.</div> : (
+              <>
+                <QtCard title="Stop loss and target">
+                  <div className="grid grid-cols-2 gap-2">
+                    {[['Stop loss (0 = none)', 'sl', 'slu'], ['Target (0 = none)', 'tp', 'tpu']].map(([name, k, u]) => (
+                      <React.Fragment key={k}>
+                        <QtField label={name}><QtNum value={g[k]} allowEmpty disabled={disabled} onCommit={(v) => set({ [k]: v })} /></QtField>
+                        <QtField label="Unit"><select className={sel} disabled={disabled || !g[k]} value={g[u]} onChange={(e) => set({ [u]: e.target.value })}><option value="pct">%</option><option value="pts">Pts</option><option value="rs">Rs</option></select></QtField>
+                      </React.Fragment>
+                    ))}
+                  </div>
+                </QtCard>
+                <QtCard title="Trailing SL" hint={g.sl ? 'Points only' : 'Set a Stop loss first'} on={trailOn} disabled={disabled || !g.sl} onToggle={(v) => set({ trx: v ? '10' : '', tr_y: v ? '5' : '' })}>
+                  {trailOn ? (
+                    <div className="grid grid-cols-2 gap-2">
+                      <QtField label="Trail every (pts)"><QtNum value={g.trx} disabled={disabled} onCommit={(v) => set({ trx: v })} /></QtField>
+                      <QtField label="SL moves (pts)"><QtNum value={g.tr_y} disabled={disabled} onCommit={(v) => set({ tr_y: v })} /></QtField>
+                    </div>
+                  ) : null}
+                </QtCard>
+                <QtCard title="SL to cost" hint="Move SL to entry once profit reaches the trigger" on={costOn} disabled={disabled || g.cxCustom} onToggle={(v) => set({ cx: v ? '20' : '', cxu: 'pts' })}>
+                  {g.cxCustom ? <div className="text-[11px] text-amber-700">Custom wording in the prompt. Edit it there.</div> : null}
+                  {costOn ? (
+                    <div className="grid grid-cols-2 gap-2">
+                      <QtField label="Trigger">{g.cxu === 'sl' ? <div className="py-1 text-[12px]">SL distance</div> : <QtNum value={g.cx} disabled={disabled} onCommit={(v) => set({ cx: v })} />}</QtField>
+                      <QtField label="Unit"><select className={sel} disabled={disabled} value={g.cxu} onChange={(e) => set(e.target.value === 'sl' ? { cxu: 'sl', cx: 'sl' } : { cxu: e.target.value, cx: g.cx === 'sl' ? '20' : g.cx })}><option value="pct">%</option><option value="pts">Pts</option><option value="sl">SL distance</option></select></QtField>
+                    </div>
+                  ) : null}
+                </QtCard>
+                <QtCard title="Lock and trail" hint="At profit, lock; then for every + more, move the lock" on={lockOn} disabled={disabled || g.lkCustom} onToggle={(v) => set(v ? { lkt: '20', lkp: '8', lkx: '10', lky: '5', lku: 'pts' } : { lkt: '', lkp: '', lkx: '', lky: '' })}>
+                  {g.lkCustom ? <div className="text-[11px] text-amber-700">Custom wording in the prompt. Edit it there.</div> : null}
+                  {lockOn ? (
+                    <div className="grid grid-cols-2 gap-2">
+                      {[['At profit', 'lkt'], ['Lock', 'lkp'], ['Every +', 'lkx'], ['Move lock', 'lky']].map(([name, k]) => (
+                        <QtField key={k} label={name}><QtNum value={g[k]} disabled={disabled} onCommit={(v) => set({ [k]: v })} /></QtField>
+                      ))}
+                      <QtField label="Unit (all 4)"><select className={sel} disabled={disabled} value={g.lku} onChange={(e) => set({ lku: e.target.value })}><option value="pct">%</option><option value="pts">Pts</option></select></QtField>
+                    </div>
+                  ) : null}
+                </QtCard>
+                <QtCard title="Re-entry / re-execute (times)">
+                  <div className="space-y-1">
+                    {[['Re-entry after SL', 're', 'sx', 'sl'], ['Re-execute after SL', 'sx', 're', 'sl'], ['Re-entry after TP', 'te', 'rx', 'tp'], ['Re-execute after TP', 'rx', 'te', 'tp']].map(([name, k, other, need]) => {
+                      const v = Number(g[k]) || 0;
+                      const go = (n) => set(n === 0 ? { [k]: '0' } : { [k]: String(n), [other]: '0' });
+                      return (
+                        <div key={k} className="flex items-center gap-2 text-[12px] text-slate-700">
+                          <span className="flex-1">{name}</span>
+                          <button type="button" className={stepBtn} disabled={disabled || !g[need] || v <= 0} onClick={() => go(v - 1)}>-</button>
+                          <span className="w-5 text-center font-bold tabular-nums">{v}</span>
+                          <button type="button" className={stepBtn} disabled={disabled || !g[need] || v >= 10} onClick={() => go(v + 1)}>+</button>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </QtCard>
+              </>
+            )}
+          </div>
+        );
+      })}
+
+      <button type="button" disabled={disabled} onClick={() => onChange(qtAddLeg(text))} className="w-full cursor-pointer rounded-lg border border-dashed border-indigo-300 py-1.5 text-[12px] font-semibold text-indigo-700 hover:bg-indigo-50 disabled:opacity-40">+ Add Leg {info.legs.length + 1}</button>
+
+      <QtCard title="Overall MTM (Rs)">
+        <div className="grid grid-cols-2 gap-2">
+          {stop.custom ? <div className="text-[11px] text-amber-700">SL is in % or points. Edit the prompt.</div> : <QtField label="Stop loss"><QtNum value={stop.value} allowEmpty disabled={disabled} onCommit={(v) => onChange(qtSetStop(text, v))} /></QtField>}
+          {info.tgt.custom ? <div className="text-[11px] text-amber-700">Target is in % or points. Edit the prompt.</div> : <QtField label="Target"><QtNum value={info.tgt.value} allowEmpty disabled={disabled} onCommit={(v) => onChange(qtSetTarget(text, v))} /></QtField>}
+        </div>
+      </QtCard>
     </div>
   );
 }
