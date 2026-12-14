@@ -826,6 +826,49 @@ const QtCard = ({ title, hint, on, onToggle, disabled, children }) => (
   </div>
 );
 
+/* QTTIME_V2: entry / exit time in Quick tweak */
+const QT_ENTRY = [/(Enter at\s*)(\d{1,2}):(\d{2})([ \t]*[ap]m)?([ \t]*\(\d{1,2}:\d{2}[ \t]*[ap]m\))?/i, /((?:entry|enter|start|begin)[^\n]{0,60}?)(\d{1,2}):(\d{2})([ \t]*[ap]m)?([ \t]*\(\d{1,2}:\d{2}[ \t]*[ap]m\))?/i];
+const QT_EXIT = [/(Square-off all open positions at\s*)(\d{1,2}):(\d{2})([ \t]*[ap]m)?([ \t]*\(\d{1,2}:\d{2}[ \t]*[ap]m\))?/i, /((?:square[- ]?off|sq[- ]?off|exit)[^\n]{0,60}?)(\d{1,2}):(\d{2})([ \t]*[ap]m)?([ \t]*\(\d{1,2}:\d{2}[ \t]*[ap]m\))?/i];
+const qtPad = (n) => String(n).padStart(2, '0');
+const qtAmPm = (h, m) => qtPad(h % 12 || 12) + ':' + qtPad(m) + ' ' + (h >= 12 ? 'PM' : 'AM');
+function qtReadTime(text, list) {
+  const re = list.find((r) => r.test(text));
+  if (!re) return '';
+  const m = String(text).match(re);
+  let h = Number(m[2]);
+  if (m[4]) h = (h % 12) + (/pm/i.test(m[4]) ? 12 : 0);
+  return qtPad(h) + ':' + m[3];
+}
+function qtSetTime(text, list, value) {
+  const re = list.find((r) => r.test(text));
+  if (!re) return text;
+  const [h, mi] = value.split(':').map(Number);
+  return String(text).replace(re, (all, lead, oh, om, ap, paren) => lead + (ap ? qtAmPm(h, mi) : qtPad(h) + ':' + qtPad(mi)) + (paren ? ' (' + qtAmPm(h, mi) + ')' : ''));
+}
+function QtWhen({ text, onChange, disabled }) {
+  const [tm, setTm] = useState({});
+  const entry = qtReadTime(text, QT_ENTRY);
+  const exit = qtReadTime(text, QT_EXIT);
+  const setTime = (key, list, v) => {
+    setTm((p) => ({ ...p, [key]: v }));
+    if (/^\d{2}:\d{2}$/.test(v)) onChange(qtSetTime(text, list, v));
+  };
+  return (
+    <div className="rounded-xl border border-indigo-200 bg-indigo-50/50 p-2">
+      <div className="mb-1 text-[12px] font-bold text-indigo-900">Time</div>
+      <div className="grid grid-cols-2 gap-2">
+        {[['Entry time', 'entry', entry, QT_ENTRY], ['Exit time', 'exit', exit, QT_EXIT]].map(([name, key, val, list]) => (
+          <label key={key} className="block min-w-0"><span className="mb-0.5 block text-[11px] text-slate-500">{name}</span>
+            <input type="time" className="w-full rounded border border-slate-300 bg-white px-2 py-1 text-[12px] disabled:opacity-50" disabled={disabled || !val} value={tm[key] !== undefined ? tm[key] : val} onChange={(e) => setTime(key, list, e.target.value)} onBlur={() => setTm({})} />
+          </label>
+        ))}
+      </div>
+      {!entry || !exit ? <div className="mt-1 text-[11px] text-amber-700">Time not found. Write "Enter at HH:MM" and "Square-off all open positions at HH:MM" in the prompt.</div> : null}
+      {entry && exit && exit <= entry ? <div className="mt-1 text-[11px] text-rose-700">Exit time must be after entry time.</div> : null}
+    </div>
+  );
+}
+
 function QuickTweak({ text, onChange, disabled }) {
   const info = qtParse(text);
   if (!info.legs.length) return <div className="mx-4 mb-3 rounded-lg border border-amber-200 bg-amber-50 p-3 text-[12px] text-amber-800">Quick tweak needs lines like "Leg 1 (CE): ..." in the prompt. Edit this strategy in the prompt box.</div>;
@@ -837,6 +880,7 @@ function QuickTweak({ text, onChange, disabled }) {
   return (
     <div className="mx-3 mb-3 space-y-3">
       <div className="text-[13px] font-bold text-indigo-800">Quick tweak <span className="text-[11px] font-normal text-slate-500">edits the prompt, then press Re-test</span></div>
+      <QtWhen text={text} onChange={onChange} disabled={disabled} />
       {issues.length ? (
         <div className="rounded-lg border border-amber-200 bg-amber-50 p-2 text-[11px] text-amber-800">
           <b>Runs in the normal engine, not Fast lane:</b>
@@ -3161,7 +3205,7 @@ export default function BulkStrategyRunner({ user, isSubscribed, userCredits }) 
 
                 <aside className="flex flex-col border-t border-slate-200 bg-white lg:w-[420px] lg:shrink-0 lg:border-l lg:border-t-0">
                   <div className="min-h-0 flex-1 pt-3 lg:overflow-y-auto">
-                    <QuickTweak text={draft} onChange={setDraft} disabled={running} />
+                    <QuickTweak key={detail.no} text={draft} onChange={setDraft} disabled={running} />
                   </div>
                   <div className="space-y-2 border-t border-slate-200 p-4">
                     {draft !== detail.raw ? <div className="rounded border border-amber-200 bg-amber-50 px-2 py-1 text-[11px] text-amber-800">Prompt changed. Press Re-test to update the matrix.</div> : null}
