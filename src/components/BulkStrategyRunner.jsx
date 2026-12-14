@@ -687,6 +687,7 @@ function qtParse(text) {
     g.sx = cnt(/Re-execute\s+(\d+)x after SL/i);
     g.te = cnt(/Re-entry\s+(\d+)x after TP/i);
     g.rx = cnt(/Re-execute\s+(\d+)x after TP/i);
+    { const tm_ = ln.match(/Trailing SL: every (\d+(?:\.\d+)?) points?, SL moves (\d+(?:\.\d+)?) points?/i); g.trx = tm_ ? tm_[1] : ''; g.tr_y = tm_ ? tm_[2] : ''; } /* TRAIL_P_V1 */
   });
   const mm = String(text || '').match(/Overall MTM Stop Loss Rs\s*([\d.]+)/i);
   return { legs, mtm: mm ? mm[1] : null, tgt: qtTarget(text) };
@@ -695,13 +696,14 @@ function qtBuildLine(ln, g) {
   const lead = (ln.match(/^\s*-?\s*/) || [''])[0];
   const body = ln.slice(lead.length);
   const any = [g.re, g.sx, g.te, g.rx].some((n) => Number(n) > 0);
-  const rest = body.split('|').map((x) => x.trim()).filter((x) => x && !/^(Target:|Stop Loss:|Re-entry\s|Re-execute\s)/i.test(x) && !(any && /^No re-entry/i.test(x)));
+  const rest = body.split('|').map((x) => x.trim()).filter((x) => x && !/^(Target:|Stop Loss:|Trailing SL:|Re-entry\s|Re-execute\s)/i.test(x) && !(any && /^No re-entry/i.test(x)));
   const val = (v, u, none) => (!v ? none : u === 'pts' ? v + ' points' : u === 'rs' ? 'Rs ' + v : v + '% of premium');
   const segs = ['Target: ' + val(g.tp, g.tpu, 'No target'), 'Stop Loss: ' + val(g.sl, g.slu, 'No stop loss')];
   if (g.sl && Number(g.re) > 0) segs.push('Re-entry ' + Number(g.re) + 'x after SL');
   if (g.sl && Number(g.sx) > 0) segs.push('Re-execute ' + Number(g.sx) + 'x after SL');
   if (Number(g.te) > 0) segs.push('Re-entry ' + Number(g.te) + 'x after TP');
   if (Number(g.rx) > 0) segs.push('Re-execute ' + Number(g.rx) + 'x after TP');
+  if (g.sl && Number(g.trx) > 0 && Number(g.tr_y) > 0) segs.push('Trailing SL: every ' + Number(g.trx) + ' points, SL moves ' + Number(g.tr_y) + ' points');
   return lead + segs.concat(rest).join(' | ');
 }
 function qtSetLeg(text, i, patch) {
@@ -740,6 +742,12 @@ function QuickTweak({ text, onChange, disabled }) {
                   </select>
                 </label>
               ))}
+              {[['Trail every', 'trx'], ['SL moves', 'tr_y']].map(([name, k]) => (
+                <label key={k} className="flex items-center gap-1">{name}
+                  <input type="number" min="0" step="1" disabled={disabled || !g.sl} value={g[k] || ''} onChange={(e) => onChange(qtSetLeg(text, i, { [k]: qtWhole(e.target.value) }))} className={inp} />
+                </label>
+              ))}
+              <span className="text-[11px] text-slate-400">trail pts</span>
               {[['Re-entry after SL', 're', 'sx', 'sl'], ['Re-execute after SL', 'sx', 're', 'sl'], ['Re-entry after TP', 'te', 'rx', 'tp'], ['Re-execute after TP', 'rx', 'te', 'tp']].map(([name, k, other, need]) => (
                 <label key={k} className="flex items-center gap-1">{name}
                   <select disabled={disabled || !g[need]} value={String(Number(g[k]) || 0)} onChange={(e) => onChange(qtSetLeg(text, i, e.target.value === '0' ? { [k]: '0' } : { [k]: e.target.value, [other]: '0' }))} className={inp}>
