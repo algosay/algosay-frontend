@@ -752,9 +752,9 @@ function qtFastIssues(text, info) {
     const re = Number(g.re) > 0, sx = Number(g.sx) > 0, te = Number(g.te) > 0, rx = Number(g.rx) > 0;
     const cost = !!g.cx, lock = !!g.lkt, trail = Number(g.trx) > 0;
     if ((re && sx) || (rx && te)) out.push(n + 'Use either Re-entry or Re-execute for the same exit, not both.');
-    if (trail && (re || sx || te || rx)) out.push(n + 'Trailing SL with re-entry / re-execute.');
-    if ((cost || lock) && (re || sx || te || rx)) out.push(n + 'SL to cost / Lock and trail with re-entry / re-execute.');
-    if ((cost && lock) || ((cost || lock) && trail)) out.push(n + 'Only one of Trailing SL, SL to cost, Lock and trail.');
+    /* COMBO_V1 */
+    if (trail && (re || sx)) out.push(n + 'Trailing SL with SL re-entry / SL re-execute.');
+    if ((cost || lock) && (re || sx)) out.push(n + 'SL to cost / Lock and trail with SL re-entry / SL re-execute.');
     if ((cost || lock || trail) && !g.sl) out.push(n + 'Trailing, SL to cost and Lock and trail need a Stop Loss.');
   });
   if (new Set(lots).size > 1) out.push('Legs have different lots.');
