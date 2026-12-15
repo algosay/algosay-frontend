@@ -735,6 +735,23 @@ export function extractTimes(raw) {
       if (!exit) exit = normTime(r[4], r[5], r[6]);
     }
   }
+  if (!entry || !exit) { /* TANGLISH_TIME_V1: 9.20 ku / 9.50 ku exit (dot times). Dates like 01.11.2026 are skipped by the look-arounds. */
+    const re = /(?<![\d.:])(\d{1,2})([.:])(\d{2})(?![\d:]|\.\d)(?:[ \t]*([ap]m))?/gi;
+    const found = [];
+    let q;
+    while ((q = re.exec(t)) !== null) {
+      const tm = normTime(q[1], q[3], q[4]);
+      if (!tm) continue;
+      const before = t.slice(Math.max(0, q.index - 30), q.index);
+      const after = t.slice(q.index + q[0].length, q.index + q[0].length + 14);
+      const isExit = /(?:square[- ]?off|sq[- ]?off|exit)[^\n\d]{0,25}$/i.test(before) || /^[ \t]*(?:ku|kku|la)?[ \t]*(?:exit|square|sq[- ]?off)/i.test(after);
+      const isEntry = /(?:entry|enter|start|begin)[^\n\d]{0,25}$/i.test(before);
+      const ok = q[2] === ':' || Boolean(q[4]) || /^[ \t]*(?:ku|kku|la)\b/i.test(after) || isExit || isEntry;
+      if (ok) found.push({ tm, isExit });
+    }
+    if (!exit) { const x = found.find((f) => f.isExit); if (x) exit = x.tm; }
+    if (!entry) { const e = found.find((f) => !f.isExit && f.tm !== exit); if (e) entry = e.tm; }
+  }
   return { entry, exit };
 }
 
