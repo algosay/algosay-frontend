@@ -495,6 +495,7 @@ async function runOne(payload, onProgress, cancelRef, onResult) {
 
 /* BULK_FAST_UI_V1: one request for the whole list. Strategies the fast lane cannot do exactly come back as "engine" and run the normal way. */
 /* CANON_V1: any wording -> AI reads it (same request as Analyze) -> code writes the exact template text the Fast lane parser reads. Anything not simple stays in the normal engine. */
+let CANON_TOK = 0; /* CANON_AUTO_V1 */
 const CANON = {};
 const CANON_NO = {};
 const canonRaw = (raw) => CANON[raw] || raw;
@@ -615,6 +616,59 @@ async function canonCheck(items) {
   const r = await fetch(API + '/bulk_fast_check', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ prompts: items }) });
   const j = await r.json();
   return (j && j.results) || [];
+}
+
+/* CANON_AUTO_V1: at Read strategies time: free gate -> parser check -> AI read only if parser cannot read -> box text becomes the template */
+const CANON_IND = /\b(rsi|ema|sma|wma|macd|supertrend|bollinger|vwap|adx|stochastic|crossover|moving average|indicator)\b/i;
+async function canonAuto(list, cfg, live, onItem) {
+  const st = { total: list.length, fast: 0, converted: 0, gate: 0, normal: 0 };
+  const log = [];
+  const pass = [];
+  list.forEach((s) => {
+    const raw = String(s.raw || '');
+    let w = '';
+    if (CANON_IND.test(raw)) w = 'not time-based (indicator words)';
+    else if (!extractTimes(raw).entry) w = 'no fixed entry time found';
+    else if (!detectIndex(raw)) w = 'index not written';
+    if (w) { st.gate += 1; log.push('#' + s.no + ' ' + w); } else pass.push(s);
+  });
+  if (!pass.length || !live()) { console.log('[CANON] read-time', st, log); return st; }
+  let res = [];
+  try { res = await canonCheck(pass.map((s) => ({ no: s.no, raw: s.raw }))); } catch (e) { return null; }
+  const ok = {};
+  res.forEach((x) => { ok[x.no] = !!x.fast; });
+  const need = [];
+  pass.forEach((s) => {
+    if (ok[s.no]) st.fast += 1;
+    else if (CANON[s.raw]) { st.converted += 1; onItem(s, CANON[s.raw]); }
+    else if (CANON_NO[s.raw]) st.normal += 1;
+    else need.push(s);
+  });
+  const work = need.slice(0, 150);
+  st.normal += need.length - work.length;
+  let idx = 0;
+  const w1 = async () => {
+    while (idx < work.length && live()) {
+      const s = work[idx++];
+      try {
+        const prompt = promptFor(s.raw);
+        const data = await fetchParse(prompt, null);
+        if (!data || data.status !== 'success') { CANON_NO[s.raw] = 1; st.normal += 1; log.push('#' + s.no + ' AI needs more info'); continue; }
+        postProcessParsed(data, prompt);
+        const stt = mapParsedToState(data, prompt);
+        const dd = resolveDates(prompt, stt, cfg);
+        const c = canonicalFromState(stt, data, dd);
+        if (!c.text) { CANON_NO[s.raw] = 1; st.normal += 1; log.push('#' + s.no + ' normal engine: ' + c.why); continue; }
+        const chk = (await canonCheck([{ no: 0, raw: c.text, parsed: true }]))[0];
+        if (chk && chk.fast && canonMatches(c.exp, chk.parsed)) {
+          CANON[s.raw] = c.text; st.converted += 1; onItem(s, c.text);
+        } else { CANON_NO[s.raw] = 1; st.normal += 1; log.push('#' + s.no + ' normal engine: parser read different values (' + ((chk && chk.reason) || 'mismatch') + ')'); }
+      } catch (e) { st.normal += 1; }
+    }
+  };
+  await Promise.all([w1(), w1(), w1()]);
+  console.log('[CANON] read-time', st, log);
+  return st;
 }
 
 async function canonPrepass(list, cfg, cancelRef, setRow) { /* CANON_V1 */
@@ -1991,6 +2045,22 @@ export default function BulkStrategyRunner({ user, isSubscribed, userCredits }) 
   const nextS = dIdx >= 0 && dIdx < view.length - 1 ? view[dIdx + 1] : null;
 
   /* ---------- actions ---------- */
+  const canonRun = (items) => { /* CANON_AUTO_V1 */
+    const tok = ++CANON_TOK;
+    const cfgNow = { dateMode, fromDate, toDate, timeframe };
+    canonAuto(items, cfgNow, () => tok === CANON_TOK, (s, txt) => {
+      setText((t) => t.replace(String(s.raw), () => txt));
+      setParsed((p) => p.map((x) => {
+        if (x.no !== s.no || x.raw !== s.raw) return x;
+        const b = parseStrategies(txt)[0] || x;
+        const per = extractPeriod(txt) || {};
+        return { ...b, no: x.no, raw: txt, orig: x.orig || x.raw, ticker: detectIndex(txt), pFrom: per.from || '', pTo: per.to || '' };
+      }));
+    }).then((r) => {
+      if (!r || tok !== CANON_TOK) return;
+      flash('ok', 'Fast lane format: ' + r.converted + ' rewritten, ' + r.fast + ' already readable, ' + (r.gate + r.normal) + ' stay in the normal engine.');
+    }).catch(() => { /* optional */ });
+  };
   const readText = (src) => {
     if (running) return;
     if (Object.keys(rows).length > 0 && !window.confirm('Reading the strategies again clears the results shown below. Continue?')) return;
@@ -2003,6 +2073,7 @@ export default function BulkStrategyRunner({ user, isSubscribed, userCredits }) 
     }
     const cut = list.length > MAX_STRATEGIES;
     setParsed(cut ? list.slice(0, MAX_STRATEGIES) : list);
+    canonRun(cut ? list.slice(0, MAX_STRATEGIES) : list); /* CANON_AUTO_V1 */
     flash(cut ? 'info' : 'ok', cut ? 'Found ' + list.length + ' strategies. Only the first ' + MAX_STRATEGIES + ' are kept.' : 'Found ' + list.length + ' strategies. The AI reads each one when you press Run, same as Analyze on the normal screen.');
   };
 
