@@ -1538,7 +1538,24 @@ export default function BulkStrategyRunner({ user, isSubscribed, userCredits }) 
   const [dateMode, setDateMode] = useState(init.dateMode || 'prompt');
   const [timeframe, setTimeframe] = useState(init.timeframe || 'auto'); /* PATCH_TF_AUTO_V2 */
   const [conc, setConc] = useState(init.conc || 2);
-  const [fastMode, setFastMode] = useState(false); // BULK_FAST_UI_V1
+  const [fastMode, setFastMode] = useState(true); // BULK_FAST_UI_V1 / FAST_AUTO_V1: Auto = exact-time strategies run in Fast lane, the rest in the normal engine
+  const [fastChk, setFastChk] = useState({}); // FAST_CHECK_UI_V1: which prompts Fast lane can run (parse only, no data)
+  useEffect(() => { // FAST_CHECK_UI_V1
+    if (!fastMode || !parsed.length) return undefined;
+    const ctl = { dead: false };
+    const t = setTimeout(async () => {
+      try {
+        const r = await fetch(API + '/bulk_fast_check', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ prompts: parsed.map((s) => ({ no: s.no, raw: s.raw })) }) });
+        if (!r.ok) return;
+        const j = await r.json();
+        if (ctl.dead) return;
+        const m = {};
+        ((j && j.results) || []).forEach((x) => { m[x.no] = { fast: !!x.fast, reason: x.reason || '' }; });
+        setFastChk(m);
+      } catch (e) { /* pre-check is optional */ }
+    }, 600);
+    return () => { ctl.dead = true; clearTimeout(t); };
+  }, [parsed, fastMode]);
   const [slippage, setSlippage] = useState(init.slippage || '');
   const [weekdays, setWeekdays] = useState(Array.isArray(init.weekdays) ? init.weekdays : []);
   const [dtes, setDtes] = useState(Array.isArray(init.dtes) ? init.dtes : []);
@@ -2493,8 +2510,13 @@ export default function BulkStrategyRunner({ user, isSubscribed, userCredits }) 
                     <Lbl>Fast mode</Lbl>
                     <label className="flex items-center gap-2 text-xs text-slate-700" title="Exact-time Nifty and Sensex strategies are calculated in seconds. Works with Weekday / DTE filters and Save to Portfolio. Also used by Re-test when ticked. Anything it cannot do exactly runs the normal way.">
                       <input type="checkbox" disabled={running} checked={fastMode} onChange={(e) => setFastMode(e.target.checked)} />
-                      Fast lane (exact-time Nifty / Sensex)
+                      Auto: Fast lane for exact-time strategies, normal engine for the rest
                     </label>
+                    {fastMode && parsed.length > 0 && Object.keys(fastChk).length > 0 ? (() => { /* FAST_CHECK_UI_V1 */
+                      let nf = 0; let nn = 0; let nu = 0;
+                      parsed.forEach((s) => { const c = fastChk[s.no]; if (!c) nu += 1; else if (c.fast) nf += 1; else nn += 1; });
+                      return <div className="mt-1 text-[11px] text-slate-600">{'\u26A1'} {nf} Fast lane | {'\u2699'} {nn} Normal engine{nu ? ' | ' + nu + ' checking' : ''}</div>;
+                    })() : null}
                   </div>
                 </div>
                 <div className="mt-3 flex flex-wrap items-center gap-x-6 gap-y-2">
@@ -2734,6 +2756,16 @@ export default function BulkStrategyRunner({ user, isSubscribed, userCredits }) 
                                   {r.status === 'done' && r.skipped ? <span className="ml-1 text-[10px] font-semibold text-slate-500" title="Only profitable results are saved">not saved (loss)</span> : null}
                                   {r.status === 'done' && r.saveErr && !r.noTrades ? <span className="ml-1 text-[10px] font-semibold text-rose-700" title={r.saveErr}>save failed</span> : null}
                                   {lab === 'Failed' ? <span className="ml-1 text-[10px] text-rose-700">{String(r.err || '').slice(0, 40)}</span> : null}
+                                  {(() => { /* FAST_CHECK_UI_V1 */
+                                    const c = fastChk[s.no];
+                                    const cls = 'ml-1 inline-block rounded-full border px-1.5 py-0.5 text-[10px] font-semibold ';
+                                    if (r.status === 'done' && r.fast) return <span className={cls + 'border-emerald-300 bg-emerald-50 text-emerald-700'} title="Ran in Fast lane">{'\u26A1'} Fast</span>;
+                                    if (r.status === 'done') return <span className={cls + 'border-amber-300 bg-amber-50 text-amber-800'} title="Ran in the normal engine">{'\u2699'} Normal engine</span>;
+                                    if (!fastMode || !c) return null;
+                                    return c.fast
+                                      ? <span className={cls + 'border-emerald-300 bg-emerald-50 text-emerald-700'} title="Fast lane can run this. If the data has a gap on a day, that strategy runs in the normal engine instead.">{'\u26A1'} Fast lane</span>
+                                      : <span className={cls + 'border-amber-300 bg-amber-50 text-amber-800'} title={'Normal engine: ' + (c.reason || 'not supported by Fast lane')}>{'\u2699'} Normal engine</span>;
+                                  })()}
                                 </td>
                                 <td className="whitespace-nowrap px-2 py-1.5 text-right" onClick={(e) => e.stopPropagation()}>
                                   <button type="button" onClick={() => setDetailNo(s.no)} className="cursor-pointer text-[11px] font-semibold text-indigo-600 hover:underline">View / edit</button>
