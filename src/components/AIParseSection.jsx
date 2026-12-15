@@ -137,7 +137,18 @@ const AIParseSection = ({
 
       if (data.status === "success") {
         if (setAiExplanation) setAiExplanation(data.explanation);
-        if (setAiMessage) setAiMessage("Strategy auto-mapped successfully");
+        if (setAiMessage) { /* TIMEBASED_MSG_V2: same rule as backend _needs_ai_code (fixed entry time, no indicators, no condition) */
+          let tb = false;
+          try {
+            const dl = Array.isArray(data.legs) ? data.legs : [];
+            const noInd = !(Array.isArray(data.indicators) && data.indicators.length > 0);
+            tb = noInd && dl.length > 0 && dl.every((g) => {
+              const et = String(g.entry_time || g.entryTime || '').trim().toLowerCase();
+              return /^\d{1,2}:\d{2}/.test(et) && !g.condition && !g.trigger_condition && !g.is_recurring;
+            });
+          } catch (e) { tb = false; }
+          setAiMessage('Strategy auto-mapped successfully' + (tb ? ' \u00B7 \u23F0 Time-based strategy (exact entry time, no indicators). Testing many strategies or a long period? Bulk Check (Fast lane) is usually faster for exact-time strategies.' : ' \u00B7 Dynamic / condition-based strategy'));
+        }
 
         // ── Smart extraction for UI preview ──
         let enhancedLegs = [];
