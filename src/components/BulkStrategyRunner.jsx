@@ -6,7 +6,7 @@ import { collection, doc, getDocs, getCountFromServer, writeBatch, serverTimesta
 import { db } from '../firebase';
 import { buildRun, gzip, fpHash } from './PortfolioView';
 import FastLaneHelp from './FastLaneHelp'; /* FASTLANE_HELP_V2 */
-import { API, promptFor, prepareRun, previewReading, detectIndex, extractPeriod, extractTimes } from './bulkPipeline'; /* PATCH_BULKPRO_V1 */ // [bulk v4]
+import { API, promptFor, prepareRun, previewReading, detectIndex, extractPeriod, extractTimes, fetchParse, postProcessParsed, mapParsedToState, resolveDates } from './bulkPipeline'; /* PATCH_BULKPRO_V1 */ // [bulk v4]
 
 const STRIKE_STEP = 100; // Sensex strike gap in points (quick preview reader only)
 const PNL_KEYS = ['Net Real PnL', 'Net_Real_PnL', 'Net P&L', 'Net PnL', 'Net_PnL'];
@@ -494,6 +494,159 @@ async function runOne(payload, onProgress, cancelRef, onResult) {
 }
 
 /* BULK_FAST_UI_V1: one request for the whole list. Strategies the fast lane cannot do exactly come back as "engine" and run the normal way. */
+/* CANON_V1: any wording -> AI reads it (same request as Analyze) -> code writes the exact template text the Fast lane parser reads. Anything not simple stays in the normal engine. */
+const CANON = {};
+const CANON_NO = {};
+const canonRaw = (raw) => CANON[raw] || raw;
+const cnN = (v) => { const n = parseFloat(v); return Number.isFinite(n) ? n : 0; };
+const cnU = (v) => { const t = String(v == null ? '' : v).toLowerCase(); if (t.indexOf('%') >= 0 || t.indexOf('percent') >= 0) return '%'; if (/^(pt|point)/.test(t)) return 'p'; return ''; };
+const cnF = (n, u) => String(n) + (u === '%' ? '%' : ' points');
+const cnT = (t) => {
+  const m = String(t || '').match(/^(\d{1,2}):(\d{2})$/);
+  if (!m) return null;
+  const h = parseInt(m[1], 10); const mi = parseInt(m[2], 10);
+  if (h > 23 || mi > 59) return null;
+  return { k: (h < 10 ? '0' : '') + h + ':' + m[2], txt: (((h + 11) % 12) + 1) + ':' + m[2] + ' ' + (h >= 12 ? 'PM' : 'AM') };
+};
+const cnD = (d) => { const m = String(d || '').match(/^(\d{4})-(\d{2})-(\d{2})$/); return m ? m[3] + '.' + m[2] + '.' + m[1] : ''; };
+
+function canonicalFromState(st, data, dd) {
+  const no = (w) => ({ why: w });
+  if (!st || !Array.isArray(st.legs) || st.legs.length < 1 || st.legs.length > 2) return no('legs');
+  if (st.isDynamic || String(st.strategyType || '').toLowerCase() === 'dynamic') return no('dynamic entry');
+  if ((st.indicators || []).length) return no('indicators');
+  if (data && data.filters && data.filters.dte && String(data.filters.dte).toLowerCase() !== 'all') return no('dte filter in text');
+  if (cnN(st.timeLoopLimit || 1) !== 1) return no('time loop');
+  if (st.slippage) return no('slippage in text');
+  if (cnN(st.combinedPremiumTarget) || cnN(st.combinedPremiumSL)) return no('combined premium');
+  const rxo = st.riskExtra || {};
+  if (Object.keys(rxo).some((k) => !/Unit$/.test(k) && rxo[k])) return no('overall lock / combined trail');
+  const asset = String(st.ticker || '').toUpperCase();
+  if (asset !== 'NIFTY' && asset !== 'SENSEX') return no('ticker ' + asset);
+  const osl = cnN(st.overallStrategySL); const otp = cnN(st.overallStrategyTarget);
+  if ((osl && String(st.overallStrategySLUnit).toLowerCase() !== 'rs') || (otp && String(st.overallStrategyTargetUnit).toLowerCase() !== 'rs')) return no('overall MTM unit');
+  const g0 = st.legs[0];
+  const tf = String(st.timeframe || g0.timeframe || '1m').toLowerCase().replace(/\s/g, '');
+  if (!/^(1m|1min|1minute|1)$/.test(tf)) return no('timeframe ' + tf);
+  const tm = cnT(g0.entryTime || st.entryTime); const tx = cnT(g0.exitTime || st.exitTime);
+  if (!tm || !tx) return no('entry / exit time');
+  if (tm.k >= tx.k) return no('exit not after entry');
+  const per1 = cnD(dd && dd.from); const per2 = cnD(dd && dd.to);
+  if (!per1 || !per2) return no('dates');
+  const legLines = []; const sides = []; const expLegs = [];
+  for (let i = 0; i < st.legs.length; i++) {
+    const g = st.legs[i];
+    if (String(g.ticker || '').toUpperCase() !== asset) return no('leg ticker');
+    if (String(g.segment || '').toUpperCase() !== 'OPTIONS') return no('not options');
+    if (String(g.position || '').toUpperCase() !== 'SELL') return no('buy leg');
+    const ot = String(g.optionType || '').toUpperCase();
+    if (ot !== 'CE' && ot !== 'PE') return no('option type');
+    if (String(g.expiryType || '') !== 'CURRENT_WEEK') return no('expiry ' + g.expiryType);
+    if (String(g.strikeCriteria || '').toLowerCase() !== 'strike type' || String(g.strikeType || '').toUpperCase() !== 'ATM' || cnN(g.strikeDistance)) return no('strike is not plain ATM');
+    const a = cnT(g.entryTime || st.entryTime); const b = cnT(g.exitTime || st.exitTime);
+    if (!a || !b || a.k !== tm.k || b.k !== tx.k) return no('legs have different times');
+    const lots = parseInt(g.lots, 10);
+    if (!(lots >= 1)) return no('lots');
+    if (cnN(g.spotSL) || cnN(g.spotTarget) || g.slOnClose || g.waitForCandleClose || g.waitAndTrade || g.costToCost || g.moveToStoploss || g.moveOtherToCost) return no('spot SL / candle close / other leg option');
+    if (g.noProfitExitTime || cnN(g.noProfitMin) || cnN(g.exit_after_minutes) || (g.phase_risk || []).length || cnN(g.leg_mtm_sl)) return no('no-profit exit / phase / leg MTM');
+    if (g.condition || g.trigger_condition || g.is_recurring || g.entry_on_open) return no('condition / recurring');
+    const slv = cnN(g.stopLoss); const tgv = cnN(g.target);
+    const slu = cnU(g.slUnit); const tgu = cnU(g.targetUnit);
+    if ((slv && !slu) || (tgv && !tgu)) return no('SL / target unit');
+    let ln = '   - Target: ' + (tgv ? cnF(tgv, tgu).replace('%', '% of premium') : 'No target') + ' | Stop Loss: ' + (slv ? cnF(slv, slu).replace('%', '% of premium') : 'No stop loss');
+    const trx = cnN(g.trailX); const try_ = cnN(g.trailY);
+    if (trx || try_) {
+      const ux = cnU(g.trailUnitX); const uy = cnU(g.trailUnitY);
+      if (!(trx > 0 && try_ > 0) || !slv || !ux || ux !== uy) return no('trailing needs SL + same unit');
+      ln += ' | Trailing SL: every ' + cnF(trx, ux) + ', SL moves ' + cnF(try_, uy);
+    }
+    const cv = cnN(g.slToCostTrigger); const cu = cnU(g.slToCostUnit);
+    if (cv) {
+      if (!cu || !slv) return no('SL to cost needs SL + unit');
+      ln += ' | SL to cost: once profit reaches ' + cnF(cv, cu);
+    }
+    const lt = cnN(g.lockTrigger); const lp = cnN(g.lockProfit); const lx = cnN(g.lockTrailX); const ly = cnN(g.lockTrailY); const lu = cnU(g.lockUnit);
+    if (lt || lp || lx || ly) {
+      if (!(lt > 0 && lp > 0 && lx > 0 && ly > 0) || !lu || !slv) return no('lock and trail incomplete');
+      ln += ' | Lock and trail: at profit ' + cnF(lt, lu) + ' lock ' + cnF(lp, lu) + ', then for every ' + cnF(lx, lu) + ' more profit, move the lock ' + cnF(ly, lu);
+    }
+    const r1 = parseInt(g.sl_reentry_count, 10) || 0; const r2 = parseInt(g.target_reexecute, 10) || 0;
+    const r3 = parseInt(g.sl_reexecute, 10) || 0; const r4 = parseInt(g.target_reentry, 10) || 0;
+    const rp = [];
+    if (r1) rp.push('Re-entry ' + r1 + 'x after SL');
+    if (r3) rp.push('Re-execute ' + r3 + 'x after SL');
+    if (r2) rp.push('Re-execute ' + r2 + 'x after TP');
+    if (r4) rp.push('Re-entry ' + r4 + 'x after TP');
+    if (rp.length) ln += ' | ' + rp.join('; ');
+    const lotTxt = lots + ' Lot' + (lots > 1 ? 's' : '');
+    legLines.push('Leg ' + (i + 1) + ' (' + ot + '): Sell ATM ' + (ot === 'CE' ? 'CALL (CE)' : 'PUT (PE)') + ', ' + lotTxt + '.');
+    legLines.push(ln);
+    sides.push(ot + ' Short');
+    expLegs.push({ ty: ot === 'CE' ? 0 : 1, lots, sl: slv, slu: slu === '%' ? 0 : 1, tp: tgv, tpu: tgu === '%' ? 0 : 1, re: r1, rx: r2, sx: r3, te: r4, trx, cx: cv, lkt: lt });
+  }
+  const l0 = parseInt(g0.lots, 10);
+  const text = [
+    'Asset & Timeframe: ' + (asset === 'SENSEX' ? 'Sensex' : 'Nifty') + ' | Weekly expiry | Intraday | ' + l0 + ' Lot' + (l0 > 1 ? 's' : '') + ' (' + sides.join(' + ') + ') | All days (4 DTE to 0 DTE)',
+    'Entry Rule: Exact Time Entry. Enter at ' + tm.k + ' (' + tm.txt + ') on every trading day, at current price, ATM from Spot.',
+    ...legLines,
+    'Risk Management: ' + (osl ? 'Overall MTM Stop Loss Rs ' + osl : 'no overall MTM stop loss') + '; ' + (otp ? 'Overall MTM Target Rs ' + otp : 'no overall MTM target') + '.',
+    'Exit Rule: Square-off all open positions at ' + tx.k + ' (' + tx.txt + ').',
+    'Period: ' + per1 + ' to ' + per2,
+  ].join('\n');
+  return { text, exp: { legs: expLegs, osl, otp, asset } };
+}
+
+function canonMatches(exp, p) {
+  if (!p || !Array.isArray(p.legs) || p.legs.length !== exp.legs.length) return false;
+  const eq = (a, b) => Math.abs(cnN(a) - cnN(b)) < 1e-6;
+  for (let i = 0; i < exp.legs.length; i++) {
+    const e = exp.legs[i]; const q = p.legs[i];
+    if (!(eq(q.ty, e.ty) && eq(q.lots, e.lots) && eq(q.sl, e.sl) && eq(q.tp, e.tp) && eq(q.re, e.re) && eq(q.rx, e.rx) && eq(q.sx, e.sx) && eq(q.te, e.te) && eq(q.trx, e.trx) && eq(q.cx, e.cx) && eq(q.lkt, e.lkt))) return false;
+    if (e.sl && !eq(q.slu, e.slu)) return false;
+    if (e.tp && !eq(q.tpu, e.tpu)) return false;
+  }
+  if (p.mtm !== undefined && !eq(p.mtm, exp.osl)) return false;
+  if (p.mtp !== undefined && !eq(p.mtp, exp.otp)) return false;
+  if (p.asset !== undefined && String(p.asset).toUpperCase() !== exp.asset) return false;
+  return true;
+}
+
+async function canonCheck(items) {
+  const r = await fetch(API + '/bulk_fast_check', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ prompts: items }) });
+  const j = await r.json();
+  return (j && j.results) || [];
+}
+
+async function canonPrepass(list, cfg, cancelRef, setRow) { /* CANON_V1 */
+  let need = [];
+  try {
+    const res = await canonCheck(list.map((s) => ({ no: s.no, raw: s.raw })));
+    const ok = {};
+    res.forEach((x) => { ok[x.no] = !!x.fast; });
+    need = list.filter((s) => !ok[s.no] && !CANON[s.raw] && !CANON_NO[s.raw]).slice(0, 150);
+  } catch (e) { return; }
+  let idx = 0;
+  const work = async () => {
+    while (idx < need.length && !(cancelRef && cancelRef.current)) {
+      const s = need[idx++];
+      try {
+        setRow(s.no, { msg: 'AI reading for Fast lane' });
+        const prompt = promptFor(s.raw);
+        const data = await fetchParse(prompt, cancelRef);
+        if (!data || data.status !== 'success') { CANON_NO[s.raw] = 1; continue; }
+        postProcessParsed(data, prompt);
+        const st = mapParsedToState(data, prompt);
+        const dd = resolveDates(prompt, st, cfg);
+        const c = canonicalFromState(st, data, dd);
+        if (!c.text) { CANON_NO[s.raw] = 1; console.log('[CANON] #' + s.no + ' stays in normal engine: ' + c.why); continue; }
+        const chk = (await canonCheck([{ no: 0, raw: c.text, parsed: true }]))[0];
+        if (chk && chk.fast && canonMatches(c.exp, chk.parsed)) { CANON[s.raw] = c.text; console.log('[CANON] #' + s.no + ' rewritten for Fast lane:\n' + c.text); } else { CANON_NO[s.raw] = 1; console.log('[CANON] #' + s.no + ' stays in normal engine: parser read different values or refused (' + ((chk && chk.reason) || 'mismatch') + ')'); }
+      } catch (e) { /* stays in the normal engine */ }
+    }
+  };
+  await Promise.all([work(), work(), work()]);
+}
+
 async function fastPass(list, cfg, cancelRef, setRow, onFinished, wantRuns, onJob) { /* FASTSAVE_V1 */
   const all = { left: list.slice(), done: 0, note: '' };
   try {
@@ -501,7 +654,8 @@ async function fastPass(list, cfg, cancelRef, setRow, onFinished, wantRuns, onJo
     if (!sj || !sj.available) return { ...all, note: 'Fast mode is not available on the server' + (sj && sj.reason ? ' (' + sj.reason + ')' : '') + '. Running normally.' };
     if (((cfg.weekdays || []).length || (cfg.dtes || []).length) && !sj.dayFilter) return { ...all, note: 'Server is not updated for day filters. Running normally.' }; /* FASTDTE_V1 */
     list.forEach((s) => setRow(s.no, { status: 'running', pct: 0, stage: 'run', msg: 'Fast lane' }));
-    const body = JSON.stringify({ portfolio: !!wantRuns, weekdays: cfg.weekdays || [], dtes: cfg.dtes || [], prompts: list.map((s) => ({ no: s.no, raw: s.raw })), fromDate: cfg.fromDate, toDate: cfg.toDate, dateMode: cfg.dateMode, slippage: cfg.slippage === '' ? 0 : Number(cfg.slippage) });
+    await canonPrepass(list, cfg, cancelRef, setRow); /* CANON_V1 */
+    const body = JSON.stringify({ portfolio: !!wantRuns, weekdays: cfg.weekdays || [], dtes: cfg.dtes || [], prompts: list.map((s) => ({ no: s.no, raw: canonRaw(s.raw) })), fromDate: cfg.fromDate, toDate: cfg.toDate, dateMode: cfg.dateMode, slippage: cfg.slippage === '' ? 0 : Number(cfg.slippage) });
     const start = await fetch(API + '/bulk_fast_async', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body });
     if (!start.ok) throw new Error('could not start (' + start.status + ')');
     const job = await start.json();
@@ -1210,7 +1364,7 @@ async function fetchFastRuns(items, cfg, isCancelled, onProg) { /* SAVEWAIT_V1 *
   for (let i = 0; i < items.length; i += SIZE) {
     if (isCancelled()) break;
     const part = items.slice(i, i + SIZE);
-    const body = JSON.stringify({ portfolio: true, rebuildOnly: true, weekdays: cfg.weekdays || [], dtes: cfg.dtes || [], prompts: part.map((s) => ({ no: s.no, raw: s.raw })), fromDate: cfg.fromDate, toDate: cfg.toDate, dateMode: cfg.dateMode, slippage: cfg.slippage === '' ? 0 : Number(cfg.slippage) });
+    const body = JSON.stringify({ portfolio: true, rebuildOnly: true, weekdays: cfg.weekdays || [], dtes: cfg.dtes || [], prompts: part.map((s) => ({ no: s.no, raw: canonRaw(s.raw) })), fromDate: cfg.fromDate, toDate: cfg.toDate, dateMode: cfg.dateMode, slippage: cfg.slippage === '' ? 0 : Number(cfg.slippage) });
     const start = await fetch(API + '/bulk_fast_async', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body });
     if (!start.ok) throw new Error('Server could not start the rebuild (' + start.status + ')');
     const job = await start.json();
