@@ -2314,6 +2314,7 @@ export default function BulkStrategyRunner({ user, isSubscribed, userCredits }) 
   const stepNames = ['Load', 'Settings', 'Run', 'Review'];
   const cntBy = (g) => parsed.filter((s) => (GROUPS[g] || []).indexOf(statusOf(s, rows[s.no])) >= 0).length;
   const folderLabel = folderSel === '' ? 'Unfiled' : folderSel === '__new__' ? 'New folder "' + (newFolderName.trim() || 'Bulk date') + '"' : ((folders.find((f) => f.id === folderSel) || {}).name || 'Unfiled');
+  // eslint-disable-next-line no-unused-vars -- FASTLANE_HELP_V3
   const example = ['SENSEX', 'Entry at 09:20, sell ATM CE and sell ATM PE', 'Stop loss 30% on each leg, Overall MTM Stop Loss Rs 1500', 'Square-off all open positions at 15:15', 'Period: 01.11.2026 to 27.11.2026'].join('\n');
   const resChip = (k, lbl, n) => (
     <button key={k} type="button" onClick={() => { setResultF(k); setPage(0); }} className={chip(resultF === k, 'bg-slate-800 text-white border-slate-800')}>{lbl}{n !== undefined ? ' ' + n : ''}</button>
@@ -2441,11 +2442,6 @@ export default function BulkStrategyRunner({ user, isSubscribed, userCredits }) 
                     <button type="button" disabled={running || (!text && !parsed.length)} onClick={clearAll} className={btnDanger}>Clear all</button>
                   </div>
                 </div>
-                <details className="mt-3 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-[12px] text-slate-600">
-                  <summary className="cursor-pointer font-semibold text-slate-700">How to write a strategy (example)</summary>
-                  <pre className="mt-2 whitespace-pre-wrap rounded border border-slate-200 bg-white p-2 font-mono text-[11px] text-slate-700">{example}</pre>
-                  <p className="mt-1 text-[11px] text-slate-500">Entry time can be written many ways (Entry at 09:20, start 9:20 am, 09:20 to 15:15). Entries after 15:00 are allowed now.</p>
-                </details>
                 {/* FASTLANE_HELP_V2 */}
                 <FastLaneHelp text={text} setText={setText} flash={flash} running={running} />
                 {parsed.length > 0 ? (
