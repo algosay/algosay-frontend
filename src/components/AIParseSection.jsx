@@ -84,6 +84,7 @@ const AIParseSection = ({
 
   // Local state prevents focus loss during heavy parent re-renders
   const [localPrompt, setLocalPrompt] = useState(aiPrompt || "");
+  const [isTimeBased, setIsTimeBased] = useState(false); /* TIMEBASED_BTN_V1 */
   const textareaRef = useRef(null);
 
   // Parsed legs + risk for preview before confirmation
@@ -117,6 +118,7 @@ const AIParseSection = ({
   };
 
   const handleAIParse = async () => {
+    setIsTimeBased(false); /* TIMEBASED_BTN_V1 reset */
     setIsParsing(true);
 
     // Clear previous results
@@ -147,6 +149,7 @@ const AIParseSection = ({
               return /^\d{1,2}:\d{2}/.test(et) && !g.condition && !g.trigger_condition && !g.is_recurring;
             });
           } catch (e) { tb = false; }
+          setIsTimeBased(!!tb); /* TIMEBASED_BTN_V1 */
           setAiMessage('Strategy auto-mapped successfully' + (tb ? ' \u00B7 \u23F0 Time-based strategy (exact entry time, no indicators). Testing many strategies or a long period? Bulk Check (Fast lane) is usually faster for exact-time strategies.' : ' \u00B7 Dynamic / condition-based strategy'));
         }
 
@@ -439,13 +442,23 @@ const AIParseSection = ({
 
           {/* Status message */}
           {aiMessage ? (
-            <div className={`mt-3 flex items-center gap-2 rounded-md border px-3 py-2 text-[12px] font-medium ${
+            <div className={`mt-3 flex flex-wrap items-center gap-2 rounded-md border px-3 py-2 text-[12px] font-medium ${
               needsInfoQuestion
                 ? 'border-[#F0D9A8] bg-[#FFF8E6] text-[#8A5A00]'
                 : 'border-[#BFE5D3] bg-[#E4F6EE] text-[#157550]'
             }`}>
               <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${needsInfoQuestion ? 'bg-[#E2B04A]' : 'bg-[#1F9D6B]'}`} />
               {aiMessage}
+              {isTimeBased && !needsInfoQuestion ? ( /* TIMEBASED_BTN_V1 */
+                <button
+                  type="button"
+                  title="Fast lane works best with Exact Time Entry format"
+                  onClick={() => window.dispatchEvent(new CustomEvent('algosay-bulk-load', { detail: { items: [{ text: localPrompt, name: '', at: 0 }], label: 'Normal box', skipped: 0 } }))}
+                  className="ml-auto shrink-0 cursor-pointer rounded-md border border-[#157550] bg-white px-2.5 py-1 text-[11px] font-semibold text-[#157550] hover:bg-[#157550] hover:text-white"
+                >
+                  Open in Bulk Check
+                </button>
+              ) : null}
             </div>
           ) : null}
         </Box>
