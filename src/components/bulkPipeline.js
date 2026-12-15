@@ -108,7 +108,16 @@ export function promptFor(raw) {
 }
 
 // same request the Analyze button sends; retries on busy / network errors
+/* PARSECACHE_V1: same prompt -> AI is called once, later calls reuse the result (prepass, Run, re-run) */
+const PARSE_CACHE = {};
 export async function fetchParse(prompt, cancelRef) {
+  const k = String(prompt);
+  if (PARSE_CACHE[k]) return JSON.parse(PARSE_CACHE[k]);
+  const d = await fetchParseRaw(prompt, cancelRef);
+  try { if (d && d.status === 'success') PARSE_CACHE[k] = JSON.stringify(d); } catch (e) { /* cache is optional */ }
+  return d;
+}
+async function fetchParseRaw(prompt, cancelRef) {
   let lastErr = null;
   for (let attempt = 0; attempt < 4; attempt++) {
     if (cancelRef && cancelRef.current) throw new Error('Cancelled');
