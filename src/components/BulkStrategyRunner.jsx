@@ -2438,12 +2438,11 @@ export default function BulkStrategyRunner({ user, isSubscribed, userCredits }) 
                   </label>
                   <span className="text-[11px] text-slate-500">.txt .md .csv .json .docx .log or drag and drop</span>
                   <div className="ml-auto flex gap-2">
+                    <FastLaneHelp setText={setText} flash={flash} running={running} btnCls={btnCls} /> {/* FASTLANE_HELP_V4 */}
                     <button type="button" disabled={running || !text.trim()} onClick={() => readText(text)} className={btnPrimary} style={{ background: NAVY }}>Read strategies</button>
                     <button type="button" disabled={running || (!text && !parsed.length)} onClick={clearAll} className={btnDanger}>Clear all</button>
                   </div>
                 </div>
-                {/* FASTLANE_HELP_V2 */}
-                <FastLaneHelp text={text} setText={setText} flash={flash} running={running} />
                 {parsed.length > 0 ? (
                   <>
                     <div className="mt-3 text-[12px] font-semibold text-slate-700">Quick check of what was read</div>
