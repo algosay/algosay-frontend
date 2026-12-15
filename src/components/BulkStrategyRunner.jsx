@@ -5,6 +5,7 @@ import { DEFAULT_STRATEGIES } from '../MyStrategiesModal'; /* PATCH_MYLIB_V1 */
 import { collection, doc, getDocs, getCountFromServer, writeBatch, serverTimestamp } from 'firebase/firestore';
 import { db } from '../firebase';
 import { buildRun, gzip, fpHash } from './PortfolioView';
+import FastLaneHelp from './FastLaneHelp'; /* FASTLANE_HELP_V2 */
 import { API, promptFor, prepareRun, previewReading, detectIndex, extractPeriod, extractTimes } from './bulkPipeline'; /* PATCH_BULKPRO_V1 */ // [bulk v4]
 
 const STRIKE_STEP = 100; // Sensex strike gap in points (quick preview reader only)
@@ -2313,16 +2314,6 @@ export default function BulkStrategyRunner({ user, isSubscribed, userCredits }) 
   const stepNames = ['Load', 'Settings', 'Run', 'Review'];
   const cntBy = (g) => parsed.filter((s) => (GROUPS[g] || []).indexOf(statusOf(s, rows[s.no])) >= 0).length;
   const folderLabel = folderSel === '' ? 'Unfiled' : folderSel === '__new__' ? 'New folder "' + (newFolderName.trim() || 'Bulk date') + '"' : ((folders.find((f) => f.id === folderSel) || {}).name || 'Unfiled');
-  /* FASTLANE_HELP_V1 */
-  const FASTLANE_TPL = [
-    'Asset & Timeframe: Nifty | Weekly expiry | Intraday | 1 Lot (CE Short) | All days (4 DTE to 0 DTE)',
-    'Entry Rule: Exact Time Entry. Enter at 09:20 (9:20 AM) on every trading day, at current price, ATM from Spot.',
-    'Leg 1 (CE): Sell ATM CALL (CE), 1 Lot.',
-    '   - Target: 30% of premium | Stop Loss: 20% of premium | Re-entry 1x after SL; Re-execute 1x after TP',
-    'Risk Management: Overall MTM Stop Loss Rs 975; no overall MTM target.',
-    'Exit Rule: Square-off all open positions at 09:50 (9:50 AM).',
-    'Period: 01.11.2026 to 27.11.2026',
-  ].join('\n');
   const example = ['SENSEX', 'Entry at 09:20, sell ATM CE and sell ATM PE', 'Stop loss 30% on each leg, Overall MTM Stop Loss Rs 1500', 'Square-off all open positions at 15:15', 'Period: 01.11.2026 to 27.11.2026'].join('\n');
   const resChip = (k, lbl, n) => (
     <button key={k} type="button" onClick={() => { setResultF(k); setPage(0); }} className={chip(resultF === k, 'bg-slate-800 text-white border-slate-800')}>{lbl}{n !== undefined ? ' ' + n : ''}</button>
@@ -2455,22 +2446,8 @@ export default function BulkStrategyRunner({ user, isSubscribed, userCredits }) 
                   <pre className="mt-2 whitespace-pre-wrap rounded border border-slate-200 bg-white p-2 font-mono text-[11px] text-slate-700">{example}</pre>
                   <p className="mt-1 text-[11px] text-slate-500">Entry time can be written many ways (Entry at 09:20, start 9:20 am, 09:20 to 15:15). Entries after 15:00 are allowed now.</p>
                 </details>
-                <details className="mt-2 rounded-lg border border-emerald-200 bg-emerald-50/50 px-3 py-2 text-[12px] text-slate-600">
-                  {/* FASTLANE_HELP_V1 */}
-                  <summary className="cursor-pointer font-semibold text-emerald-800">⚡ Fast lane format (time-based strategies)</summary>
-                  <ul className="mt-2 list-disc space-y-0.5 pl-5 text-[11px] text-slate-600">
-                    <li>Use <b>Exact Time Entry</b> (fixed entry time like 09:20) and a fixed exit time.</li>
-                    <li>Weekly expiry, Intraday. Keep it to 1-2 legs, Sell (short) only.</li>
-                    <li>Separate strategies with a blank line or <b>---</b>.</li>
-                    <li>Change time, strike (ATM, ATM+100, ATM-50), SL / Target %, re-entry for each strategy.</li>
-                    <li>If a strategy has 3+ legs, indicators or conditions, it runs in <b>⚙ Normal engine</b> even if the format looks right. The badge on each strategy shows which lane it took.</li>
-                  </ul>
-                  <pre className="mt-2 whitespace-pre-wrap rounded border border-slate-200 bg-white p-2 font-mono text-[11px] text-slate-700">{FASTLANE_TPL}</pre>
-                  <div className="mt-2 flex flex-wrap gap-2">
-                    <button type="button" className={btnCls} onClick={() => { try { navigator.clipboard.writeText(FASTLANE_TPL); flash('ok', 'Template copied.'); } catch (e) { flash('err', 'Could not copy.'); } }}>Copy template</button>
-                    <button type="button" disabled={running} className={btnCls} onClick={() => { setText((t) => (t && t.trim() ? t.replace(/\s+$/, '') + '\n\n' : '') + FASTLANE_TPL); flash('ok', 'Example added to the box.'); }}>Insert example</button>
-                  </div>
-                </details>
+                {/* FASTLANE_HELP_V2 */}
+                <FastLaneHelp text={text} setText={setText} flash={flash} running={running} />
                 {parsed.length > 0 ? (
                   <>
                     <div className="mt-3 text-[12px] font-semibold text-slate-700">Quick check of what was read</div>
