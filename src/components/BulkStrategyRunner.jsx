@@ -549,7 +549,7 @@ function canonicalFromState(st, data, dd) {
     if (sty === 'ATM') { if (sdist) return no('ATM with distance'); }
     else if (sty === 'OTM' || sty === 'ITM') {
       if (!(Number.isInteger(sdist) && sdist >= 1 && sdist <= 10)) return no('strike distance ' + g.strikeDistance + ' is not 1 to 10 strikes');
-      off = (ot === 'CE' ? 1 : -1) * (sty === 'OTM' ? 1 : -1) * sdist;
+      off = (ot === 'CE' ? 1 : -1) * (sty === 'OTM' ? 1 : -1) * sdist * (asset === 'SENSEX' ? 100 : 50); /* CANON_OTM_STEP_V1: Fast engine adds off in points */
     } else return no('strike type ' + sty);
     const offTxt = off ? (off > 0 ? '+' : '') + off : '';
     const a = cnT(g.entryTime || st.entryTime); const b = cnT(g.exitTime || st.exitTime);
