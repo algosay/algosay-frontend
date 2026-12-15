@@ -653,7 +653,7 @@ async function canonAuto(list, cfg, live, onItem) {
       try {
         const prompt = promptFor(s.raw);
         const data = await fetchParse(prompt, null);
-        if (!data || data.status !== 'success') { CANON_NO[s.raw] = 1; st.normal += 1; log.push('#' + s.no + ' AI needs more info'); continue; }
+        if (!data || data.status !== 'success') { CANON_NO[s.raw] = 1; st.normal += 1; log.push('#' + s.no + ' AI not usable: ' + String((data && (data.message || data.detail || data.status)) || 'no response')); /* CANON_LOGMSG_V1 */ continue; }
         postProcessParsed(data, prompt);
         const stt = mapParsedToState(data, prompt);
         const dd = resolveDates(prompt, stt, cfg);
