@@ -1591,7 +1591,7 @@ export default function BulkStrategyRunner({ user, isSubscribed, userCredits }) 
   loadRef.current = (d) => {
     const items = (d && d.items) || [];
     if (!items.length) return;
-    if (running) { setOpen(true); flash('err', 'A run is in progress. Wait or press Stop, then send again.'); return; }
+    if (running) { setOpen(true); setFull(true); /* FULLOPEN_V1 */ flash('err', 'A run is in progress. Wait or press Stop, then send again.'); return; }
     if (parsed.length > 0 && !window.confirm('Bulk Check already has ' + parsed.length + ' strategies. Replace them with ' + items.length + ' from "' + (d.label || 'Portfolio') + '"?')) return;
     const tmin = (s) => { let best = 9999; const re = /(\d{1,2}):(\d{2})/g; let m; while ((m = re.exec(String(s || ''))) !== null) { const v = Number(m[1]) * 60 + Number(m[2]); if (v < best) best = v; } return best; };
     const tfirst = (s) => { const m = /(\d{1,2}):(\d{2})/.exec(String(s || '')); return m ? Number(m[1]) * 60 + Number(m[2]) : 9999; };
@@ -1611,7 +1611,7 @@ export default function BulkStrategyRunner({ user, isSubscribed, userCredits }) 
     if (froms.length) setFromDate(froms[0]);
     if (tos.length) setToDate(tos[tos.length - 1]);
     setDateMode('settings');
-    setOpen(true);
+    setOpen(true); setFull(true);
     flash('ok', 'Loaded ' + list.length + ' strateg' + (list.length === 1 ? 'y' : 'ies') + ' from "' + (d.label || 'Portfolio') + '". Now set the From / To dates in step 2 (they apply to every strategy), then press Run.' + (d.skipped ? ' ' + d.skipped + ' had no saved prompt and were skipped.' : ''));
   };
   useEffect(() => {
@@ -2046,7 +2046,7 @@ export default function BulkStrategyRunner({ user, isSubscribed, userCredits }) 
     }
     try { if (wakeRef.current) { await wakeRef.current.release(); wakeRef.current = null; } } catch (e) { /* ignore */ }
     setRunning(false);
-    if (failList.length || crash) setOpen(true);
+    if (failList.length || crash) setOpen(true); setFull(true);
     flash(failList.length || crash ? 'err' : (errN ? 'info' : 'ok'), (cancelRef.current ? 'Stopped. ' : 'Finished. ') + okN + ' done, ' + errN + ' failed.' + (crash ? ' Unexpected error: ' + crash + '.' : '') + (failList.length ? ' Failed: ' + failList.slice(0, 5).join(' | ') + (failList.length > 5 ? ' | +' + (failList.length - 5) + ' more (see Status column)' : '') : '') + (okN ? ' Use "Save to Portfolio" to keep the ones you want.' : ''));
   };
 
