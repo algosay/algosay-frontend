@@ -1,3 +1,4 @@
+/* WORDING_FIX_V1 */
 /* FASTLANE_HELP_V4 - Fast lane guide: simple button next to Read strategies + popup (English only) */
 import React, { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
@@ -12,9 +13,9 @@ const tplLines = (asset) => [
   'Entry Rule: Exact Time Entry. Enter at 09:20 (9:20 AM) on every trading day, at current price, ATM from Spot.',
   'Leg 1 (CE): Sell ATM CALL (CE), 1 Lot.',
   '   - Target: 30% of premium | Stop Loss: 20% of premium',
-  '   - Trailing SL: trail every 10%, move SL by 5%',
-  '   - SL to cost: when profit reaches 15%, move SL to cost',
-  '   - Lock and trail: at 20% profit lock 10%; for every 5% more, move lock by 2%',
+  '   - Trailing SL: every 10%, SL moves 5%',
+  '   - SL to cost: once profit reaches 15%',
+  '   - Lock and trail: at profit 20% lock 10%, then for every 5% more profit, move the lock 2%',
   '   - Re-entry 1x after SL; Re-execute 3x after TP',
   'Risk Management: Overall MTM Stop Loss Rs 975; Overall MTM Target Rs 1500.',
   'Exit Rule: Square-off all open positions at 09:50 (9:50 AM).',
@@ -29,9 +30,9 @@ const CHANGE = [
   ['Strike', 'ATM, ATM+100, ATM-50.'],
   ['Lots', '1 Lot, 2 Lots.'],
   ['Stop Loss and Target', 'A number with a unit: 20% of premium (or Pts, or Rs). Delete the item for no stop loss or no target.'],
-  ['Trailing SL', 'trail every X%, move SL by Y%'],
-  ['SL to cost', 'when profit reaches X%, move SL to cost'],
-  ['Lock and trail', 'at X% profit lock Y%; for every Z% more, move lock by W%'],
+  ['Trailing SL', 'Trailing SL: every X%, SL moves Y%'],
+  ['SL to cost', 'SL to cost: once profit reaches X%'],
+  ['Lock and trail', 'Lock and trail: at profit X% lock Y%, then for every Z% more profit, move the lock W%'],
   ['Re-entry and re-execute', 'Re-entry 1x after SL, Re-execute 1x after SL, Re-entry 1x after TP, Re-execute 1x after TP. Use only the ones you need.'],
   ['Overall MTM', 'Overall MTM Stop Loss Rs 975; Overall MTM Target Rs 1500.'],
   ['Period', 'DD.MM.YYYY to DD.MM.YYYY.'],
