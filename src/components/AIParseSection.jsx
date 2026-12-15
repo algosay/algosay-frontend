@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import axios from 'axios';
 import StrategyHelper from './StrategyHelper';
+import { buildFastLaneText } from './fastLaneConvert'; /* FASTLANE_CONVERT_V1 */
 
 // ─────────────────────────────────────────────────────────────
 // Small UI helpers
@@ -85,6 +86,7 @@ const AIParseSection = ({
   // Local state prevents focus loss during heavy parent re-renders
   const [localPrompt, setLocalPrompt] = useState(aiPrompt || "");
   const [isTimeBased, setIsTimeBased] = useState(false); /* TIMEBASED_BTN_V1 */
+  const [fastLane, setFastLane] = useState({ text: '', why: '', src: '' }); /* FASTLANE_CONVERT_V1 */
   const textareaRef = useRef(null);
 
   // Parsed legs + risk for preview before confirmation
@@ -119,6 +121,7 @@ const AIParseSection = ({
 
   const handleAIParse = async () => {
     setIsTimeBased(false); /* TIMEBASED_BTN_V1 reset */
+    setFastLane({ text: '', why: '', src: '' }); /* FASTLANE_CONVERT_V1 */
     setIsParsing(true);
 
     // Clear previous results
@@ -150,6 +153,7 @@ const AIParseSection = ({
             });
           } catch (e) { tb = false; }
           setIsTimeBased(!!tb); /* TIMEBASED_BTN_V1 */
+          try { setFastLane({ ...(tb ? buildFastLaneText(data) : { text: '', why: '' }), src: localPrompt }); } catch (e) { setFastLane({ text: '', why: 'convert error', src: localPrompt }); } /* FASTLANE_CONVERT_V1 */
           setAiMessage('Strategy auto-mapped successfully' + (tb ? ' \u00B7 \u23F0 Time-based strategy (exact entry time, no indicators). Testing many strategies or a long period? Bulk Check (Fast lane) is usually faster for exact-time strategies.' : ' \u00B7 Dynamic / condition-based strategy'));
         }
 
@@ -453,11 +457,18 @@ const AIParseSection = ({
                 <button
                   type="button"
                   title="Fast lane works best with Exact Time Entry format"
-                  onClick={() => window.dispatchEvent(new CustomEvent('algosay-bulk-load', { detail: { items: [{ text: localPrompt, name: '', at: 0 }], label: 'Normal box', skipped: 0 } }))}
+                  onClick={() => window.dispatchEvent(new CustomEvent('algosay-bulk-load', { detail: { items: [{ text: (fastLane.text && fastLane.src === localPrompt ? fastLane.text : localPrompt), name: '', at: 0 }], label: 'Normal box', skipped: 0 } }))}
                   className="ml-auto shrink-0 cursor-pointer rounded-md border border-[#157550] bg-white px-2.5 py-1 text-[11px] font-semibold text-[#157550] hover:bg-[#157550] hover:text-white"
                 >
                   Open in Bulk Check
                 </button>
+              ) : null}
+              {isTimeBased && !needsInfoQuestion ? ( /* FASTLANE_CONVERT_V1 */
+                <span className="basis-full text-[10.5px] font-normal opacity-80">
+                  {fastLane.text && fastLane.src === localPrompt
+                    ? 'Will be sent in Fast lane format.'
+                    : 'Will be sent as written (Normal engine)' + (fastLane.why && fastLane.src === localPrompt ? ': ' + fastLane.why + '.' : '.')}
+                </span>
               ) : null}
             </div>
           ) : null}
