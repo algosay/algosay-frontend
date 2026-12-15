@@ -543,7 +543,15 @@ function canonicalFromState(st, data, dd) {
     const ot = String(g.optionType || '').toUpperCase();
     if (ot !== 'CE' && ot !== 'PE') return no('option type');
     if (String(g.expiryType || '') !== 'CURRENT_WEEK') return no('expiry ' + g.expiryType);
-    if (String(g.strikeCriteria || '').toLowerCase() !== 'strike type' || String(g.strikeType || '').toUpperCase() !== 'ATM' || cnN(g.strikeDistance)) return no('strike is not plain ATM');
+    if (String(g.strikeCriteria || '').toLowerCase() !== 'strike type') return no('strike rule is not strike type'); /* CANON_OTM_V1 */
+    const sty = String(g.strikeType || '').toUpperCase(); const sdist = cnN(g.strikeDistance);
+    let off = 0;
+    if (sty === 'ATM') { if (sdist) return no('ATM with distance'); }
+    else if (sty === 'OTM' || sty === 'ITM') {
+      if (!(Number.isInteger(sdist) && sdist >= 1 && sdist <= 10)) return no('strike distance ' + g.strikeDistance + ' is not 1 to 10 strikes');
+      off = (ot === 'CE' ? 1 : -1) * (sty === 'OTM' ? 1 : -1) * sdist;
+    } else return no('strike type ' + sty);
+    const offTxt = off ? (off > 0 ? '+' : '') + off : '';
     const a = cnT(g.entryTime || st.entryTime); const b = cnT(g.exitTime || st.exitTime);
     if (!a || !b || a.k !== tm.k || b.k !== tx.k) return no('legs have different times');
     const lots = parseInt(g.lots, 10);
@@ -580,10 +588,10 @@ function canonicalFromState(st, data, dd) {
     if (r4) rp.push('Re-entry ' + r4 + 'x after TP');
     if (rp.length) ln += ' | ' + rp.join('; ');
     const lotTxt = lots + ' Lot' + (lots > 1 ? 's' : '');
-    legLines.push('Leg ' + (i + 1) + ' (' + ot + '): Sell ATM ' + (ot === 'CE' ? 'CALL (CE)' : 'PUT (PE)') + ', ' + lotTxt + '.');
+    legLines.push('Leg ' + (i + 1) + ' (' + ot + '): Sell ATM' + offTxt + ' ' + (ot === 'CE' ? 'CALL (CE)' : 'PUT (PE)') + ', ' + lotTxt + '.');
     legLines.push(ln);
     sides.push(ot + ' Short');
-    expLegs.push({ ty: ot === 'CE' ? 0 : 1, lots, sl: slv, slu: slu === '%' ? 0 : 1, tp: tgv, tpu: tgu === '%' ? 0 : 1, re: r1, rx: r2, sx: r3, te: r4, trx, cx: cv, lkt: lt });
+    expLegs.push({ ty: ot === 'CE' ? 0 : 1, off, lots, sl: slv, slu: slu === '%' ? 0 : 1, tp: tgv, tpu: tgu === '%' ? 0 : 1, re: r1, rx: r2, sx: r3, te: r4, trx, cx: cv, lkt: lt });
   }
   const l0 = parseInt(g0.lots, 10);
   const text = [
@@ -602,7 +610,7 @@ function canonMatches(exp, p) {
   const eq = (a, b) => Math.abs(cnN(a) - cnN(b)) < 1e-6;
   for (let i = 0; i < exp.legs.length; i++) {
     const e = exp.legs[i]; const q = p.legs[i];
-    if (!(eq(q.ty, e.ty) && eq(q.lots, e.lots) && eq(q.sl, e.sl) && eq(q.tp, e.tp) && eq(q.re, e.re) && eq(q.rx, e.rx) && eq(q.sx, e.sx) && eq(q.te, e.te) && eq(q.trx, e.trx) && eq(q.cx, e.cx) && eq(q.lkt, e.lkt))) return false;
+    if (!(eq(q.ty, e.ty) && eq(q.off, e.off) && eq(q.lots, e.lots) && eq(q.sl, e.sl) && eq(q.tp, e.tp) && eq(q.re, e.re) && eq(q.rx, e.rx) && eq(q.sx, e.sx) && eq(q.te, e.te) && eq(q.trx, e.trx) && eq(q.cx, e.cx) && eq(q.lkt, e.lkt))) return false;
     if (e.sl && !eq(q.slu, e.slu)) return false;
     if (e.tp && !eq(q.tpu, e.tpu)) return false;
   }
