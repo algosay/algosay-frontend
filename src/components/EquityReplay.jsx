@@ -83,8 +83,7 @@ export const buildDays = (result, withTax) => {
     const sampS = clip(Math.min(r.trades / 100, days / 60) * 100);
     let total = (30 * pfS + 20 * consS + 25 * riskS + 15 * payS + 10 * sampS) / 100;
     if (r.eq <= 0) total = Math.min(total, 39);
-    r.edge = Math.round(total);
-    r.edgeGrade = total >= 80 ? 'A' : total >= 65 ? 'B' : total >= 50 ? 'C' : total >= 35 ? 'D' : 'F';
+    r.edgeGrade = r.edge === null || r.edge === undefined ? '-' : r.edge >= 75 ? 'A' : r.edge >= 60 ? 'B' : r.edge >= 40 ? 'C' : 'D'; // EDGE7_V1: keep 7-factor r.edge from buildDaysBase
   });
   return base;
 };
