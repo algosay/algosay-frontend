@@ -2022,7 +2022,7 @@ export const ReportBody = ({ A, strats }) => {
               <Row k="Avg strategy correlation" v={A.strats.length > 1 ? A.avgCorr.toFixed(2) : '-'} />
             </Card>
           </div>
-          <p className="text-[11px] text-slate-400">Edge Score (0-100), day basis: recovery 25%, profit factor 20%, win days 15%, expectancy ratio 10%, risk:reward 10%, Sharpe 10%, sample size 10%. Losing strategy capped at 39. Not scored for a single trading day.< 60 ? ' Small sample, so the score can swing a lot. 60+ trading days gives a more reliable score.' : ''}</p>
+          <p className="text-[11px] text-slate-400">Edge Score (0-100), day basis: recovery 25%, profit factor 20%, win days 15%, expectancy ratio 10%, risk:reward 10%, Sharpe 10%, sample size 10%. Losing strategy capped at 39. Not scored for a single trading day.{A.nDays < 60 ? ' Small sample, so the score can swing a lot. 60+ trading days gives a more reliable score.' : ''}</p>
         </>
       ) : null}
 
