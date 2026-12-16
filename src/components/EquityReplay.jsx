@@ -164,7 +164,7 @@ const buildDaysBase = (result, withTax) => {
     const avgW = tw ? tgp / tw : 0;
     const avgL = tl ? tgl / tl : 0;
     const exp = trades ? (tw / trades) * avgW - (tl / trades) * avgL : 0;
-    // [edge_margin_tiles v1] MDD edge score (0-100), same weights as Portfolio view, day basis
+    // [edge_margin_tiles v1] Edge score (0-100), same weights as Portfolio view, day basis
     sP += pnl;
     sQ += pnl * pnl;
     const nD = i + 1;
@@ -175,13 +175,15 @@ const buildDaysBase = (result, withTax) => {
     const pfE = gl > 0 ? gp / gl : null;
     const expE = loss > 0 ? mean / (gl / loss) : null; // SCORE_ONE_V1 day basis
     const c01 = (x) => Math.max(0, Math.min(1, x));
-    const edgeV = Math.round(
-      30 * (recE === null ? (eq > 0 ? 1 : 0) : c01(recE / 5)) +
-      25 * (pfE === null ? (win > 0 ? 1 : 0) : c01((pfE - 1) / 2)) +
-      20 * c01(win / nD) +
-      15 * (expE === null ? (eq > 0 ? 1 : 0) : c01(expE)) +
-      10 * (sharpe === null ? 0 : c01(sharpe / 4))
-    );
+    const edgeV = nD < 2 ? null : Math.min(eq > 0 ? 100 : 39, Math.round( /* EDGE7_V1 */
+    25 * (recE === null ? (eq > 0 ? 1 : 0) : c01(recE / 5)) +
+    20 * (pfE === null ? (win > 0 ? 1 : 0) : c01((pfE - 1) / 2)) +
+    15 * c01(win / nD) +
+    10 * (expE === null ? (eq > 0 ? 1 : 0) : c01(expE)) +
+    10 * ((win && loss ? (gp / win) / (gl / loss) : null) === null ? (win > 0 ? 1 : 0) : c01(((win && loss ? (gp / win) / (gl / loss) : null)) / 2)) +
+    10 * (sharpe === null ? 0 : c01(sharpe / 4)) +
+    10 * c01(Math.min(trades / 100, nD / 60))
+  ));
     return {
       d, pnl, eq, dd, trades, win, loss, best, worst: worstDay, maxStreak,
       maxDd: worstDd,

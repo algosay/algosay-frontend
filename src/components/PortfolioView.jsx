@@ -441,21 +441,23 @@ export const analyze = (strats, common, capOverride) => {
   const best = dayRows.reduce((a, r) => (!a || r.net > a.net ? r : a), null);
   const worst = dayRows.reduce((a, r) => (!a || r.net < a.net ? r : a), null);
 
-  // expectancy ratio + MDD edge score (0-100)
+  // expectancy ratio + Edge score (0-100)
   /* PFDAY_V1 */ // longest stretch (trading days) the closed-day equity stayed under its peak
   let ddDays = 0; let ddRun = 0; let ddPk = 0; let ddCc = 0;
   dayNets.forEach((v) => { ddCc += v; if (ddCc >= ddPk) { ddPk = ddCc; ddRun = 0; } else { ddRun += 1; if (ddRun > ddDays) ddDays = ddRun; } });
   const expRatio = dStats.avgLoss ? mean / Math.abs(dStats.avgLoss) : null; // day basis
   const recov = maxDd ? net / Math.abs(maxDd) : null;
   const c01 = (x) => Math.max(0, Math.min(1, x));
-  const edge = Math.round(
-    30 * (recov === null ? (net > 0 ? 1 : 0) : c01(recov / 5)) +
-    25 * (dStats.pf === null ? (dStats.wins ? 1 : 0) : c01((dStats.pf - 1) / 2)) +
-    20 * c01(dStats.winRate / 100) +
-    15 * (expRatio === null ? (net > 0 ? 1 : 0) : c01(expRatio)) +
-    10 * (sharpe === null ? 0 : c01(sharpe / 4))
-  );
-  const edgeGrade = edge >= 75 ? 'Elite' : edge >= 60 ? 'Strong' : edge >= 40 ? 'Average' : 'Weak';
+  const edge = dates.length < 2 ? null : Math.min(net > 0 ? 100 : 39, Math.round( /* EDGE7_V1 */
+    25 * (recov === null ? (net > 0 ? 1 : 0) : c01(recov / 5)) +
+    20 * (dStats.pf === null ? (dStats.wins ? 1 : 0) : c01((dStats.pf - 1) / 2)) +
+    15 * c01(dStats.winRate / 100) +
+    10 * (expRatio === null ? (net > 0 ? 1 : 0) : c01(expRatio)) +
+    10 * ((dStats.avgLoss ? dStats.avgWin / Math.abs(dStats.avgLoss) : null) === null ? (dStats.wins ? 1 : 0) : c01(((dStats.avgLoss ? dStats.avgWin / Math.abs(dStats.avgLoss) : null)) / 2)) +
+    10 * (sharpe === null ? 0 : c01(sharpe / 4)) +
+    10 * c01(Math.min(all.length / 100, dates.length / 60))
+  ));
+  const edgeGrade = edge === null ? 'Not scored: needs 2+ trading days' : edge >= 75 ? 'Elite' : edge >= 60 ? 'Strong' : edge >= 40 ? 'Average' : 'Weak';
 
   // per strategy
   let running = 0;
@@ -520,7 +522,8 @@ export const analyze = (strats, common, capOverride) => {
   if (dStats.pf !== null) ins.push([dStats.pf >= 1.5 ? 'GOOD' : dStats.pf < 1 ? 'WATCH' : 'INFO', 'Profit factor (day basis) ' + dStats.pf.toFixed(2) + ': for every Rs 1 lost on losing days, the portfolio earned Rs ' + dStats.pf.toFixed(2) + ' on winning days. (Above 1.5 is healthy.)']);
   else ins.push(['GOOD', 'No losing days in this period.']);
   ins.push(['INFO', 'Day win rate ' + dStats.winRate.toFixed(0) + '% with average win day ' + inr(dStats.avgWin) + ' vs average loss day ' + inr(Math.abs(dStats.avgLoss)) + '. Expectancy = ' + inr(mean) + ' per day.']);
-  ins.push([edge >= 60 ? 'GOOD' : edge < 40 ? 'WATCH' : 'INFO', 'MDD Edge Score ' + edge + '/100 (' + edgeGrade + ') on ' + nD + ' trading day(s), all on day basis. Built from recovery factor (net / max drawdown), profit factor, day win rate, expectancy ratio and Sharpe.']);
+  if (edge === null) ins.push(['INFO', 'Edge Score not given: only 1 trading day. It needs 2 or more trading days.']);
+  else ins.push([edge >= 60 ? 'GOOD' : edge < 40 ? 'WATCH' : 'INFO', 'Edge Score ' + edge + '/100 (' + edgeGrade + ') on ' + nD + ' trading day(s), all on day basis. Built from recovery factor (net / max drawdown), profit factor, day win rate, expectancy ratio and Sharpe.']);
   if (maxDd < 0) ins.push(['INFO', 'Worst drawdown (peak to bottom) was ' + inr(Math.abs(maxDd)) + (ddAt ? ' (low on ' + fmtDate(ddAt.slice(0, 10)) + ')' : '') + (net > 0 ? '. Net profit is ' + (net / Math.abs(maxDd)).toFixed(1) + 'x the worst drawdown.' : '.') + ' (day basis, close-to-close)']);
   ins.push(['INFO', 'Longest winning streak ' + st.mw + ' trades, longest losing streak ' + st.ml + ' trades.']);
   if (strats.length > 1 && sumDd < 0 && maxDd < 0) {
@@ -908,7 +911,7 @@ const fullSheets = (A) => {
     ['Return on capital %', nv(A.roc)],
     ['Max drawdown', mc(A.maxDd)], ['Max drawdown % of capital', A.capital ? nv((100 * A.maxDd) / A.capital) : 'n/a'],
     ['Recovery factor (net / max DD)', nv(A.recovery)],
-    ['MDD Edge Score (0-100)', A.edge], ['Edge grade', A.edgeGrade], ['Edge score sample size', A.nTrades + ' trades / ' + A.nDays + ' day(s)' + (A.nDays < 60 ? ' (small sample)' : '')],
+    ['Edge Score (0-100)', A.edge], ['Edge grade', A.edgeGrade], ['Edge score sample size', A.nTrades + ' trades / ' + A.nDays + ' day(s)' + (A.nDays < 60 ? ' (small sample)' : '')],
     ['Day win rate %', nv(A.dS.winRate)], ['Winning days', A.dS.wins], ['Losing days', A.dS.losses],
     ['Profit factor (days)', A.dS.pf === null ? 'No losing days' : nv(A.dS.pf)],
     ['Profit factor (trades)', A.tS.pf === null ? 'No losing trades' : nv(A.tS.pf)],
@@ -1945,7 +1948,7 @@ export const ReportBody = ({ A, strats }) => {
             <div className="flex items-center gap-3">
               <Gauge score={A.edge} color={edgeCol} />
               <div>
-                <div className="text-[10px] tracking-[0.2em] text-slate-400 font-semibold">MDD EDGE SCORE</div>
+                <div className="text-[10px] tracking-[0.2em] text-slate-400 font-semibold">EDGE SCORE</div>
                 <div className="text-[18px] font-bold" style={{ color: edgeCol }}>{A.edgeGrade}</div>
                 <div className="text-[10px] text-slate-400">out of 100 | {A.nTrades} trades, {A.nDays} day(s)</div>
                 {A.nDays < 60 ? <div className="mt-0.5 text-[10px] font-semibold text-amber-400">Low sample, read with caution</div> : null}
@@ -1957,7 +1960,7 @@ export const ReportBody = ({ A, strats }) => {
             <Kpi label="Net P&L" value={inr(A.net)} t={tone(A.net)} sub={'Gross ' + inr(A.gross) + ' | Chg ' + inr(A.chg)} />
             <Kpi label="Return on capital" value={A.roc !== null ? pct(A.roc) : '-'} t={tone(A.roc)} sub={'Capital ' + inr(A.capital)} />
             <Kpi label="Max drawdown" value={inr(A.maxDd)} t={tone(A.maxDd)} sub={'Longest dip ' + A.ddDays + ' day(s)'} />
-            <Kpi label="MDD edge score" value={A.edge + ' / 100'} t={A.edge >= 60 ? 'pos' : A.edge < 40 ? 'neg' : ''} sub={A.edgeGrade + ' | day basis, ' + A.nDays + ' day(s)' + (A.nDays < 60 ? ' (low sample)' : '')} />
+            <Kpi label="Edge score" value={A.edge === null ? '-' : A.edge + ' / 100'} t={A.edge === null ? '' : A.edge >= 60 ? 'pos' : A.edge < 40 ? 'neg' : ''} sub={A.edgeGrade + ' | day basis, ' + A.nDays + ' day(s)' + (A.nDays < 60 ? ' (low sample)' : '')} />
             <Kpi label="Win rate (days)" value={pct(dStat.winRate, 0)} sub={dStat.wins + ' of ' + dStat.n + ' days'} />
             <Kpi label="Profit factor" value={pfBox.v} sub={pfBox.s} />
             <Kpi label="Expectancy / day" value={inr(A.expectancyDay)} t={tone(A.expectancyDay)} sub="Average result of one day" />
@@ -2010,7 +2013,7 @@ export const ReportBody = ({ A, strats }) => {
               <Row k="Max drawdown % of capital" v={A.capital ? pct((100 * A.maxDd) / A.capital) : '-'} />
               <Row k="Longest drawdown" v={A.ddDays + ' day(s)'} />
               <Row k="Recovery factor (net / max DD)" v={A.recovery !== null ? A.recovery.toFixed(2) : '-'} />
-              <Row k="MDD edge score" v={A.edge + ' / 100 (' + A.edgeGrade + ')'} />
+              <Row k="Edge score" v={(A.edge === null ? '- (' : A.edge + ' / 100 (') + A.edgeGrade + ')'} />
               <Row k="Risk : reward (days)" v={A.dS.avgLoss ? '1 : ' + (A.dS.avgWin / Math.abs(A.dS.avgLoss)).toFixed(2) : '-'} />
               <Row k="Profit factor (days)" v={A.dS.pf !== null ? A.dS.pf.toFixed(2) : INF} />
               <Row k="Sharpe (daily, annualised)" v={A.sharpe !== null ? A.sharpe.toFixed(2) : '-'} />
@@ -2019,7 +2022,7 @@ export const ReportBody = ({ A, strats }) => {
               <Row k="Avg strategy correlation" v={A.strats.length > 1 ? A.avgCorr.toFixed(2) : '-'} />
             </Card>
           </div>
-          <p className="text-[11px] text-slate-400">MDD Edge Score (0-100) = 30% recovery factor (net / max drawdown, 5x = full marks) + 25% profit factor (3.0 = full marks) + 20% day win rate + 15% expectancy ratio + 10% Sharpe (4 = full marks). Higher is better. Every input is on day basis. Sample size: {A.nDays} trading day(s) ({A.nTrades} trades taken).{A.nDays < 60 ? ' Small sample, so the score can swing a lot. 60+ trading days gives a more reliable score.' : ''}</p>
+          <p className="text-[11px] text-slate-400">Edge Score (0-100), day basis: recovery 25%, profit factor 20%, win days 15%, expectancy ratio 10%, risk:reward 10%, Sharpe 10%, sample size 10%. Losing strategy capped at 39. Not scored for a single trading day.< 60 ? ' Small sample, so the score can swing a lot. 60+ trading days gives a more reliable score.' : ''}</p>
         </>
       ) : null}
 

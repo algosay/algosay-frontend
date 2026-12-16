@@ -357,21 +357,23 @@ function CombinedMatrix({ rows }) {
   const expRatio = avgLoss ? mean / Math.abs(avgLoss) : null;
   const recov = maxDd ? net / Math.abs(maxDd) : null;
   const c01 = (x) => Math.max(0, Math.min(1, x));
-  const edge = Math.round(
-    30 * (recov === null ? (net > 0 ? 1 : 0) : c01(recov / 5)) +
-    25 * (pf === null ? (wins.length ? 1 : 0) : c01((pf - 1) / 2)) +
-    20 * c01(winRate / 100) +
-    15 * (expRatio === null ? (net > 0 ? 1 : 0) : c01(expRatio)) +
-    10 * (sharpe === null ? 0 : c01(sharpe / 4))
-  );
-  const grade = edge >= 75 ? 'Elite' : edge >= 60 ? 'Strong' : edge >= 40 ? 'Average' : 'Weak';
+  const edge = n < 2 ? null : Math.min(net > 0 ? 100 : 39, Math.round( /* EDGE7_V1 */
+    25 * (recov === null ? (net > 0 ? 1 : 0) : c01(recov / 5)) +
+    20 * (pf === null ? (wins.length ? 1 : 0) : c01((pf - 1) / 2)) +
+    15 * c01(winRate / 100) +
+    10 * (expRatio === null ? (net > 0 ? 1 : 0) : c01(expRatio)) +
+    10 * ((avgLoss ? avgWin / Math.abs(avgLoss) : null) === null ? (wins.length ? 1 : 0) : c01(((avgLoss ? avgWin / Math.abs(avgLoss) : null)) / 2)) +
+    10 * (sharpe === null ? 0 : c01(sharpe / 4)) +
+    10 * c01(Math.min(nTrades / 100, n / 60))
+  ));
+  const grade = edge === null ? '' : edge >= 75 ? 'Elite' : edge >= 60 ? 'Strong' : edge >= 40 ? 'Average' : 'Weak';
   let bi = 0, wi = 0;
   nets.forEach((v, i) => { if (v > nets[bi]) bi = i; if (v < nets[wi]) wi = i; });
   const day = (d) => new Date(d + 'T00:00:00').toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }).replace(/ /g, '-');
   const cards = [
     ['Net P&L', inr(Math.round(net)), n + ' day(s), ' + nTrades + ' trades'],
     ['Max drawdown', inr(Math.round(maxDd)), 'Longest dip ' + dip + ' day(s)'],
-    ['MDD edge score', edge + ' / 100', grade + ' | day basis'],
+    ['Edge score', edge === null ? '-' : edge + ' / 100', edge === null ? 'Not scored: only 1 trading day (needs 2+)' : grade + ' | day basis'],
     ['Win rate (days)', Math.round(winRate) + '%', wins.length + ' of ' + n + ' days'],
     ['Profit factor', pf === null ? '-' : pf.toFixed(2), 'Day basis'],
     ['Expectancy / day', inr(Math.round(mean)), 'Average result of one day'],
