@@ -713,7 +713,9 @@ async function canonAuto(list, cfg, live, onItem) {
   return st;
 }
 
-async function canonPrepass(list, cfg, cancelRef, setRow) { /* CANON_V1 */
+async function canonPrepass(list, cfg, cancelRef, setRow, onJob) { /* CANON_V1 */
+  let fin = 0; /* PREPASS_PROG_V1 */
+  if (onJob) onJob(2, 'Checking which strategies can use Fast lane');
   let need = [];
   try {
     const res = await canonCheck(list.map((s) => ({ no: s.no, raw: s.raw })));
@@ -721,6 +723,7 @@ async function canonPrepass(list, cfg, cancelRef, setRow) { /* CANON_V1 */
     res.forEach((x) => { ok[x.no] = !!x.fast; });
     need = list.filter((s) => !ok[s.no] && !CANON[s.raw] && !CANON_NO[s.raw]).slice(0, 150);
   } catch (e) { return; }
+  if (onJob && need.length) onJob(4, 'AI reading ' + need.length + ' strategies for Fast lane');
   let idx = 0;
   const work = async () => {
     while (idx < need.length && !(cancelRef && cancelRef.current)) {
@@ -737,10 +740,11 @@ async function canonPrepass(list, cfg, cancelRef, setRow) { /* CANON_V1 */
         if (!c.text) { CANON_NO[s.raw] = 1; console.log('[CANON] #' + s.no + ' stays in normal engine: ' + c.why); continue; }
         const chk = (await canonCheck([{ no: 0, raw: c.text, parsed: true }]))[0];
         if (chk && chk.fast && canonMatches(c.exp, chk.parsed)) { CANON[s.raw] = c.text; console.log('[CANON] #' + s.no + ' rewritten for Fast lane:\n' + c.text); } else { CANON_NO[s.raw] = 1; console.log('[CANON] #' + s.no + ' stays in normal engine: parser read different values or refused (' + ((chk && chk.reason) || 'mismatch') + ')'); }
-      } catch (e) { /* stays in the normal engine */ }
+      } catch (e) { /* stays in the normal engine */ } finally { fin += 1; if (onJob) onJob(4 + Math.round((fin / Math.max(1, need.length)) * 11), 'AI reading strategy ' + Math.min(fin, need.length) + ' of ' + need.length); }
     }
   };
-  await Promise.all([work(), work(), work()]);
+  await Promise.all([work(), work(), work(), work(), work()]);
+  if (onJob) onJob(15, 'Starting Fast lane');
 }
 
 async function fastPass(list, cfg, cancelRef, setRow, onFinished, wantRuns, onJob) { /* FASTSAVE_V1 */
@@ -750,7 +754,7 @@ async function fastPass(list, cfg, cancelRef, setRow, onFinished, wantRuns, onJo
     if (!sj || !sj.available) return { ...all, note: 'Fast mode is not available on the server' + (sj && sj.reason ? ' (' + sj.reason + ')' : '') + '. Running normally.' };
     if (((cfg.weekdays || []).length || (cfg.dtes || []).length) && !sj.dayFilter) return { ...all, note: 'Server is not updated for day filters. Running normally.' }; /* FASTDTE_V1 */
     list.forEach((s) => setRow(s.no, { status: 'running', pct: 0, stage: 'run', msg: 'Fast lane' }));
-    await canonPrepass(list, cfg, cancelRef, setRow); /* CANON_V1 */
+    await canonPrepass(list, cfg, cancelRef, setRow, onJob); /* CANON_V1 */
     const body = JSON.stringify({ portfolio: !!wantRuns, weekdays: cfg.weekdays || [], dtes: cfg.dtes || [], prompts: list.map((s) => ({ no: s.no, raw: canonRaw(s.raw) })), fromDate: cfg.fromDate, toDate: cfg.toDate, dateMode: cfg.dateMode, slippage: cfg.slippage === '' ? 0 : Number(cfg.slippage) });
     const start = await fetch(API + '/bulk_fast_async', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body });
     if (!start.ok) throw new Error('could not start (' + start.status + ')');
