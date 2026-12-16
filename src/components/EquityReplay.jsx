@@ -171,9 +171,9 @@ const buildDaysBase = (result, withTax) => {
     const mean = sP / nD;
     const sdv = nD > 1 ? Math.sqrt(Math.max(0, (sQ - nD * mean * mean) / (nD - 1))) : 0;
     const sharpe = sdv > 0 ? (mean / sdv) * Math.sqrt(252) : null;
-    const recE = worstDd < 0 ? eq / Math.abs(worstDd) : null;
+    const recE = maxDd < 0 ? eq / Math.abs(maxDd) : null; // SCORE_ONE_V1 day close
     const pfE = gl > 0 ? gp / gl : null;
-    const expE = avgL > 0 ? exp / avgL : null;
+    const expE = loss > 0 ? mean / (gl / loss) : null; // SCORE_ONE_V1 day basis
     const c01 = (x) => Math.max(0, Math.min(1, x));
     const edgeV = Math.round(
       30 * (recE === null ? (eq > 0 ? 1 : 0) : c01(recE / 5)) +
