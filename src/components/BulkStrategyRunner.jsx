@@ -543,8 +543,30 @@ function canonicalFromState(st, data, dd) {
     const ot = String(g.optionType || '').toUpperCase();
     if (ot !== 'CE' && ot !== 'PE') return no('option type');
     if (String(g.expiryType || '') !== 'CURRENT_WEEK') return no('expiry ' + g.expiryType);
-    if (String(g.strikeCriteria || '').toLowerCase() !== 'strike type') return no('strike rule is not strike type'); /* CANON_OTM_V1 */
-    const sty = String(g.strikeType || '').toUpperCase(); const sdist = cnN(g.strikeDistance);
+    const cpCrit = String(g.strikeCriteria || '').toLowerCase(); /* CANON_PREM_V1: premium / premium range / % of spot / straddle width strikes */
+    const cpWd = ot === 'CE' ? 'CALL (CE)' : 'PUT (PE)';
+    const cpSgn = ot === 'CE' ? 1 : -1;
+    const cpSide = String(g.strikeType || 'OTM').toUpperCase() === 'ITM' ? -1 : 1;
+    let cpSpec = null;
+    if (cpCrit === 'closest premium') {
+      const ppt = cnN(g.targetPremium);
+      if (!(ppt > 0)) return no('premium target');
+      cpSpec = { off: 10000000 + Math.round(ppt * 100), pt: ppt, txt: cpWd + ' at strike with premium closest to ~' + ppt + ' points' };
+    } else if (cpCrit === 'premium range') {
+      const plo = cnN(g.lowerPremium); const phi = cnN(g.upperPremium);
+      const rl = Math.round(plo * 100); const rh = Math.round(phi * 100);
+      if (!(plo > 0 && rl <= rh && rh < 10000000)) return no('premium range values');
+      cpSpec = { off: 1000000000000000 + rl * 10000000 + rh, pt: 0, txt: cpWd + ' at strike with premium range ' + plo + ' to ' + phi + ' points' };
+    } else if (cpCrit === '% of spot') {
+      const pp = cnN(g.spotPercent);
+      if (!(pp > 0)) return no('spot percent');
+      cpSpec = { off: 1000000000000 + 1000000000 + Math.round(cpSgn * cpSide * pp * 10000), pt: 0, txt: cpWd + ' at ' + pp + '% of spot ' + (cpSide > 0 ? 'OTM' : 'ITM') };
+    } else if (cpCrit === 'straddle width') {
+      const smx = cnN(g.straddleMultiplier);
+      if (!(smx > 0)) return no('straddle multiplier');
+      cpSpec = { off: 2000000000000 + 1000000000 + Math.round(cpSgn * cpSide * smx * 100), pt: 0, txt: cpWd + ' at ' + smx + 'x straddle width ' + (cpSide > 0 ? 'OTM' : 'ITM') };
+    } else if (cpCrit !== 'strike type') return no('strike rule ' + cpCrit);
+    const sty = cpSpec ? 'ATM' : String(g.strikeType || '').toUpperCase(); const sdist = cpSpec ? 0 : cnN(g.strikeDistance); /* CANON_PREM_V1 */
     let off = 0;
     if (sty === 'ATM') { if (sdist) return no('ATM with distance'); }
     else if (sty === 'OTM' || sty === 'ITM') {
@@ -588,10 +610,10 @@ function canonicalFromState(st, data, dd) {
     if (r4) rp.push('Re-entry ' + r4 + 'x after TP');
     if (rp.length) ln += ' | ' + rp.join('; ');
     const lotTxt = lots + ' Lot' + (lots > 1 ? 's' : '');
-    legLines.push('Leg ' + (i + 1) + ' (' + ot + '): Sell ATM' + offTxt + ' ' + (ot === 'CE' ? 'CALL (CE)' : 'PUT (PE)') + ', ' + lotTxt + '.');
+    legLines.push('Leg ' + (i + 1) + ' (' + ot + '): Sell ' + (cpSpec ? cpSpec.txt : 'ATM' + offTxt + ' ' + (ot === 'CE' ? 'CALL (CE)' : 'PUT (PE)')) + ', ' + lotTxt + '.');
     legLines.push(ln);
     sides.push(ot + ' Short');
-    expLegs.push({ ty: ot === 'CE' ? 0 : 1, off, lots, sl: slv, slu: slu === '%' ? 0 : 1, tp: tgv, tpu: tgu === '%' ? 0 : 1, re: r1, rx: r2, sx: r3, te: r4, trx, cx: cv, lkt: lt });
+    expLegs.push({ ty: ot === 'CE' ? 0 : 1, off: cpSpec ? cpSpec.off : off, pt: cpSpec ? cpSpec.pt : 0, lots, sl: slv, slu: slu === '%' ? 0 : 1, tp: tgv, tpu: tgu === '%' ? 0 : 1, re: r1, rx: r2, sx: r3, te: r4, trx, cx: cv, lkt: lt });
   }
   const l0 = parseInt(g0.lots, 10);
   const text = [
@@ -610,7 +632,7 @@ function canonMatches(exp, p) {
   const eq = (a, b) => Math.abs(cnN(a) - cnN(b)) < 1e-6;
   for (let i = 0; i < exp.legs.length; i++) {
     const e = exp.legs[i]; const q = p.legs[i];
-    if (!(eq(q.ty, e.ty) && eq(q.off, e.off) && eq(q.lots, e.lots) && eq(q.sl, e.sl) && eq(q.tp, e.tp) && eq(q.re, e.re) && eq(q.rx, e.rx) && eq(q.sx, e.sx) && eq(q.te, e.te) && eq(q.trx, e.trx) && eq(q.cx, e.cx) && eq(q.lkt, e.lkt))) return false;
+    if (!(eq(q.ty, e.ty) && eq(q.off, e.off) && eq(q.pt, e.pt) && eq(q.lots, e.lots) && eq(q.sl, e.sl) && eq(q.tp, e.tp) && eq(q.re, e.re) && eq(q.rx, e.rx) && eq(q.sx, e.sx) && eq(q.te, e.te) && eq(q.trx, e.trx) && eq(q.cx, e.cx) && eq(q.lkt, e.lkt))) return false;
     if (e.sl && !eq(q.slu, e.slu)) return false;
     if (e.tp && !eq(q.tpu, e.tpu)) return false;
   }
@@ -627,6 +649,15 @@ async function canonCheck(items) {
 }
 
 /* CANON_AUTO_V1: at Read strategies time: free gate -> parser check -> AI read only if parser cannot read -> box text becomes the template */
+/* REFLOW_V1: template text that lost its line breaks (copied from chat / markdown) gets its lines back, so the Fast lane parser can read it */
+function reflowTemplate(src) {
+  const s = String(src || '');
+  if (!/Exact Time Entry/i.test(s) || !/Entry Rule:/i.test(s)) return s;
+  let t = s.replace(/\r\n/g, '\n');
+  t = t.replace(/(\S)[ \t]+(?=(?:Asset & Timeframe:|Entry Rule:|Leg \d+ \((?:CE|PE)\):|Risk Management:|Exit Rule:|Period:))/g, '$1\n');
+  t = t.replace(/([^\n\s-])[ \t]+(?:-[ \t]+)?(?=Target: (?:\d|No target))/g, '$1\n   - ');
+  return t;
+}
 const CANON_IND = /\b(rsi|ema|sma|wma|macd|supertrend|bollinger|vwap|adx|stochastic|crossover|moving average|indicator)\b/i;
 async function canonAuto(list, cfg, live, onItem) {
   const st = { total: list.length, fast: 0, converted: 0, gate: 0, normal: 0 };
@@ -2072,7 +2103,9 @@ export default function BulkStrategyRunner({ user, isSubscribed, userCredits }) 
   const readText = (src) => {
     if (running) return;
     if (Object.keys(rows).length > 0 && !window.confirm('Reading the strategies again clears the results shown below. Continue?')) return;
-    const list = parseStrategies(src);
+    const src0 = reflowTemplate(src); /* REFLOW_V1 */
+    if (src0 !== src) setText(src0);
+    const list = parseStrategies(src0);
     setRows({}); setSel(new Set()); setPage(0); setStatusF('all'); setSearch(''); setScope('all'); setDetailNo(null);
     if (!list.length) {
       setParsed([]);
