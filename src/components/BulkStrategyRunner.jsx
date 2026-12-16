@@ -703,7 +703,7 @@ async function canonAuto(list, cfg, live, onItem) {
         if (chk && chk.fast && canonMatches(c.exp, chk.parsed)) {
           CANON[s.raw] = c.text; st.converted += 1; onItem(s, c.text);
         } else { CANON_NO[s.raw] = 1; st.normal += 1; log.push('#' + s.no + ' normal engine: parser read different values (' + ((chk && chk.reason) || 'mismatch') + ')'); }
-      } catch (e) { st.normal += 1; }
+      } catch (e) { st.normal += 1; log.push('#' + s.no + ' error: ' + String((e && e.message) || e)); console.log('[CANON] error', e); } /* CANON_ERRLOG_V1 */
     }
   };
   await Promise.all([w1(), w1(), w1()]);
