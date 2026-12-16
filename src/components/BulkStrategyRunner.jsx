@@ -599,7 +599,8 @@ function canonicalFromState(st, data, dd) {
       if (!cu || !slv) return no('SL to cost needs SL + unit');
       ln += ' | SL to cost: once profit reaches ' + cnF(cv, cu);
     }
-    const lt = cnN(g.lockTrigger); const lp = cnN(g.lockProfit); const lx = cnN(g.lockTrailX); const ly = cnN(g.lockTrailY); const lu = cnU(g.lockUnit);
+    const lkOk = /lock/i.test(String(st.promptText || '')); /* LOCKGUARD_V1: AI lock fields count only if the user wrote lock */
+    const lt = lkOk ? cnN(g.lockTrigger) : 0; const lp = lkOk ? cnN(g.lockProfit) : 0; const lx = lkOk ? cnN(g.lockTrailX) : 0; const ly = lkOk ? cnN(g.lockTrailY) : 0; const lu = cnU(g.lockUnit);
     if (lt || lp || lx || ly) {
       if (!(lt > 0 && lp > 0 && lx > 0 && ly > 0) || !lu || !slv) return no('lock and trail incomplete');
       ln += ' | Lock and trail: at profit ' + cnF(lt, lu) + ' lock ' + cnF(lp, lu) + ', then for every ' + cnF(lx, lu) + ' more profit, move the lock ' + cnF(ly, lu);
