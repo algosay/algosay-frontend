@@ -630,6 +630,19 @@ function canonicalFromState(st, data, dd) {
   return { text, exp: { legs: expLegs, osl, otp, asset } };
 }
 
+/* WORDGUARD_V1: the rewrite must not contain a feature the user never wrote, and day / expiry / premium wording stays in the normal engine */
+function wordGuard(raw, text) {
+  const r = String(raw || ''); const t = String(text || '');
+  if (!t) return '';
+  if (/expiry\s*day|\b(?:mon|tues|wednes|thurs|fri)day\b|\bdte\b|weekday/i.test(r)) return 'day / expiry filter written in the text';
+  if (/lock and trail/i.test(t) && !/lock/i.test(r)) return 'lock and trail not written in the text';
+  if (/SL to cost/i.test(t) && !/cost/i.test(r)) return 'SL to cost not written in the text';
+  if (/Trailing SL/i.test(t) && !/trail/i.test(r)) return 'trailing not written in the text';
+  if (/Re-(?:entry|execute)/i.test(t) && !/re[\s-]*(?:entry|execute)|marubadi|thirumba|again|pudhu/i.test(r)) return 're-entry not written in the text';
+  if (/premium/i.test(r) && !/premium (?:closest|range)|straddle width/i.test(t)) return 'premium wording in the text but strike is plain';
+  return '';
+}
+
 function canonMatches(exp, p) {
   if (!p || !Array.isArray(p.legs) || p.legs.length !== exp.legs.length) return false;
   const eq = (a, b) => Math.abs(cnN(a) - cnN(b)) < 1e-6;
@@ -699,7 +712,7 @@ async function canonAuto(list, cfg, live, onItem) {
         postProcessParsed(data, prompt);
         const stt = mapParsedToState(data, prompt);
         const dd = resolveDates(prompt, stt, cfg);
-        const c = canonicalFromState(stt, data, dd);
+        let c = canonicalFromState(stt, data, dd); { const gw = wordGuard(s.raw, c.text); if (gw) c = { text: '', why: gw }; }
         if (!c.text) { CANON_NO[s.raw] = 1; st.normal += 1; log.push('#' + s.no + ' normal engine: ' + c.why); continue; }
         const chk = (await canonCheck([{ no: 0, raw: c.text, parsed: true }]))[0];
         if (chk && chk.fast && canonMatches(c.exp, chk.parsed)) {
@@ -736,7 +749,7 @@ async function canonPrepass(list, cfg, cancelRef, setRow, onJob) { /* CANON_V1 *
         postProcessParsed(data, prompt);
         const st = mapParsedToState(data, prompt);
         const dd = resolveDates(prompt, st, cfg);
-        const c = canonicalFromState(st, data, dd);
+        let c = canonicalFromState(st, data, dd); { const gw = wordGuard(s.raw, c.text); if (gw) c = { text: '', why: gw }; }
         if (!c.text) { CANON_NO[s.raw] = 1; console.log('[CANON] #' + s.no + ' stays in normal engine: ' + c.why); continue; }
         const chk = (await canonCheck([{ no: 0, raw: c.text, parsed: true }]))[0];
         if (chk && chk.fast && canonMatches(c.exp, chk.parsed)) { CANON[s.raw] = c.text; console.log('[CANON] #' + s.no + ' rewritten for Fast lane:\n' + c.text); } else { CANON_NO[s.raw] = 1; console.log('[CANON] #' + s.no + ' stays in normal engine: parser read different values or refused (' + ((chk && chk.reason) || 'mismatch') + ')'); }
