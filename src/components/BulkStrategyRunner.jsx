@@ -513,7 +513,7 @@ const cnD = (d) => { const m = String(d || '').match(/^(\d{4})-(\d{2})-(\d{2})$/
 
 function canonicalFromState(st, data, dd) {
   const no = (w) => ({ why: w });
-  if (!st || !Array.isArray(st.legs) || st.legs.length < 1 || st.legs.length > 2) return no('legs');
+  if (!st || !Array.isArray(st.legs) || st.legs.length < 1 || st.legs.length > 50) return no('legs'); /* CANON_LEGS50_V1 */
   if (st.isDynamic || String(st.strategyType || '').toLowerCase() === 'dynamic') return no('dynamic entry');
   if ((st.indicators || []).length) return no('indicators');
   if (data && data.filters && data.filters.dte && String(data.filters.dte).toLowerCase() !== 'all') return no('dte filter in text');
@@ -542,7 +542,8 @@ function canonicalFromState(st, data, dd) {
     if (String(g.position || '').toUpperCase() !== 'SELL') return no('buy leg');
     const ot = String(g.optionType || '').toUpperCase();
     if (ot !== 'CE' && ot !== 'PE') return no('option type');
-    if (String(g.expiryType || '') !== 'CURRENT_WEEK') return no('expiry ' + g.expiryType);
+    const exTxt = String(g.expiryType || ''); /* CANON_WEEKLY_V1: expiry not written = weekly */
+    if (exTxt !== 'CURRENT_WEEK' && !(exTxt === '' && !/month|next[\s-]*week|far[\s-]*week/i.test(String(st.promptText || '')))) return no('expiry ' + exTxt);
     const cpCrit = String(g.strikeCriteria || '').toLowerCase(); /* CANON_PREM_V1: premium / premium range / % of spot / straddle width strikes */
     const cpWd = ot === 'CE' ? 'CALL (CE)' : 'PUT (PE)';
     const cpSgn = ot === 'CE' ? 1 : -1;
@@ -666,7 +667,7 @@ async function canonAuto(list, cfg, live, onItem) {
   list.forEach((s) => {
     const raw = String(s.raw || '');
     let w = '';
-    if (CANON_IND.test(raw)) w = 'not time-based (indicator words)';
+    if (CANON_IND.test(raw.replace(/\b(?:no|without|not|nor)\b[^.\n]{0,60}?\bindicators?\b(?:\s+conditions?)?/gi, ' '))) w = 'not time-based (indicator words)'; /* CANON_NEGIND_V1 */
     else if (!extractTimes(raw).entry) w = 'no fixed entry time found';
     else if (!detectIndex(raw)) w = 'index not written';
     if (w) { st.gate += 1; log.push('#' + s.no + ' ' + w); } else pass.push(s);
