@@ -111,13 +111,13 @@ export default function EditModal({ row, isSubscribed, onClose, onTest, onReplac
           </div>
         ) : null}
 
-        <div className="mt-4 flex flex-wrap items-center gap-2">
+        <div className="sticky bottom-0 -mx-4 -mb-4 mt-4 flex flex-wrap items-center gap-2 rounded-b-xl border-t border-slate-200 bg-white px-4 py-3">
           <button type="button" disabled={busy} onClick={test} className="rounded-md bg-slate-900 px-4 py-1.5 text-[12px] font-semibold text-white disabled:opacity-50">{busy ? 'Running...' : (isSubscribed ? 'Re-test (Free)' : 'Re-test (1 Credit)')}</button>
           <button type="button" disabled={busy} onClick={() => finish(() => onReplace(row.no, d, res))} className="rounded-md bg-emerald-600 px-4 py-1.5 text-[12px] font-semibold text-white disabled:opacity-50">Replace #{row.no}</button>
           <button type="button" disabled={busy} onClick={() => finish(() => onCopy(d, res))} className={btn}>Save as new copy</button>
-          <span className="text-[11px] text-slate-500">{res ? 'Tested with your edits.' : 'Not re-tested yet. Without a re-test the saved result is cleared and you run it later.'}</span>
+          {err ? <span role="alert" className="text-[12px] font-semibold text-red-700">{err}</span> : <span className="text-[11px] text-slate-500">{res ? 'Tested with your edits.' : 'Not re-tested yet. Without a re-test the saved result is cleared and you run it later.'}</span>}
         </div>
-        {err ? <div role="alert" className="mt-2 text-[12px] font-semibold text-red-700">{err}</div> : null}
+        {null}
       </div>
     </div>, document.body);
 }

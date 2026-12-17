@@ -273,7 +273,7 @@ export default function TimeBasedPanel({ user, isSubscribed, userCredits }) {
   const svList = idx.baskets.filter((b) => (b.folder || '') === sv.folder || (!sv.folder && !idx.folders.some((x) => x.id === b.folder)));
   const active = idx.baskets.find((b) => b.id === openId) || null;
   const tabBtn = (k, label) => (
-    <button key={k} type="button" onClick={() => setTab(k)} className={'rounded-md px-5 py-1.5 text-[13px] font-semibold ' + (tab === k ? 'bg-slate-900 text-white' : 'text-slate-600')}>{label}</button>
+    <button key={k} type="button" onClick={() => setTab(k)} className={'rounded-lg px-5 py-2 text-[13px] font-bold transition ' + (tab === k ? 'bg-indigo-600 text-white shadow' : 'text-slate-600 hover:bg-white/70')}>{label}</button>
   );
 
   return (
@@ -282,7 +282,7 @@ export default function TimeBasedPanel({ user, isSubscribed, userCredits }) {
         onOpen={sbOpen} onCreateFolder={sbCreateFolder} onCreateBasket={sbCreateBasket} onRenameFolder={sbRenameFolder} onDeleteFolder={sbDeleteFolder}
         onRenameBasket={sbRenameBasket} onMoveBasket={sbMove} onDeleteBasket={sbDeleteBasket} />
       <div className="min-w-0 flex-1 space-y-3">
-        <div className="inline-flex rounded-lg border border-slate-300 bg-white p-1">
+        <div className="inline-flex rounded-xl bg-slate-200 p-1">
           {tabBtn('single', 'Single Strategy')}
           {tabBtn('basket', 'Basket' + (active ? ': ' + active.name : ''))}
         </div>
@@ -291,7 +291,7 @@ export default function TimeBasedPanel({ user, isSubscribed, userCredits }) {
           <div className={card}>{head('1', 'Setup', 'One index, weekly expiry, date period and day filter')}<div className="space-y-3">{indexBlock}{periodBlock}</div></div>
           <div className={card}>{head('2', 'Legs', 'Strike, SL, Target, re-entry, trail')}{legsBlock}</div>
           <div className={card}>{head('3', 'Time and overall risk', 'Entry, exit, overall MTM SL / Target')}{timeBlock}</div>
-          <div className="flex flex-wrap gap-2">
+          <div className="sticky bottom-2 z-10 flex flex-wrap gap-2 rounded-xl border border-slate-200 bg-white/95 p-3 shadow-lg">
             <button type="button" disabled={!!busy} onClick={run} className="rounded-lg bg-slate-900 px-5 py-2 text-[12px] font-semibold text-white disabled:opacity-50">{busy || (isSubscribed ? 'Run Fast lane backtest (Free)' : 'Run Fast lane backtest (1 Credit)')}</button>
           </div>
           {err ? <div role="alert" className="rounded-lg border border-red-300 bg-red-50 p-3 text-[13px] font-semibold text-red-700">{err}</div> : null}

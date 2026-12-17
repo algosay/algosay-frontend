@@ -81,6 +81,12 @@ export default function TimeSidebar({ folders, baskets, activeId, error, onOpen,
       </div>
       {error ? <div className="mx-3 mb-2 rounded bg-white/90 px-2 py-1 text-[11px] font-semibold text-red-700">{error}</div> : null}
       <div className="max-h-[72vh] overflow-y-auto pb-3">
+        {!folders.length && !baskets.length ? (
+          <div className="mx-3 mb-3 rounded-lg bg-white/90 p-3 text-[12px] text-slate-700">
+            <b style={{ color: INK }}>Get started</b>
+            <ol className="mt-1 list-decimal space-y-0.5 pl-4"><li>Click <b>+ Folder</b> (example: 1 DTE)</li><li>Click the folder, then <b>+ Basket</b></li><li>Generate strategies and Save</li></ol>
+          </div>
+        ) : null}
         {groups.map((g) => {
           const isOpen = ql ? true : !!open[g.id];
           const fk = 'f:' + g.id;

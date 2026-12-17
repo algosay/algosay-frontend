@@ -151,10 +151,11 @@ const ProtectedDashboard = ({ logic }) => {
           <>
             <Header />
 
-            <div className="mt-3 inline-flex rounded-lg border border-slate-300 bg-white p-1">
+            {/* TIMEBASKET_V7 mode switch */}
+            <div className="mt-3 grid w-full max-w-md grid-cols-2 gap-1 rounded-xl bg-slate-200 p-1">
               {[['ai', 'AI Prompt'], ['time', 'Time Based']].map(([k, label]) => (
                 <button key={k} type="button" onClick={() => setTradeMode(k)}
-                  className={'rounded-md px-4 py-1.5 text-[13px] font-semibold ' + (tradeMode === k ? 'bg-slate-900 text-white' : 'text-slate-600')}>{label}</button>
+                  className={'rounded-lg px-4 py-2 text-[14px] font-bold transition ' + (tradeMode === k ? 'bg-indigo-600 text-white shadow' : 'text-slate-600 hover:bg-white/70')}>{label}</button>
               ))}
             </div>
             <div style={{ display: tradeMode === 'time' ? undefined : 'none' }}>

@@ -22,6 +22,13 @@ const box = 'w-full rounded-md border border-slate-300 bg-white px-2 py-1.5 text
 const mini = 'w-full rounded border border-slate-300 bg-white px-1 py-1 text-[11px]';
 const btn = 'rounded-md border border-slate-300 bg-white px-3 py-1.5 text-[12px] font-semibold disabled:opacity-50';
 const card = 'rounded-xl border border-slate-200 bg-white p-4';
+// TIMEBASKET_V7 - icon buttons
+const Ic = ({ d }) => <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d={d} /></svg>;
+const IC_REP = 'M5 20V11M12 20V4M19 20v-6';
+const IC_EDIT = 'M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z';
+const IC_COPY = 'M8 8h12v12H8zM4 16V4h12';
+const IC_DEL = 'M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13';
+const ibtn = 'inline-flex h-7 w-7 items-center justify-center rounded-md border border-slate-200 bg-white text-slate-600 hover:bg-slate-100 disabled:opacity-40';
 const fmt = (v) => (v === null || v === undefined ? '-' : Number(v).toLocaleString('en-IN'));
 
 const call = async (path, body) => {
@@ -417,11 +424,11 @@ export default function TimeBasket({ f, legs, days, dtes, buildText, user, isSub
             <TimeMatrix rows={rows} onOpen={openRow} onPick={(nos) => { const n = {}; nos.forEach((no) => { n[no] = true; }); setSel(n); }} />
             <div className="max-h-[560px] overflow-auto">
               <table className="w-full text-[12px]">
-                <thead className="sticky top-0 z-10 bg-slate-100"><tr><th className="px-2 py-2"><input type="checkbox" checked={allOn} onChange={toggleAll} /></th>{['#', 'Index', 'Time', 'Lots', 'SL', 'Target', 'Net P&L', 'Max DD', 'R/MDD', 'Day win %', 'Trend', ''].map(th)}</tr></thead>
+                <thead className="sticky top-0 z-10 bg-slate-100 text-[11px] uppercase tracking-wide text-slate-500"><tr><th className="px-2 py-2"><input type="checkbox" checked={allOn} onChange={toggleAll} /></th>{['#', 'Index', 'Time', 'Lots', 'SL', 'Target', 'Net P&L', 'Max DD', 'R/MDD', 'Day win %', 'Trend', ''].map(th)}</tr></thead>
                 <tbody>{visible.map((r) => (
-                  <tr key={r.no} onClick={() => openRow(r)} className={'border-b border-slate-100 text-right ' + (r.res ? 'cursor-pointer hover:bg-slate-50 ' : '') + (sel[r.no] ? 'bg-indigo-50/60' : '')}>
+                  <tr key={r.no} onClick={() => openRow(r)} className={'h-11 border-b border-slate-100 text-right ' + (r.res ? 'cursor-pointer hover:bg-slate-50 ' : '') + (sel[r.no] ? 'bg-indigo-50/60' : '')}>
                     <td className="px-2" onClick={stop}><input type="checkbox" checked={!!sel[r.no]} onChange={() => setSel({ ...sel, [r.no]: !sel[r.no] })} /></td>
-                    <td className="px-2">{r.no}</td><td className="px-2">{r.asset}</td>
+                    <td className="px-2"><span className="rounded bg-slate-100 px-1.5 py-0.5 text-[11px] font-bold text-slate-600">#{r.no}</span></td><td className="px-2"><span className={'rounded px-1.5 py-0.5 text-[11px] font-semibold ' + (r.asset === 'Nifty' ? 'bg-indigo-50 text-indigo-700' : 'bg-amber-50 text-amber-700')}>{r.asset}</span></td>
                     {editRows ? (
                       <td className="px-1" onClick={stop}><div className="flex gap-1"><input type="time" className={mini} value={r.entry} onChange={(e) => e.target.value && upd(r.no, { entry: e.target.value })} /><input type="time" className={mini} value={r.exit} onChange={(e) => e.target.value && upd(r.no, { exit: e.target.value })} /></div></td>
                     ) : <td className="whitespace-nowrap px-2">{r.entry} - {r.exit}</td>}
@@ -434,11 +441,11 @@ export default function TimeBasket({ f, legs, days, dtes, buildText, user, isSub
                     ) : <><td className="px-2">{r.lots}</td><td className="px-2">{r.sl || 'Leg'}</td><td className="px-2">{r.tp || 'Leg'}</td></>}
                     {r.why ? <td colSpan="5" className="px-2 text-left text-amber-700">{r.why}</td> : <>{num(r, 'pnl', true)}{num(r, 'maxDD')}{num(r, 'rmdd')}{num(r, 'dayWin')}<td className="px-2"><Spark m={r.res && r.res.monthly} /></td></>}
                     <td className="whitespace-nowrap px-2" onClick={stop}>
-                      <button type="button" className={btn} disabled={!!busy} onClick={() => run([r])}>Run</button>{' '}
-                      <button type="button" className={btn} disabled={!r.res} onClick={() => openRow(r)}>Open</button>{' '}
-                      <button type="button" className={btn} title="Update strategy" disabled={!!busy} onClick={() => setEd(r)}>&#9998;</button>{' '}
-                      <button type="button" className={btn} onClick={() => dup(r)}>Copy</button>{' '}
-                      <button type="button" className={btn + ' !text-red-600'} onClick={() => setRows((p) => p.filter((x) => x.no !== r.no))}>X</button>
+                      <button type="button" className="rounded-md bg-emerald-600 px-2.5 py-1 text-[12px] font-semibold text-white disabled:opacity-50" disabled={!!busy} onClick={() => run([r])}>&#9654; Run</button>{' '}
+                      <button type="button" title="Open full report" className={ibtn} disabled={!r.res} onClick={() => openRow(r)}><Ic d={IC_REP} /></button>{' '}
+                      <button type="button" title="Update strategy" className={ibtn} disabled={!!busy} onClick={() => setEd(r)}><Ic d={IC_EDIT} /></button>{' '}
+                      <button type="button" title="Duplicate" className={ibtn} onClick={() => dup(r)}><Ic d={IC_COPY} /></button>{' '}
+                      <button type="button" title="Delete" className={ibtn + ' hover:!text-red-600'} onClick={() => setRows((p) => p.filter((x) => x.no !== r.no))}><Ic d={IC_DEL} /></button>
                     </td>
                   </tr>))}
                 </tbody>
