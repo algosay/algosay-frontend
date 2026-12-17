@@ -1,0 +1,231 @@
+/* TIMEBASKET_V1 - Build + Basket. Every row keeps its own legs snapshot, edit inline, bulk edit, run in Fast lane. */
+import React, { useState, useRef } from 'react';
+import { createPortal } from 'react-dom';
+import { API } from './bulkPipeline';
+import { deductUserCredit } from '../firebase';
+import { analyze, ReportBody } from './PortfolioView';
+
+const MAX = 1000;
+const CHUNK = 50;
+const LO = 556;
+const HI = 929;
+const mins = (t) => { const [h, m] = String(t).split(':').map(Number); return h * 60 + m; };
+const hm = (m) => String(Math.floor(m / 60)).padStart(2, '0') + ':' + String(m % 60).padStart(2, '0');
+const clamp = (m) => Math.max(LO, Math.min(HI, m));
+const list = (s) => String(s).split(',').map((x) => x.trim()).filter((x) => Number(x) > 0);
+const box = 'w-full rounded-md border border-slate-300 bg-white px-2 py-1.5 text-[12px]';
+const mini = 'w-full rounded border border-slate-300 bg-white px-1 py-1 text-[11px]';
+const btn = 'rounded-md border border-slate-300 bg-white px-3 py-1.5 text-[12px] font-semibold disabled:opacity-50';
+const card = 'rounded-xl border border-slate-200 bg-white p-4';
+const fmt = (v) => (v === null || v === undefined ? '-' : Number(v).toLocaleString('en-IN'));
+
+const call = async (path, body) => {
+  const r = await fetch(API + path, body ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : { cache: 'no-store' });
+  if (!r.ok) throw new Error('Server error ' + r.status);
+  return r.json();
+};
+const job = async (body, onPct) => {
+  const { job_id: id } = await call('/bulk_fast_async', body);
+  const began = Date.now(); let fails = 0;
+  for (;;) {
+    await new Promise((ok) => setTimeout(ok, 1500));
+    if (Date.now() - began > 15 * 60 * 1000) throw new Error('Timed out');
+    let p;
+    try { p = await call('/run_strategy_progress/' + id); fails = 0; } catch (e) { fails += 1; if (fails >= 10) throw e; continue; }
+    if (p.status === 'done') return p.result.results;
+    if (p.status === 'error') throw new Error(p.error || 'Backtest failed');
+    onPct(Math.round(p.percent || 0));
+  }
+};
+const Step = ({ n, title, hint, children }) => (
+  <div className={card}>
+    <div className="mb-3 flex items-center gap-2">
+      <span className="flex h-6 w-6 items-center justify-center rounded-full bg-slate-900 text-[12px] font-bold text-white">{n}</span>
+      <b className="text-[14px]">{title}</b>
+      <span className="text-[11px] text-slate-500">{hint}</span>
+    </div>
+    {children}
+  </div>
+);
+
+export default function TimeBasket({ f, legs, days, dtes, buildText, user, isSubscribed, userCredits }) {
+  const [g, setG] = useState({ from: '13:15', to: '13:59', every: 2, hold: 31, sl: '', tp: '', idx: 'same' });
+  const [rows, setRows] = useState([]);
+  const [sel, setSel] = useState({});
+  const [busy, setBusy] = useState('');
+  const [msg, setMsg] = useState('');
+  const [sort, setSort] = useState('no');
+  const [rng, setRng] = useState({ a: '1', b: '' });
+  const [bulk, setBulk] = useState({ sl: '', tp: '', lots: '', shift: '' });
+  const [lim, setLim] = useState(200);
+  const [rep, setRep] = useState(null);
+  const seq = useRef(0);
+
+  const raw = (r) => {
+    const ls = r.legs.map((l) => ({ ...l, sl: r.sl || l.sl, tp: r.tp || l.tp }));
+    const t = buildText({ ...f, asset: r.asset, entry: r.entry, exit: r.exit, lots: r.lots, osl: r.osl, otp: r.otp }, ls);
+    if (t.why) throw new Error('#' + r.no + ': ' + t.why);
+    return t.text;
+  };
+  const touch = (r, patch) => ({ ...r, ...patch, before: r.before || r.res, res: null, why: '' });
+  const upd = (no, patch) => setRows((p) => p.map((r) => (r.no === no ? touch(r, patch) : r)));
+  const chosen = rows.filter((r) => sel[r.no]);
+  const applySel = (fn) => setRows((p) => p.map((r) => (sel[r.no] ? fn(r) : r)));
+
+  const times = () => { const out = []; const step = Math.max(1, Number(g.every)); for (let m = mins(g.from); m <= mins(g.to); m += step) out.push(m); return out; };
+  const assets = g.idx === 'both' ? ['Nifty', 'Sensex'] : [f.asset];
+  const sls = list(g.sl).length ? list(g.sl) : [''];
+  const tps = list(g.tp).length ? list(g.tp) : [''];
+  const count = g.from && g.to ? times().length * assets.length * sls.length * tps.length : 0;
+
+  const add = () => {
+    setMsg('');
+    try {
+      if (!count) throw new Error('Check the entry time range.');
+      if (rows.length + count > MAX) throw new Error('Basket would have ' + (rows.length + count) + ' strategies. Maximum is ' + MAX + '.');
+      const out = [];
+      assets.forEach((a) => times().forEach((m) => sls.forEach((sl) => tps.forEach((tp) => {
+        const exit = Number(g.hold) ? hm(Math.min(m + Number(g.hold), HI)) : f.exit;
+        seq.current += 1;
+        const r = { no: seq.current, asset: a, entry: hm(m), exit, sl, tp, lots: f.lots, osl: f.osl, otp: f.otp, legs: legs.map((l) => ({ ...l })), res: null, before: null, why: '' };
+        raw(r);
+        out.push(r);
+      }))));
+      setRows((p) => p.concat(out));
+    } catch (e) { setMsg(e.message); }
+  };
+
+  const run = async (items) => {
+    if (!items.length) return;
+    if (!f.from || !f.to) { setMsg('Select From and To date above.'); return; }
+    if (!isSubscribed && userCredits <= 0) { setMsg('Insufficient credits. Please recharge first.'); return; }
+    setMsg(''); let paid = isSubscribed; let done = 0;
+    try {
+      const prep = items.map((r) => ({ no: r.no, raw: raw(r) }));
+      for (let i = 0; i < prep.length; i += CHUNK) {
+        const part = prep.slice(i, i + CHUNK);
+        const out = await job({ prompts: part, fromDate: f.from, toDate: f.to, dateMode: 'prompt', slippage: Number(f.slip) || 0, weekdays: days, dtes }, (p) => setBusy(done + ' of ' + prep.length + ' done, batch ' + p + '%'));
+        if (!paid && out.some((x) => x.status === 'done')) {
+          if (!(await deductUserCredit(user.uid))) throw new Error('Could not deduct the credit.');
+          paid = true;
+        }
+        const by = {}; out.forEach((x) => { by[x.no] = x; });
+        setRows((p) => p.map((r) => (by[r.no] ? { ...r, res: by[r.no].status === 'done' ? by[r.no].res : null, why: by[r.no].status === 'done' ? '' : by[r.no].reason } : r)));
+        done += part.length;
+        setBusy(done + ' of ' + prep.length + ' done');
+      }
+    } catch (e) { setMsg(e.message); }
+    setBusy('');
+  };
+
+  const report = async (r) => {
+    setMsg(''); setBusy('Building report');
+    try {
+      const body = { prompts: [{ no: r.no, raw: raw(r) }], fromDate: f.from, toDate: f.to, dateMode: 'prompt', slippage: Number(f.slip) || 0, weekdays: days, dtes, portfolio: true, rebuildOnly: true };
+      const x = (await job(body, (p) => setBusy('Building report ' + p + '%')))[0];
+      if (!x.run) throw new Error(x.reason || 'No trades for this strategy.');
+      const A = analyze([{ name: x.run.name, color: '#1d4ed8', margin: x.run.summary.margin, trades: x.run.payload.trades || [], mtm: x.run.payload.mtm || {} }], false, 0);
+      setRep({ A, title: r.asset + ' ' + r.entry + '-' + r.exit });
+    } catch (e) { setMsg(e.message); }
+    setBusy('');
+  };
+
+  const val = (r) => (sort === 'no' ? -r.no : r.res && r.res[sort] !== null && r.res[sort] !== undefined ? r.res[sort] : -Infinity);
+  const shown = [...rows].sort((a, b) => val(b) - val(a));
+  const visible = shown.slice(0, lim);
+  const allOn = visible.length > 0 && visible.every((r) => sel[r.no]);
+  const toggleAll = () => { const n = { ...sel }; visible.forEach((r) => { if (allOn) delete n[r.no]; else n[r.no] = true; }); setSel(n); };
+  const pickRange = () => {
+    const a = Math.max(1, Number(rng.a) || 1); const b = Number(rng.b) || rows.length;
+    const n = {}; rows.slice(a - 1, b).forEach((r) => { n[r.no] = true; }); setSel(n);
+  };
+  const copyOther = () => {
+    if (rows.length + chosen.length > MAX) { setMsg('Maximum ' + MAX + ' strategies in the basket.'); return; }
+    const out = chosen.map((r) => { seq.current += 1; return { ...r, no: seq.current, asset: r.asset === 'Nifty' ? 'Sensex' : 'Nifty', res: null, before: null, why: '' }; });
+    setRows((p) => p.concat(out));
+  };
+  const shift = () => { const d = Number(bulk.shift); if (!d) return; applySel((r) => touch(r, { entry: hm(clamp(mins(r.entry) + d)), exit: hm(clamp(mins(r.exit) + d)) })); };
+  const doneN = rows.filter((r) => r.res).length;
+  const best = rows.filter((r) => r.res && r.res.pnl !== null && r.res.pnl !== undefined).reduce((a, r) => (!a || r.res.pnl > a.res.pnl ? r : a), null);
+  const th = (h, i) => <th key={i} className="px-2 py-2 text-right whitespace-nowrap">{h}</th>;
+  const cell = (r, k) => <td className="px-2 py-1.5 text-right">{r.res ? fmt(r.res[k]) : '-'}{r.before && !r.res ? <div className="text-[10px] text-slate-400">was {fmt(r.before[k])}</div> : null}</td>;
+  const field = (label, el) => <label className="block"><span className="mb-1 block text-[11px] font-semibold text-slate-500">{label}</span>{el}</label>;
+  const gi = (k, props) => <input className={box} value={g[k]} onChange={(e) => setG({ ...g, [k]: e.target.value })} {...props} />;
+  const bi = (k, ph) => <input className={box + ' !w-24'} type="number" min="0" placeholder={ph} value={bulk[k]} onChange={(e) => setBulk({ ...bulk, [k]: e.target.value })} />;
+
+  return (
+    <div className="space-y-3">
+      <Step n="2" title="Build" hint="The legs, lots, dates and filters selected above are the template. Add as many batches as you like.">
+        <div className="grid grid-cols-2 gap-3 md:grid-cols-7">
+          {field('Index', <select className={box} value={g.idx} onChange={(e) => setG({ ...g, idx: e.target.value })}><option value="same">Same as above</option><option value="both">Nifty + Sensex</option></select>)}
+          {field('Entry from', gi('from', { type: 'time' }))}
+          {field('Entry to', gi('to', { type: 'time' }))}
+          {field('Every (min)', <select className={box} value={g.every} onChange={(e) => setG({ ...g, every: e.target.value })}>{[1, 2, 3, 5, 10, 15, 30].map((x) => <option key={x}>{x}</option>)}</select>)}
+          {field('Hold (min, 0 = exit above)', gi('hold', { type: 'number', min: 0 }))}
+          {field('SL values', gi('sl', { placeholder: '25,50,75' }))}
+          {field('Target values', gi('tp', { placeholder: '33,45' }))}
+        </div>
+        <div className="mt-3 flex flex-wrap items-center gap-2">
+          <button type="button" className="rounded-md bg-slate-900 px-4 py-1.5 text-[12px] font-semibold text-white disabled:opacity-50" disabled={!!busy || !count} onClick={add}>Add {count} to basket</button>
+          <span className="text-[12px] text-slate-600">{g.from}-{g.to}, every {g.every} min, {sls.length} SL, {tps.length} Target, {assets.length} index = {count} strategies</span>
+        </div>
+      </Step>
+
+      <Step n="3" title={'Basket (' + rows.length + ')'} hint="Edit entry, exit, lots, SL and Target in the row. Select rows for bulk edit.">
+        {!rows.length ? <p className="text-[12px] text-slate-500">Basket is empty. Use Build above.</p> : (
+          <>
+            <div className="mb-2 flex flex-wrap items-center gap-2">
+              <button type="button" className={btn} disabled={!!busy} onClick={() => run(chosen)}>Run selected ({chosen.length})</button>
+              <button type="button" className="rounded-md bg-emerald-600 px-4 py-1.5 text-[12px] font-semibold text-white disabled:opacity-50" disabled={!!busy} onClick={() => run(rows)}>Run all {rows.length} ({isSubscribed ? 'Free' : '1 Credit'})</button>
+              <select className={box + ' !w-auto'} value={sort} onChange={(e) => setSort(e.target.value)}><option value="no">Sort: list order</option><option value="pnl">Sort: Net P&L</option><option value="rmdd">Sort: R/MDD</option><option value="maxDD">Sort: smallest drawdown</option><option value="dayWin">Sort: Day win %</option></select>
+              <span className="flex items-center gap-1 text-[12px] text-slate-600">Range <input className={mini + ' !w-14'} value={rng.a} onChange={(e) => setRng({ ...rng, a: e.target.value })} /> to <input className={mini + ' !w-14'} placeholder="end" value={rng.b} onChange={(e) => setRng({ ...rng, b: e.target.value })} /><button type="button" className={btn} onClick={pickRange}>Select</button></span>
+              <span className="text-[12px] text-slate-600">{busy || (doneN + ' of ' + rows.length + ' run' + (best ? ', best Rs ' + fmt(best.res.pnl) + ' (#' + best.no + ')' : ''))}</span>
+            </div>
+            {chosen.length ? (
+              <div className="mb-2 flex flex-wrap items-center gap-2 rounded-lg border border-indigo-200 bg-indigo-50 p-2 text-[12px]">
+                <b>{chosen.length} selected</b>
+                {bi('sl', 'SL')}<button type="button" className={btn} onClick={() => applySel((r) => touch(r, { sl: bulk.sl }))}>Set SL</button>
+                {bi('tp', 'Target')}<button type="button" className={btn} onClick={() => applySel((r) => touch(r, { tp: bulk.tp }))}>Set Target</button>
+                {bi('lots', 'Lots')}<button type="button" className={btn} onClick={() => { if (Number(bulk.lots) > 0) applySel((r) => touch(r, { lots: Number(bulk.lots) })); }}>Set lots</button>
+                <input className={box + ' !w-24'} type="number" placeholder="+/- min" value={bulk.shift} onChange={(e) => setBulk({ ...bulk, shift: e.target.value })} /><button type="button" className={btn} onClick={shift}>Shift time</button>
+                <button type="button" className={btn} onClick={copyOther}>Copy to {chosen[0].asset === 'Nifty' ? 'Sensex' : 'Nifty'}</button>
+                <button type="button" className={btn + ' !text-red-600'} onClick={() => { setRows((p) => p.filter((r) => !sel[r.no])); setSel({}); }}>Delete</button>
+                <button type="button" className={btn} onClick={() => setSel({})}>Clear</button>
+              </div>
+            ) : null}
+            <div className="max-h-[520px] overflow-auto">
+              <table className="w-full text-[12px]">
+                <thead className="sticky top-0 bg-slate-100"><tr><th className="px-2 py-2"><input type="checkbox" checked={allOn} onChange={toggleAll} /></th>{['#', 'Index', 'Entry', 'Exit', 'Lots', 'SL', 'Target', 'Net P&L', 'Max DD', 'R/MDD', 'Day win %', ''].map(th)}</tr></thead>
+                <tbody>{visible.map((r) => (
+                  <tr key={r.no} className={'border-b border-slate-100 text-right ' + (sel[r.no] ? 'bg-indigo-50/60' : '')}>
+                    <td className="px-2"><input type="checkbox" checked={!!sel[r.no]} onChange={() => setSel({ ...sel, [r.no]: !sel[r.no] })} /></td>
+                    <td className="px-2">{r.no}</td><td className="px-2">{r.asset}</td>
+                    <td className="px-1"><input type="time" className={mini} value={r.entry} onChange={(e) => e.target.value && upd(r.no, { entry: e.target.value })} /></td>
+                    <td className="px-1"><input type="time" className={mini} value={r.exit} onChange={(e) => e.target.value && upd(r.no, { exit: e.target.value })} /></td>
+                    <td className="w-14 px-1"><input type="number" min="1" className={mini} value={r.lots} onChange={(e) => Number(e.target.value) > 0 && upd(r.no, { lots: Number(e.target.value) })} /></td>
+                    <td className="w-16 px-1"><input type="number" min="0" className={mini} placeholder="Leg" value={r.sl} onChange={(e) => upd(r.no, { sl: e.target.value })} /></td>
+                    <td className="w-16 px-1"><input type="number" min="0" className={mini} placeholder="Leg" value={r.tp} onChange={(e) => upd(r.no, { tp: e.target.value })} /></td>
+                    {r.why ? <td colSpan="4" className="px-2 text-left text-amber-700">{r.why}</td> : <>{cell(r, 'pnl')}{cell(r, 'maxDD')}{cell(r, 'rmdd')}{cell(r, 'dayWin')}</>}
+                    <td className="whitespace-nowrap px-2">
+                      <button type="button" className={btn} disabled={!!busy} onClick={() => run([r])}>Run</button>{' '}
+                      <button type="button" className={btn} disabled={!!busy || !r.res} onClick={() => report(r)}>Report</button>{' '}
+                      <button type="button" className={btn + ' !text-red-600'} onClick={() => setRows((p) => p.filter((x) => x.no !== r.no))}>X</button>
+                    </td>
+                  </tr>))}
+                </tbody>
+              </table>
+            </div>
+            {rows.length > lim ? <button type="button" className={btn + ' mt-2'} onClick={() => setLim(lim + 200)}>Show more ({rows.length - lim} hidden)</button> : null}
+          </>
+        )}
+        {msg ? <div role="alert" className="mt-2 text-[12px] font-semibold text-red-700">{msg}</div> : null}
+      </Step>
+
+      {rep ? createPortal(
+        <div style={{ position: 'fixed', inset: 0, zIndex: 10000, overflow: 'auto', background: '#f1f5f9', padding: 16 }}>
+          <div className="mb-3 flex items-center justify-between"><b className="text-[15px] text-slate-900">{rep.title}</b><button type="button" className={btn} onClick={() => setRep(null)}>Close</button></div>
+          {rep.A.empty ? <div className="text-slate-600">No trades.</div> : <ReportBody A={rep.A} strats={rep.A.strats} />}
+        </div>, document.body) : null}
+    </div>
+  );
+}
