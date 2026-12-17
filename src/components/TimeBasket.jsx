@@ -5,6 +5,7 @@ import { API } from './bulkPipeline';
 import { deductUserCredit } from '../firebase';
 import { analyze, ReportBody } from './PortfolioView';
 import EditModal from './TimeEditModal'; // TIMEBASKET_V4
+import TimeMatrix from './TimeMatrix'; // TIMEBASKET_V5
 
 const MAX = 1000;
 const CHUNK = 50;
@@ -334,6 +335,7 @@ export default function TimeBasket({ f, legs, days, dtes, buildText, user, isSub
                 <button type="button" className={btn} onClick={() => setSel({})}>Clear</button>
               </div>
             ) : null}
+            <TimeMatrix rows={rows} onOpen={openRow} onPick={(nos) => { const n = {}; nos.forEach((no) => { n[no] = true; }); setSel(n); }} />
             <div className="max-h-[560px] overflow-auto">
               <table className="w-full text-[12px]">
                 <thead className="sticky top-0 z-10 bg-slate-100"><tr><th className="px-2 py-2"><input type="checkbox" checked={allOn} onChange={toggleAll} /></th>{['#', 'Index', 'Time', 'Lots', 'SL', 'Target', 'Net P&L', 'Max DD', 'R/MDD', 'Day win %', 'Trend', ''].map(th)}</tr></thead>
