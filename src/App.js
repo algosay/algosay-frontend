@@ -3,6 +3,7 @@ import React, { useState } from 'react';
 import { BrowserRouter as Router, Routes, Route } from 'react-router-dom';
 import Header from './components/Header';
 import AIParseSection from './components/AIParseSection';
+import TimeBasedPanel from './components/TimeBasedPanel'; // TIMEBASED_TAB_V1
 import StrategyConfig from './components/StrategyConfig';
 import BulkStrategyRunner from './components/BulkStrategyRunner';
 import ResultsDashboard from './components/ResultsDashboard';
@@ -41,9 +42,11 @@ const ProtectedDashboard = ({ logic }) => {
   const [wealthData, setWealthData] = useState(null);
   const [wealthError, setWealthError] = useState(null);
   const [activeTab, setActiveTab] = useState('trade'); // 'trade' or 'wealth'
+  const [tradeMode, setTradeMode] = useState('ai'); // 'ai' or 'time'
 
   // [use_prompt v1] put a saved portfolio prompt into "Describe your strategy"
   const loadPortfolioPrompt = (text) => {
+    setTradeMode('ai');
     setActiveTab('trade');
     logic.setAiPrompt(text);
     logic.setAiExplanation(null);
@@ -148,6 +151,17 @@ const ProtectedDashboard = ({ logic }) => {
           <>
             <Header />
 
+            <div className="mt-3 inline-flex rounded-lg border border-slate-300 bg-white p-1">
+              {[['ai', 'AI Prompt'], ['time', 'Time Based']].map(([k, label]) => (
+                <button key={k} type="button" onClick={() => setTradeMode(k)}
+                  className={'rounded-md px-4 py-1.5 text-[13px] font-semibold ' + (tradeMode === k ? 'bg-slate-900 text-white' : 'text-slate-600')}>{label}</button>
+              ))}
+            </div>
+            <div style={{ display: tradeMode === 'time' ? undefined : 'none' }}>
+              <TimeBasedPanel user={logic.user} isSubscribed={logic.isSubscribed} userCredits={logic.userCredits} />
+            </div>
+
+            <div style={{ display: tradeMode === 'ai' ? undefined : 'none' }}>
             <div id="strategy-box">
             <AIParseSection 
               aiPrompt={logic.aiPrompt} setAiPrompt={logic.setAiPrompt} 
@@ -329,6 +343,7 @@ const ProtectedDashboard = ({ logic }) => {
                 
               </div>
             )}
+            </div>
           </>
         )}
 
