@@ -126,6 +126,7 @@ export default function TimeBasedPanel({ user, isSubscribed, userCredits, onClos
   const [addOpen, setAddOpen] = useState(false);
   const [addErr, setAddErr] = useState('');
   const addRef = useRef(null);
+  const [addName, setAddName] = useState(''); // TBUI_V2
   useEffect(() => {
     if (!side) return undefined;
     const esc = (e) => { if (e.key === 'Escape' && e.target.tagName !== 'INPUT') setSide(false); };
@@ -307,9 +308,10 @@ export default function TimeBasedPanel({ user, isSubscribed, userCredits, onClos
   const lotTxt = f.lots + (Number(f.lots) > 1 ? ' lots' : ' lot');
   const hdr = { background: 'linear-gradient(90deg,#312E81,#5B21B6)' }; // TBUI_V1
   const addNow = (keep) => {
-    const m = addRef.current ? addRef.current() : 'Open the Basket tab first.';
+    const m = addRef.current ? addRef.current(addName) : 'Open the Basket tab first.';
     if (m) { setAddErr(m); return; }
     setAddErr('');
+    setAddName('');
     if (!keep) setAddOpen(false);
   };
 
@@ -416,7 +418,7 @@ export default function TimeBasedPanel({ user, isSubscribed, userCredits, onClos
             <span className="text-[12px] text-slate-500">Opens the same form as Single Strategy. Add as many strategies as you want to this basket.</span>
           </div>
           <TimeBasket key={bk.key} f={f} legs={legs} days={days} dtes={dtes} buildText={buildText} user={user} isSubscribed={isSubscribed} userCredits={userCredits}
-            basket={active} folders={idx.folders} initialRows={bk.rows} onRename={sbRenameBasket} onRemove={sbDeleteBasket} onDirty={(d) => { dirty.current = d; }} onSave={saveOpen} onSaveNew={saveNew} addRef={addRef} />
+            basket={active} folders={idx.folders} initialRows={bk.rows} onRename={sbRenameBasket} onRemove={sbDeleteBasket} onDirty={(d) => { dirty.current = d; }} onSave={saveOpen} onSaveNew={saveNew} addRef={addRef} onAdd={() => { setAddErr(''); setAddOpen(true); }} />
         </div>
       </div>
 
@@ -428,6 +430,7 @@ export default function TimeBasedPanel({ user, isSubscribed, userCredits, onClos
               <button type="button" onClick={() => setAddOpen(false)} className="cursor-pointer rounded px-2 text-[20px] leading-none hover:bg-white/20">&times;</button>
             </div>
             <div className="space-y-4 bg-slate-50 p-4">
+              <label className={card + ' block'}><span className="mb-1 block text-[12px] font-bold text-slate-700">Strategy name</span><input className="w-full rounded-md border border-slate-300 px-3 py-2 text-[13px]" maxLength={40} placeholder="Example: Morning straddle" value={addName} onChange={(e) => setAddName(e.target.value)} /></label>
               <div className={card}>{head('1', 'Setup', 'Index, lots, entry and exit time, overall risk. Dates come from Period and filters.')}<div className="space-y-4">{indexBlock}{timeBlock}</div></div>
               <div className={card}>{head('2', 'Legs', 'Strike, SL, Target, re-entry, trail')}{legsBlock}</div>
             </div>

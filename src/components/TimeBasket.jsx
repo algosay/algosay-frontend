@@ -6,7 +6,6 @@ import { deductUserCredit } from '../firebase';
 import { analyze, ReportBody } from './PortfolioView';
 import { CombinedMatrix } from './BulkStrategyRunner'; // TIMEREPORT_V11
 import EditModal from './TimeEditModal'; // TIMEBASKET_V4
-import TimeMatrix from './TimeMatrix'; // TIMEBASKET_V5
 import { savePfRun, pfFolders, pfCount } from './tbPortfolio'; // TIMEBASKET_V6
 
 const MAX = 1000;
@@ -86,7 +85,7 @@ const Spark = ({ m }) => {
   return <svg width={w} height={h}><polyline points={d} fill="none" stroke={pts[pts.length - 1] >= 0 ? GREEN : RED} strokeWidth="1.6" strokeLinejoin="round" /></svg>;
 };
 
-export default function TimeBasket({ f, legs, days, dtes, buildText, user, isSubscribed, userCredits, basket, folders, initialRows, onDirty, onSave, onSaveNew, onRename, onRemove, addRef }) {
+export default function TimeBasket({ f, legs, days, dtes, buildText, user, isSubscribed, userCredits, basket, folders, initialRows, onDirty, onSave, onSaveNew, onRename, onRemove, addRef, onAdd }) { // TBUI_V2
   const [g, setG] = useState({ from: '13:15', to: '13:59', every: 2, hold: 31, sl: '', tp: '', idx: 'same' });
   const [rows, setRows] = useState(initialRows || []);
   const base = useRef(initialRows || []);
@@ -155,10 +154,10 @@ export default function TimeBasket({ f, legs, days, dtes, buildText, user, isSub
     } catch (e) { setMsg(e.message); }
   };
 
-  const addOne = () => { // TBUI_V1: add one strategy from the Add Strategy form
+  const addOne = (name) => { // TBUI_V1: add one strategy from the Add Strategy form
     try {
       if (rows.length + 1 > MAX) throw new Error('Workspace is full. Maximum is ' + MAX + ' strategies.');
-      const r = { no: seq.current + 1, asset: f.asset, entry: f.entry, exit: f.exit, sl: '', tp: '', lots: f.lots, osl: f.osl, otp: f.otp, legs: legs.map((l) => ({ ...l })), res: null, before: null, why: '' };
+      const r = { no: seq.current + 1, name: String(name || '').trim(), asset: f.asset, entry: f.entry, exit: f.exit, sl: '', tp: '', lots: f.lots, osl: f.osl, otp: f.otp, legs: legs.map((l) => ({ ...l })), res: null, before: null, why: '' };
       raw(r);
       seq.current += 1;
       setRows((p) => p.concat([r]));
@@ -416,7 +415,7 @@ export default function TimeBasket({ f, legs, days, dtes, buildText, user, isSub
   const csv = () => {
     const cell = (v) => '"' + String(v === null || v === undefined ? '' : v).replace(/"/g, '""') + '"';
     const keys = ['trades', 'pnl', 'afterCharges', 'tradeWin', 'dayWin', 'maxDD', 'expDay', 'expRatio', 'rmdd', 'pf'];
-    const head = ['No', 'Index', 'From', 'To', 'Entry', 'Exit', 'Lots', 'SL', 'Target', 'Trades', 'P&L', 'After charges', 'Trade win %', 'Day win %', 'Max DD', 'Expect/day', 'Exp. ratio', 'R/MDD', 'PF (days)', 'Error', 'Strategy'];
+    const head = ['No', 'Index', 'From', 'To', 'Entry', 'Exit', 'Lots', 'Trades', 'P&L', 'After charges', 'Trade win %', 'Day win %', 'Max DD', 'Expect/day', 'Exp. ratio', 'R/MDD', 'PF (days)', 'Error', 'Strategy'];
     const lines = [head.map(cell).join(',')].concat(shown.map((r) => [r.no, r.asset, f.from, f.to, r.entry, r.exit, r.lots, r.sl || 'Leg', r.tp || 'Leg'].concat(keys.map((k) => (r.res ? r.res[k] : '')), [r.why, textOf(r)]).map(cell).join(',')));
     const a = document.createElement('a');
     a.href = URL.createObjectURL(new Blob(['\uFEFF' + lines.join('\n')], { type: 'text/csv;charset=utf-8' }));
@@ -494,18 +493,6 @@ export default function TimeBasket({ f, legs, days, dtes, buildText, user, isSub
               <button type="button" className={btn + ' !text-red-600'} disabled={!ran.length || !!busy} onClick={clearRes}>Clear results</button>
             </div>
             <CombinedMatrix rows={combined} />
-            <div className="my-3 grid grid-cols-2 gap-2 md:grid-cols-5">
-              <Stat label="Strategies" value={rows.length} sub={ran.length + ' run'} />
-              <Stat label="Done with trades" value={traded.length} />
-              <Stat label="No trades" value={ran.length - traded.length} />
-              <Stat label="Failed" value={failed} color={failed ? RED : undefined} />
-              <Stat label="Selected" value={chosen.length} sub={busy || 'ready'} />
-              <Stat label="Profitable" value={traded.length ? wins + ' (' + Math.round((100 * wins) / traded.length) + '%)' : '-'} color={GREEN} />
-              <Stat label="Losing" value={traded.length ? traded.length - wins : '-'} color={traded.length - wins ? RED : undefined} />
-              <Stat label="Total P&L" value={traded.length ? fmt(Math.round(total)) : '-'} color={total >= 0 ? GREEN : RED} />
-              <Stat label="Best" value={top ? '#' + top.no + '  ' + fmt(top.res.pnl) : '-'} sub={top ? top.entry + '-' + top.exit : ''} color={GREEN} />
-              <Stat label="Worst" value={worst ? '#' + worst.no + '  ' + fmt(worst.res.pnl) : '-'} sub={worst ? worst.entry + '-' + worst.exit : ''} color={RED} />
-            </div>
             <div className="mb-3 overflow-auto rounded-lg border border-slate-200">
               <div className="bg-slate-50 px-3 py-2 text-[12px] font-semibold text-slate-700">Index-wise summary (click a row to filter the table)</div>
               <table className="w-full text-left text-[11px]">
@@ -519,22 +506,7 @@ export default function TimeBasket({ f, legs, days, dtes, buildText, user, isSub
                 </tbody>
               </table>
             </div>
-            <div className="mb-2 flex flex-wrap items-center gap-2 text-[12px]">
-              <input className={box + ' !w-64'} placeholder="Search # or strategy text" value={q} onChange={(e) => { setQ(e.target.value); setPage(0); }} />
-              <span className="text-slate-500">{shown.length} shown</span>
-              <span className="ml-2 text-[11px] font-semibold text-slate-500">SELECT</span>
-              <button type="button" className={btn} onClick={() => pick4('all')}>All shown</button>
-              <button type="button" className={btn} onClick={() => pick4('profit')}>Profitable</button>
-              <button type="button" className={btn} onClick={() => pick4('loss')}>Losing</button>
-              <button type="button" className={btn} onClick={() => pick4('top', 10)}>Top 10 P&L</button>
-              <button type="button" className={btn} onClick={() => pick4('top', 50)}>Top 50 P&L</button>
-            </div>
             <div className="mb-2 flex flex-wrap items-center gap-2">
-              <button type="button" className={btn} disabled={!!busy} onClick={() => run(chosen)}>Run selected ({chosen.length})</button>
-              <button type="button" className="rounded-md bg-emerald-600 px-4 py-1.5 text-[12px] font-semibold text-white disabled:opacity-50" disabled={!!busy} onClick={() => run(rows)}>Run all {rows.length} ({isSubscribed ? 'Free' : '1 Credit'})</button>
-              <select className={box + ' !w-auto'} value={sort} onChange={(e) => { setSort(e.target.value); setPage(0); }}><option value="no">Sort: list order</option><option value="pnl">Sort: Net P&L</option><option value="rmdd">Sort: R/MDD</option><option value="maxDD">Sort: smallest drawdown</option><option value="dayWin">Sort: Day win %</option><option value="afterCharges">Sort: After charges</option><option value="tradeWin">Sort: Trade win %</option><option value="expDay">Sort: Expect/day</option><option value="pf">Sort: PF (days)</option></select>
-              <select className={box + ' !w-auto'} value={flt} onChange={(e) => { setFlt(e.target.value); setPage(0); }}><option value="all">Show: all</option><option value="profit">Show: profitable</option><option value="loss">Show: losing</option><option value="unrun">Show: not run</option></select>
-              <span className="flex items-center gap-1 text-[12px] text-slate-600">Range <input className={mini + ' !w-14'} value={rng.a} onChange={(e) => setRng({ ...rng, a: e.target.value })} /> to <input className={mini + ' !w-14'} placeholder="end" value={rng.b} onChange={(e) => setRng({ ...rng, b: e.target.value })} /><button type="button" className={btn} onClick={pickRange}>Select</button></span>
               <label className="flex items-center gap-1 text-[12px] text-slate-600"><input type="checkbox" checked={editRows} onChange={(e) => setEditRows(e.target.checked)} />Edit rows</label>
               <span className="text-[12px] text-slate-600">{busy}</span>
               {prog ? (
@@ -545,41 +517,30 @@ export default function TimeBasket({ f, legs, days, dtes, buildText, user, isSub
                 </span>
               ) : null}
             </div>
-            {chosen.length ? (
+            {rows.length ? (
               <div className="mb-2 flex flex-wrap items-center gap-2 rounded-lg border border-indigo-200 bg-indigo-50 p-2 text-[12px]">
                 <b>{chosen.length} selected</b>
-                {bi('sl', 'SL')}<button type="button" className={btn} onClick={() => applySel((r) => touch(r, { sl: bulk.sl }))}>Set SL</button>
-                {bi('tp', 'Target')}<button type="button" className={btn} onClick={() => applySel((r) => touch(r, { tp: bulk.tp }))}>Set Target</button>
-                {bi('lots', 'Lots')}<button type="button" className={btn} onClick={() => { if (Number(bulk.lots) > 0) applySel((r) => touch(r, { lots: Number(bulk.lots) })); }}>Set lots</button>
-                <input className={box + ' !w-24'} type="number" placeholder="+/- min" value={bulk.shift} onChange={(e) => setBulk({ ...bulk, shift: e.target.value })} /><button type="button" className={btn} onClick={shift}>Shift time</button>
-                <button type="button" className={btn} onClick={copyOther}>Copy to {chosen[0].asset === 'Nifty' ? 'Sensex' : 'Nifty'}</button>
-                <button type="button" className={btn + ' !text-red-600'} onClick={() => { removeRows(chosen.map((r) => r.no)); setSel({}); }}>Delete</button>
-                <button type="button" className={btn} onClick={() => setSel({})}>Clear</button>
-                <span className="text-slate-300">|</span>
-                <button type="button" className={btn} disabled={!!busy || !!pfBusy} onClick={openPf}>Open as Portfolio</button>
+                <button type="button" className={btn} disabled={!!busy || !!pfBusy || !chosen.length} onClick={openPf}>Open as Portfolio</button>
                 <select className={box + ' !w-auto'} value={pfF.pick} onChange={(e) => setPfF({ ...pfF, pick: e.target.value })}><option value="">Portfolio: Unfiled</option>{pfF.list.map((x) => <option key={x.id} value={x.id}>{'Portfolio: ' + x.name}</option>)}</select>
-                <button type="button" className={btn} disabled={!!busy || !!pfBusy} onClick={savePf}>{pfBusy || 'Save to Portfolio'}</button>
+                <button type="button" className={btn} disabled={!!busy || !!pfBusy || !chosen.length} onClick={savePf}>{pfBusy || 'Save to Portfolio'}</button>
                 {pfNote ? <span className="font-semibold text-emerald-700">{pfNote}</span> : null}
               </div>
             ) : null}
-            <TimeMatrix rows={rows} onOpen={openRow} onPick={(nos) => { const n = {}; nos.forEach((no) => { n[no] = true; }); setSel(n); }} />
             <div className="max-h-[560px] overflow-auto">
               <table className="w-full text-[12px]">
-                <thead className="sticky top-0 z-10 bg-slate-100 text-[11px] uppercase tracking-wide text-slate-500"><tr><th className="px-2 py-2"><input type="checkbox" checked={allOn} onChange={toggleAll} /></th>{['#', 'Index', 'Time', 'Lots', 'SL', 'Target', 'Trades', 'Net P&L', 'After charges', 'Trade win %', 'Day win %', 'Max DD', 'Expect/day', 'Exp. ratio', 'R/MDD', 'PF (days)', 'Trend', ''].map(th)}</tr></thead>
+                <thead className="sticky top-0 z-10 bg-slate-100 text-[11px] uppercase tracking-wide text-slate-500"><tr><th className="px-2 py-2"><input type="checkbox" checked={allOn} onChange={toggleAll} /></th>{['#', 'Name', 'Index', 'Time', 'Lots', 'SL', 'Target', 'Trades', 'Net P&L', 'After charges', 'Trade win %', 'Day win %', 'Max DD', 'Expect/day', 'Exp. ratio', 'R/MDD', 'PF (days)', 'Trend', ''].map(th)}</tr></thead>
                 <tbody>{visible.map((r) => (
                   <tr key={r.no} onClick={() => openRow(r)} className={'h-11 border-b border-slate-100 text-right ' + (r.res ? 'cursor-pointer hover:bg-sky-50 ' : '') + (sel[r.no] ? 'bg-sky-100/60' : '')}>
                     <td className="px-2" onClick={stop}><input type="checkbox" checked={!!sel[r.no]} onChange={() => setSel({ ...sel, [r.no]: !sel[r.no] })} /></td>
-                    <td className="px-2"><span className="rounded bg-slate-100 px-1.5 py-0.5 text-[11px] font-bold text-slate-600">#{r.no}</span></td><td className="px-2"><span className={'rounded px-1.5 py-0.5 text-[11px] font-semibold ' + (r.asset === 'Nifty' ? 'bg-indigo-50 text-indigo-700' : 'bg-amber-50 text-amber-700')}>{r.asset}</span></td>
+                    <td className="px-2"><span className="rounded bg-slate-100 px-1.5 py-0.5 text-[11px] font-bold text-slate-600">#{r.no}</span></td><td className="whitespace-nowrap px-2 text-left font-semibold">{r.name || 'Strategy ' + r.no}</td><td className="px-2"><span className={'rounded px-1.5 py-0.5 text-[11px] font-semibold ' + (r.asset === 'Nifty' ? 'bg-indigo-50 text-indigo-700' : 'bg-amber-50 text-amber-700')}>{r.asset}</span></td>
                     {editRows ? (
                       <td className="px-1" onClick={stop}><div className="flex gap-1"><input type="time" className={mini} value={r.entry} onChange={(e) => e.target.value && upd(r.no, { entry: e.target.value })} /><input type="time" className={mini} value={r.exit} onChange={(e) => e.target.value && upd(r.no, { exit: e.target.value })} /></div></td>
                     ) : <td className="whitespace-nowrap px-2">{r.entry} - {r.exit}</td>}
                     {editRows ? (
                       <>
                         <td className="w-14 px-1" onClick={stop}><input type="number" min="1" className={mini} value={r.lots} onChange={(e) => Number(e.target.value) > 0 && upd(r.no, { lots: Number(e.target.value) })} /></td>
-                        <td className="w-16 px-1" onClick={stop}><input type="number" min="0" className={mini} placeholder="Leg" value={r.sl} onChange={(e) => upd(r.no, { sl: e.target.value })} /></td>
-                        <td className="w-16 px-1" onClick={stop}><input type="number" min="0" className={mini} placeholder="Leg" value={r.tp} onChange={(e) => upd(r.no, { tp: e.target.value })} /></td>
                       </>
-                    ) : <><td className="px-2">{r.lots}</td><td className="px-2">{r.sl || 'Leg'}</td><td className="px-2">{r.tp || 'Leg'}</td></>}
+                    ) : <><td className="px-2">{r.lots}</td></>}
                     {r.why ? <td colSpan="11" className="px-2 text-left text-amber-700">{r.why}</td> : <>{num(r, 'trades')}{num(r, 'pnl', true)}{num(r, 'afterCharges', true)}{num(r, 'tradeWin')}{num(r, 'dayWin')}{num(r, 'maxDD')}{num(r, 'expDay', true)}{num(r, 'expRatio')}{num(r, 'rmdd')}{num(r, 'pf')}<td className="px-2"><Spark m={r.res && r.res.monthly} /></td></>}
                     <td className="whitespace-nowrap px-2" onClick={stop}>
                       <button type="button" className="rounded-md bg-emerald-600 px-2.5 py-1 text-[12px] font-semibold text-white disabled:opacity-50" disabled={!!busy} onClick={() => run([r])}>&#9654; Run</button>{' '}
@@ -599,7 +560,7 @@ export default function TimeBasket({ f, legs, days, dtes, buildText, user, isSub
             </div>
             {/* TIMEBASKET_V7C bottom action bar */}
             <div className="sticky bottom-2 z-10 mt-3 flex flex-wrap items-center gap-2 rounded-xl border border-slate-200 bg-white/95 p-3 shadow-lg">
-              <button type="button" className={btn} onClick={() => { setBuild(true); window.scrollTo({ top: 0, behavior: 'smooth' }); }}>+ Add Strategy</button>
+              <button type="button" className={btn} onClick={() => onAdd && onAdd()}>+ Add Strategy</button>
               {basket ? (
                 <>
                   <button type="button" className={btn} onClick={() => { const nm = window.prompt('Rename basket', basket.name); if (nm && nm.trim() && onRename) onRename(basket.id, nm.trim().slice(0, 40)); }}>Rename Basket</button>

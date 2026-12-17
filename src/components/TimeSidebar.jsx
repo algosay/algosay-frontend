@@ -1,8 +1,8 @@
 /* TIMEBASKET_V3 - StockMock style BASKETS sidebar: folders > baskets, search, drag and drop, rename, move, delete. */
 import React, { useState } from 'react';
 
-const BG = '#4F46E5';
-const HEAD = '#6366F1';
+const BG = '#131A3A'; // TBUI_V2
+const HEAD = '#26306B';
 const INK = '#1E1B4B';
 const Ico = ({ d, size = 15 }) => <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d={d} /></svg>;
 const FOLDER = 'M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z';
@@ -126,7 +126,7 @@ export default function TimeSidebar({ folders, baskets, activeId, error, onOpen,
             <div key={g.id} onDragOver={(e) => { e.preventDefault(); if (over !== g.id) setOver(g.id); }} onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) setOver(''); }} onDrop={(e) => drop(e, g)} style={over === g.id ? { background: 'rgba(255,255,255,0.28)' } : undefined}>
               <div className="flex cursor-pointer items-center gap-2 px-3 py-2 hover:bg-white/15" onClick={() => { setOpen({ ...open, [g.id]: !open[g.id] }); setInto(g.real ? g.id : ''); }}>
                 <span className="text-white"><Ico d={FOLDER} size={17} /></span>
-                <span className="flex-1 truncate text-[12px] font-bold uppercase" style={{ color: INK }}>{g.name} <span className="font-semibold">({g.all.length})</span></span>
+                <span className="flex-1 truncate text-[12px] font-bold uppercase" style={{ color: '#fff' }}>{g.name} <span className="font-semibold">({g.all.length})</span></span>
                 {g.real ? dots(fk) : null}
                 <span className="text-white" style={{ transform: isOpen ? 'rotate(90deg)' : 'none' }}><Ico d={CHEV} size={14} /></span>
               </div>
