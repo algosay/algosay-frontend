@@ -4,6 +4,7 @@ import { createPortal } from 'react-dom';
 import { API } from './bulkPipeline';
 import { deductUserCredit } from '../firebase';
 import { analyze, ReportBody } from './PortfolioView';
+import EditModal from './TimeEditModal'; // TIMEBASKET_V4
 
 const MAX = 1000;
 const CHUNK = 50;
@@ -85,6 +86,7 @@ export default function TimeBasket({ f, legs, days, dtes, buildText, user, isSub
   const [bulk, setBulk] = useState({ sl: '', tp: '', lots: '', shift: '' });
   const [lim, setLim] = useState(200);
   const [rep, setRep] = useState(null);
+  const [ed, setEd] = useState(null);
   const seq = useRef((initialRows || []).reduce((m, r) => Math.max(m, r.no), 0));
   const tok = useRef(0);
   const cache = useRef(new Map());
@@ -191,6 +193,30 @@ export default function TimeBasket({ f, legs, days, dtes, buildText, user, isSub
     setSaving(true); setMsg(''); setNote('');
     try { await onSaveNew(sv.name, sv.folder, rows); } catch (e) { setMsg('Save failed: ' + (e.message || e)); }
     setSaving(false);
+  };
+  // TIMEBASKET_V4 - update strategy: re-test one strategy, then replace the row or save a copy
+  const retest = async (d) => {
+    if (!f.from || !f.to) throw new Error('Select From and To date in Period and filters.');
+    if (!isSubscribed && userCredits <= 0) throw new Error('Insufficient credits. Please recharge first.');
+    const text = raw(d);
+    const out = await job({ prompts: [{ no: d.no, raw: text }], fromDate: f.from, toDate: f.to, dateMode: 'prompt', slippage: Number(f.slip) || 0, weekdays: days, dtes }, () => {});
+    const x = out[0];
+    if (!x || x.status !== 'done') throw new Error((x && x.reason) || 'Could not run this strategy.');
+    if (!isSubscribed && !(await deductUserCredit(user.uid))) throw new Error('Could not deduct the credit.');
+    return x.res;
+  };
+  const pick = (d) => ({ asset: d.asset, entry: d.entry, exit: d.exit, lots: d.lots, osl: d.osl, otp: d.otp, sl: d.sl, tp: d.tp, legs: d.legs });
+  const editReplace = (no, d, res) => {
+    raw(d);
+    setRows((p) => p.map((r) => (r.no === no ? { ...r, ...pick(d), res: res || null, before: r.res || r.before, why: '' } : r)));
+    setEd(null);
+  };
+  const editCopy = (d, res) => {
+    raw(d);
+    if (rows.length >= MAX) throw new Error('Maximum ' + MAX + ' strategies.');
+    seq.current += 1; const n = seq.current;
+    setRows((p) => p.concat([{ ...pick(d), no: n, res: res || null, before: null, why: '' }]));
+    setEd(null);
   };
   const dup = (r) => {
     if (rows.length >= MAX) { setMsg('Maximum ' + MAX + ' strategies.'); return; }
@@ -329,6 +355,7 @@ export default function TimeBasket({ f, legs, days, dtes, buildText, user, isSub
                     <td className="whitespace-nowrap px-2" onClick={stop}>
                       <button type="button" className={btn} disabled={!!busy} onClick={() => run([r])}>Run</button>{' '}
                       <button type="button" className={btn} disabled={!r.res} onClick={() => openRow(r)}>Open</button>{' '}
+                      <button type="button" className={btn} title="Update strategy" disabled={!!busy} onClick={() => setEd(r)}>&#9998;</button>{' '}
                       <button type="button" className={btn} onClick={() => dup(r)}>Copy</button>{' '}
                       <button type="button" className={btn + ' !text-red-600'} onClick={() => setRows((p) => p.filter((x) => x.no !== r.no))}>X</button>
                     </td>
@@ -341,6 +368,8 @@ export default function TimeBasket({ f, legs, days, dtes, buildText, user, isSub
         )}
         {msg ? <div role="alert" className="mt-2 text-[12px] font-semibold text-red-700">{msg}</div> : null}
       </Step>
+
+      {ed ? <EditModal key={ed.no} row={ed} isSubscribed={isSubscribed} onClose={() => setEd(null)} onTest={retest} onReplace={editReplace} onCopy={editCopy} /> : null}
 
       {rep ? createPortal(
         <div style={{ position: 'fixed', inset: 0, zIndex: 10000, background: '#EEF1F6', display: 'flex', flexDirection: 'column' }}>
