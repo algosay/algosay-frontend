@@ -6,6 +6,7 @@ import { deductUserCredit } from '../firebase';
 import { analyze, ReportBody } from './PortfolioView';
 import EditModal from './TimeEditModal'; // TIMEBASKET_V4
 import TimeMatrix from './TimeMatrix'; // TIMEBASKET_V5
+import { savePfRun, pfFolders, pfCount } from './tbPortfolio'; // TIMEBASKET_V6
 
 const MAX = 1000;
 const CHUNK = 50;
@@ -88,6 +89,10 @@ export default function TimeBasket({ f, legs, days, dtes, buildText, user, isSub
   const [lim, setLim] = useState(200);
   const [rep, setRep] = useState(null);
   const [ed, setEd] = useState(null);
+  const [pfBusy, setPfBusy] = useState('');
+  const [pfNote, setPfNote] = useState('');
+  const [pfF, setPfF] = useState({ list: [], pick: '', loaded: false });
+  const runCache = useRef(new Map());
   const seq = useRef((initialRows || []).reduce((m, r) => Math.max(m, r.no), 0));
   const tok = useRef(0);
   const cache = useRef(new Map());
@@ -180,7 +185,7 @@ export default function TimeBasket({ f, legs, days, dtes, buildText, user, isSub
   const visible = shown.slice(0, lim);
   const nav = shown.filter((r) => r.res);
   const pos = rep ? nav.findIndex((r) => r.no === rep.no) : -1;
-  const go = (d) => { const t = nav[pos + d]; if (t) openRep(t); };
+  const go = (d) => { if (pos < 0) return; const t = nav[pos + d]; if (t) openRep(t); };
   goRef.current = go;
   const dirty = rows !== base.current;
   useEffect(() => { if (onDirty) onDirty(rows !== base.current); });
@@ -219,6 +224,75 @@ export default function TimeBasket({ f, legs, days, dtes, buildText, user, isSub
     setRows((p) => p.concat([{ ...pick(d), no: n, res: res || null, before: null, why: '' }]));
     setEd(null);
   };
+  // TIMEBASKET_V6 - open selected strategies as one combined Portfolio, or save them into the Portfolio
+  const PF_MAX = 50;
+  const PALETTE = ['#1d4ed8', '#059669', '#d97706', '#7c3aed', '#dc2626', '#0891b2', '#be185d', '#4d7c0f', '#9333ea', '#ea580c', '#0f766e', '#475569'];
+  const pfName = (r) => ((basket ? basket.name + ' ' : '') + '#' + r.no + ' ' + r.asset + ' ' + r.entry + '-' + r.exit + (r.sl ? ' SL' + r.sl : '') + (r.tp ? ' TP' + r.tp : '')).slice(0, 80);
+  const pfSig = (r) => r.no + '|' + raw(r) + '|' + [f.from, f.to, f.slip, days.join(), dtes.join()].join('|');
+  // rebuilds the full trade data (free, no credit); kept in memory so Open and Save do not rebuild twice
+  const pfRuns = async (items, onStep) => {
+    const sigs = items.map((r) => pfSig(r));
+    const need = [];
+    items.forEach((r, i) => { if (!runCache.current.has(sigs[i])) need.push({ r, sig: sigs[i] }); });
+    for (let i = 0; i < need.length; i += 20) {
+      const part = need.slice(i, i + 20);
+      onStep(i, need.length);
+      const out = await job({ prompts: part.map((x) => ({ no: x.r.no, raw: raw(x.r) })), fromDate: f.from, toDate: f.to, dateMode: 'prompt', slippage: Number(f.slip) || 0, weekdays: days, dtes, portfolio: true, rebuildOnly: true }, () => {});
+      const by = {}; out.forEach((x) => { by[x.no] = x; });
+      part.forEach((x) => { const o = by[x.r.no]; if (o && o.run) runCache.current.set(x.sig, o.run); });
+    }
+    const got = items.map((r, i) => ({ r, run: runCache.current.get(sigs[i]) })).filter((x) => x.run);
+    while (runCache.current.size > 60) runCache.current.delete(runCache.current.keys().next().value);
+    return got;
+  };
+  const pfItems = () => {
+    const items = chosen.filter((r) => r.res);
+    if (!items.length) { setMsg('Select strategies that have been run first.'); return null; }
+    if (items.length > PF_MAX) { setMsg('Select at most ' + PF_MAX + ' strategies at a time (you selected ' + items.length + ').'); return null; }
+    if (!f.from || !f.to) { setMsg('Select From and To date in Period and filters.'); return null; }
+    setMsg(''); setPfNote('');
+    return items;
+  };
+  const openPf = async () => {
+    const items = pfItems();
+    if (!items) return;
+    const my = tok.current + 1; tok.current = my;
+    const title = 'Portfolio: ' + items.length + ' strategies' + (basket ? ' (' + basket.name + ')' : '');
+    setRep({ no: -1, title, loading: true });
+    try {
+      const got = await pfRuns(items, () => {});
+      if (!got.length) throw new Error('No trades for these strategies.');
+      const strats = got.map((x, i) => ({ name: pfName(x.r), color: PALETTE[i % PALETTE.length], margin: x.run.summary.margin, trades: x.run.payload.trades || [], mtm: x.run.payload.mtm || {} }));
+      const A = analyze(strats, false, 0);
+      const skip = items.length - got.length;
+      if (tok.current === my) setRep({ no: -1, title: skip ? title + ' - ' + skip + ' had no trades' : title, A });
+    } catch (e) { if (tok.current === my) setRep({ no: -1, title, err: String(e.message || e) }); }
+  };
+  const savePf = async () => {
+    const items = pfItems();
+    if (!items) return;
+    if (!user || !user.uid) { setMsg('Please log in.'); return; }
+    setPfBusy('Preparing...');
+    try {
+      const have = await pfCount(user.uid);
+      if (have + items.length > 2000) throw new Error('Your Portfolio holds up to 2000 strategies. You have ' + have + '.');
+      const got = await pfRuns(items, (i, n) => setPfBusy('Building ' + i + ' of ' + n + '...'));
+      let ok = 0;
+      for (let i = 0; i < got.length; i += 1) {
+        setPfBusy('Saving ' + (i + 1) + ' of ' + got.length + '...');
+        await savePfRun(user.uid, got[i].run, pfName(got[i].r), pfF.pick, raw(got[i].r));
+        ok += 1;
+      }
+      const skip = items.length - got.length;
+      setPfNote('Saved ' + ok + ' to Portfolio' + (skip ? ', ' + skip + ' had no trades' : '') + '. Open the Portfolio tab to see them.');
+    } catch (e) { setMsg('Portfolio save failed: ' + (e.message || e)); }
+    setPfBusy('');
+  };
+  useEffect(() => {
+    if (!chosen.length || pfF.loaded || !user || !user.uid) return;
+    setPfF((p) => ({ ...p, loaded: true }));
+    pfFolders(user.uid).then((list) => setPfF((p) => ({ ...p, list }))).catch(() => {});
+  }, [chosen.length]); // eslint-disable-line
   const dup = (r) => {
     if (rows.length >= MAX) { setMsg('Maximum ' + MAX + ' strategies.'); return; }
     seq.current += 1; const n = seq.current;
@@ -333,6 +407,11 @@ export default function TimeBasket({ f, legs, days, dtes, buildText, user, isSub
                 <button type="button" className={btn} onClick={copyOther}>Copy to {chosen[0].asset === 'Nifty' ? 'Sensex' : 'Nifty'}</button>
                 <button type="button" className={btn + ' !text-red-600'} onClick={() => { setRows((p) => p.filter((r) => !sel[r.no])); setSel({}); }}>Delete</button>
                 <button type="button" className={btn} onClick={() => setSel({})}>Clear</button>
+                <span className="text-slate-300">|</span>
+                <button type="button" className={btn} disabled={!!busy || !!pfBusy} onClick={openPf}>Open as Portfolio</button>
+                <select className={box + ' !w-auto'} value={pfF.pick} onChange={(e) => setPfF({ ...pfF, pick: e.target.value })}><option value="">Portfolio: Unfiled</option>{pfF.list.map((x) => <option key={x.id} value={x.id}>{'Portfolio: ' + x.name}</option>)}</select>
+                <button type="button" className={btn} disabled={!!busy || !!pfBusy} onClick={savePf}>{pfBusy || 'Save to Portfolio'}</button>
+                {pfNote ? <span className="font-semibold text-emerald-700">{pfNote}</span> : null}
               </div>
             ) : null}
             <TimeMatrix rows={rows} onOpen={openRow} onPick={(nos) => { const n = {}; nos.forEach((no) => { n[no] = true; }); setSel(n); }} />
