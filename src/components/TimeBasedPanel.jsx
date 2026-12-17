@@ -1,8 +1,10 @@
-/* TIMEBASED_TAB_V1 - dropdown builder. Writes the exact Fast lane text, no AI call. */
-import React, { useState } from 'react';
+/* TIMEBASKET_V3 - Time Based: sidebar (folders, baskets) + Single Strategy | Basket tabs. Writes the exact Fast lane text, no AI call. */
+import React, { useState, useEffect, useRef } from 'react';
 import { API } from './bulkPipeline';
 import { deductUserCredit } from '../firebase';
-import TimeBasket from './TimeBasket'; // TIMEBASKET_V1
+import TimeBasket from './TimeBasket';
+import TimeSidebar from './TimeSidebar';
+import * as store from './tbStore';
 
 const STEP = { Nifty: 50, Sensex: 100 };
 const pad = (n) => String(n).padStart(2, '0');
@@ -73,8 +75,17 @@ const post = async (path, body) => {
   if (!r.ok) throw new Error('Server error ' + r.status);
   return r.json();
 };
+const card = 'rounded-xl border border-slate-200 bg-white p-4';
+const head = (n, t, h) => (
+  <div className="mb-3 flex flex-wrap items-center gap-2">
+    <span className="flex h-6 w-6 items-center justify-center rounded-full bg-slate-900 text-[12px] font-bold text-white">{n}</span>
+    <b className="text-[14px]">{t}</b><span className="text-[11px] text-slate-500">{h}</span>
+  </div>
+);
+const show = (v, s = '') => (v === null || v === undefined ? '-' : Number(v).toLocaleString('en-IN') + s);
 
 export default function TimeBasedPanel({ user, isSubscribed, userCredits }) {
+  const uid = user && user.uid;
   const [f, setF] = useState({ asset: 'Nifty', lots: 1, entry: '09:20', exit: '15:15', from: '', to: '', osl: '', otp: '', slip: 0 });
   const [legs, setLegs] = useState([{ ...NEW_LEG }]);
   const [days, setDays] = useState([]);
@@ -82,6 +93,15 @@ export default function TimeBasedPanel({ user, isSubscribed, userCredits }) {
   const [busy, setBusy] = useState('');
   const [err, setErr] = useState('');
   const [res, setRes] = useState(null);
+  const [tab, setTab] = useState('single');
+  const [idx, setIdx] = useState({ folders: [], baskets: [] });
+  const [openId, setOpenId] = useState('');
+  const [bk, setBk] = useState({ key: 'scratch', rows: [] });
+  const [sbMsg, setSbMsg] = useState('');
+  const [sv, setSv] = useState({ folder: '', basket: '', name: '' });
+  const [svMsg, setSvMsg] = useState('');
+  const [svBusy, setSvBusy] = useState(false);
+  const dirty = useRef(false);
 
   const inp = (k, props) => <input className={box} value={f[k]} onChange={(e) => setF({ ...f, [k]: e.target.value })} {...props} />;
   const sel = (k, list, num) => <select className={box} value={f[k]} onChange={(e) => setF({ ...f, [k]: num ? Number(e.target.value) : e.target.value })}>{opts(list)}</select>;
@@ -94,8 +114,53 @@ export default function TimeBasedPanel({ user, isSubscribed, userCredits }) {
         className={'rounded-full border px-2 py-0.5 text-[11px] ' + (val.includes(x) ? 'border-indigo-400 bg-indigo-50 text-indigo-700' : 'border-slate-300 bg-white text-slate-600')}>{x}</button>)}
     </div>);
 
+  /* ---------- baskets (Firestore) ---------- */
+  const refresh = async () => {
+    if (!uid) return;
+    try { setIdx(await store.loadIndex(uid)); setSbMsg(''); } catch (e) { setSbMsg('Could not load baskets: ' + (e.message || e)); }
+  };
+  useEffect(() => { refresh(); /* eslint-disable-next-line */ }, [uid]);
+  const ctx = () => ({ from: f.from, to: f.to, slip: f.slip, days, dtes });
+  const guard = (fn) => async (...a) => { try { await fn(...a); } catch (e) { setSbMsg(String(e.message || e)); } };
+
+  const openBasket = async (id, force) => {
+    if (!force && dirty.current && !window.confirm('The open basket has unsaved changes. Open another basket and lose them?')) return;
+    setSbMsg('Opening...');
+    const d = await store.loadBasket(uid, id);
+    if (d.ctx) {
+      setF((p) => ({ ...p, from: d.ctx.from || p.from, to: d.ctx.to || p.to, slip: d.ctx.slip === undefined ? p.slip : d.ctx.slip }));
+      setDays(d.ctx.days || []); setDtes(d.ctx.dtes || []);
+    }
+    dirty.current = false;
+    setBk({ key: id + ':' + Date.now(), rows: d.rows });
+    setOpenId(id); setTab('basket'); setSbMsg('');
+  };
+  const saveOpen = async (rows) => { await store.saveBasket(uid, openId, rows, ctx()); await refresh(); };
+  const saveNew = async (name, folder, rows) => {
+    const nm = String(name || '').trim().slice(0, 40);
+    if (!nm) throw new Error('Type a basket name.');
+    const b = await store.createBasket(uid, nm, folder);
+    await store.saveBasket(uid, b.id, rows, ctx());
+    await refresh();
+    dirty.current = false;
+    setOpenId(b.id); setBk({ key: b.id + ':' + Date.now(), rows });
+  };
+  const sbOpen = guard((id) => openBasket(id, false));
+  const sbCreateFolder = guard(async (nm) => { await store.createFolder(uid, nm); await refresh(); });
+  const sbCreateBasket = guard(async (nm, folder) => { const b = await store.createBasket(uid, nm, folder); await refresh(); await openBasket(b.id, false); });
+  const sbRenameFolder = guard(async (id, nm) => { await store.renameFolder(uid, id, nm); await refresh(); });
+  const sbDeleteFolder = guard(async (id) => { await store.deleteFolder(uid, id, idx.baskets); await refresh(); });
+  const sbRenameBasket = guard(async (id, nm) => { await store.renameBasket(uid, id, nm); await refresh(); });
+  const sbMove = guard(async (id, folder) => { await store.moveBasket(uid, id, folder); await refresh(); });
+  const sbDeleteBasket = guard(async (id) => {
+    await store.deleteBasket(uid, id);
+    if (id === openId) { setOpenId(''); dirty.current = false; setBk({ key: 'scratch' + Date.now(), rows: [] }); }
+    await refresh();
+  });
+
+  /* ---------- single strategy run ---------- */
   const run = async () => {
-    setErr(''); setRes(null);
+    setErr(''); setRes(null); setSvMsg('');
     const t = buildText(f, legs);
     if (t.why) { setErr(t.why); return; }
     if (!isSubscribed && userCredits <= 0) { setErr('Insufficient credits. Please recharge first.'); return; }
@@ -123,28 +188,62 @@ export default function TimeBasedPanel({ user, isSubscribed, userCredits }) {
     setBusy('');
   };
 
-  const card = 'rounded-xl border border-slate-200 bg-white p-4';
-  const show = (v, s = '') => (v === null || v === undefined ? '-' : Number(v).toLocaleString('en-IN') + s);
-  return (
-    <div className="mt-4 space-y-3">
-      <div className={card + ' grid grid-cols-2 gap-3 md:grid-cols-5'}>
-        <F label="Index">{sel('asset', ['Nifty', 'Sensex'])}</F>
-        <F label="Lots (all legs)">{sel('lots', [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 15, 20, 25, 50], true)}</F>
-        <F label="Entry time">{sel('entry', TIMES)}</F>
-        <F label="Exit time">{sel('exit', TIMES)}</F>
-        <F label="Slippage %">{sel('slip', [0, 0.25, 0.5, 1, 2], true)}</F>
+  /* ---------- save the single strategy into a basket ---------- */
+  const saveSingle = async () => {
+    setSvMsg('');
+    const t = buildText(f, legs);
+    if (t.why) { setSvMsg(t.why); return; }
+    if (!uid) { setSvMsg('Please log in.'); return; }
+    setSvBusy(true);
+    try {
+      let id = sv.basket;
+      if (!id) {
+        const nm = sv.name.trim().slice(0, 40);
+        if (!nm) throw new Error('Pick a basket or type a new basket name.');
+        id = (await store.createBasket(uid, nm, sv.folder)).id;
+      }
+      if (id === openId && dirty.current && !window.confirm('The open basket has unsaved changes that will be lost when this strategy is added. Continue?')) { setSvBusy(false); return; }
+      const row = { no: 0, asset: f.asset, entry: f.entry, exit: f.exit, sl: '', tp: '', lots: f.lots, osl: f.osl, otp: f.otp, legs: legs.map((l) => ({ ...l })), res, before: null, why: '' };
+      const out = await store.appendRows(uid, id, [row], ctx());
+      await refresh();
+      if (id === openId) await openBasket(id, true);
+      setSv((p) => ({ ...p, basket: id, name: '' }));
+      setSvMsg('Saved. Basket now has ' + out.count + ' strateg' + (out.count === 1 ? 'y' : 'ies') + '.' + (out.cleared ? ' Its dates differ from the basket, so run it again from the Basket tab.' : ''));
+    } catch (e) { setSvMsg(String(e.message || e)); }
+    setSvBusy(false);
+  };
+
+  /* ---------- shared form pieces ---------- */
+  const indexBlock = (
+    <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
+      <F label="Index">{sel('asset', ['Nifty', 'Sensex'])}</F>
+      <F label="Lots (all legs)">{sel('lots', [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 15, 20, 25, 50], true)}</F>
+      <F label="Expiry / type"><div className={box + ' bg-slate-50'}>Weekly, Intraday, Sell</div></F>
+    </div>);
+  const periodBlock = (
+    <div className="space-y-3">
+      <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
         <F label="From">{inp('from', { type: 'date' })}</F>
         <F label="To">{inp('to', { type: 'date' })}</F>
-        <F label="Overall MTM Stop Loss (Rs)">{inp('osl', { type: 'number', min: 0, placeholder: 'Off' })}</F>
-        <F label="Overall MTM Target (Rs)">{inp('otp', { type: 'number', min: 0, placeholder: 'Off' })}</F>
+        <F label="Slippage %">{sel('slip', [0, 0.25, 0.5, 1, 2], true)}</F>
       </div>
-      <div className={card + ' flex flex-wrap gap-4'}>
+      <div className="flex flex-wrap gap-4">
         {chips(['Mon', 'Tue', 'Wed', 'Thu', 'Fri'], days, setDays, 'Weekday (none = all)')}
         {chips([0, 1, 2, 3, 4], dtes, setDtes, 'DTE (none = all)')}
       </div>
+    </div>);
+  const timeBlock = (
+    <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
+      <F label="Entry time">{sel('entry', TIMES)}</F>
+      <F label="Exit time">{sel('exit', TIMES)}</F>
+      <F label="Overall MTM Stop Loss (Rs)">{inp('osl', { type: 'number', min: 0, placeholder: 'Off' })}</F>
+      <F label="Overall MTM Target (Rs)">{inp('otp', { type: 'number', min: 0, placeholder: 'Off' })}</F>
+    </div>);
+  const legsBlock = (
+    <div className="space-y-3">
       {legs.map((l, i) => (
-        <div key={i} className={card}>
-          <div className="mb-2 flex items-center justify-between"><b className="text-[13px]">Leg {i + 1} (Sell)</b>
+        <div key={i} className="rounded-lg border border-slate-200 bg-slate-50 p-3">
+          <div className="mb-2 flex items-center justify-between"><b className="text-[13px]">L{i + 1} (Sell)</b>
             {legs.length > 1 ? <button type="button" className="text-[12px] font-semibold text-red-600" onClick={() => setLegs(legs.filter((_, j) => j !== i))}>Remove</button> : null}</div>
           <div className="grid grid-cols-2 gap-3 md:grid-cols-6">
             <F label="CE / PE">{lsel(i, 'ty', ['CE', 'PE'])}</F>
@@ -168,24 +267,68 @@ export default function TimeBasedPanel({ user, isSubscribed, userCredits }) {
           </details>
         </div>
       ))}
-      <div className="flex flex-wrap gap-2">
-        <button type="button" disabled={legs.length >= 50} onClick={() => setLegs([...legs, { ...NEW_LEG, ty: legs[legs.length - 1].ty === 'CE' ? 'PE' : 'CE' }])} className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-[12px] font-semibold">+ Add leg</button>
-        <button type="button" disabled={!!busy} onClick={run} className="rounded-lg bg-slate-900 px-5 py-2 text-[12px] font-semibold text-white disabled:opacity-50">{busy || (isSubscribed ? 'Run Fast lane backtest (Free)' : 'Run Fast lane backtest (1 Credit)')}</button>
-      </div>
-      {err ? <div role="alert" className="rounded-lg border border-red-300 bg-red-50 p-3 text-[13px] font-semibold text-red-700">{err}</div> : null}
-      <TimeBasket f={f} legs={legs} days={days} dtes={dtes} buildText={buildText} user={user} isSubscribed={isSubscribed} userCredits={userCredits} />
-      {res ? (
-        <div className={card}>
-          <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
-            {[['Net P&L (Rs)', show(res.pnl)], ['Trades', show(res.trades)], ['Trade win', show(res.tradeWin, '%')], ['Day win', show(res.dayWin, '%')],
-              ['Max drawdown', show(res.maxDD)], ['R / MDD', show(res.rmdd)], ['Profit factor', show(res.pf)], ['Worst day', show(res.worstDay)]].map(([k, v]) => (
-              <div key={k} className="rounded-lg bg-slate-50 p-3"><div className="text-[11px] text-slate-500">{k}</div><div className="text-[16px] font-bold">{v}</div></div>))}
+      <button type="button" disabled={legs.length >= 50} onClick={() => setLegs([...legs, { ...NEW_LEG, ty: legs[legs.length - 1].ty === 'CE' ? 'PE' : 'CE' }])} className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-[12px] font-semibold">+ Add leg</button>
+    </div>);
+
+  const svList = idx.baskets.filter((b) => (b.folder || '') === sv.folder || (!sv.folder && !idx.folders.some((x) => x.id === b.folder)));
+  const active = idx.baskets.find((b) => b.id === openId) || null;
+  const tabBtn = (k, label) => (
+    <button key={k} type="button" onClick={() => setTab(k)} className={'rounded-md px-5 py-1.5 text-[13px] font-semibold ' + (tab === k ? 'bg-slate-900 text-white' : 'text-slate-600')}>{label}</button>
+  );
+
+  return (
+    <div className="mt-4 flex flex-col gap-4 lg:flex-row lg:items-start">
+      <TimeSidebar folders={idx.folders} baskets={idx.baskets} activeId={openId} error={sbMsg}
+        onOpen={sbOpen} onCreateFolder={sbCreateFolder} onCreateBasket={sbCreateBasket} onRenameFolder={sbRenameFolder} onDeleteFolder={sbDeleteFolder}
+        onRenameBasket={sbRenameBasket} onMoveBasket={sbMove} onDeleteBasket={sbDeleteBasket} />
+      <div className="min-w-0 flex-1 space-y-3">
+        <div className="inline-flex rounded-lg border border-slate-300 bg-white p-1">
+          {tabBtn('single', 'Single Strategy')}
+          {tabBtn('basket', 'Basket' + (active ? ': ' + active.name : ''))}
+        </div>
+
+        <div className="space-y-3" style={{ display: tab === 'single' ? undefined : 'none' }}>
+          <div className={card}>{head('1', 'Setup', 'One index, weekly expiry, date period and day filter')}<div className="space-y-3">{indexBlock}{periodBlock}</div></div>
+          <div className={card}>{head('2', 'Legs', 'Strike, SL, Target, re-entry, trail')}{legsBlock}</div>
+          <div className={card}>{head('3', 'Time and overall risk', 'Entry, exit, overall MTM SL / Target')}{timeBlock}</div>
+          <div className="flex flex-wrap gap-2">
+            <button type="button" disabled={!!busy} onClick={run} className="rounded-lg bg-slate-900 px-5 py-2 text-[12px] font-semibold text-white disabled:opacity-50">{busy || (isSubscribed ? 'Run Fast lane backtest (Free)' : 'Run Fast lane backtest (1 Credit)')}</button>
           </div>
-          <div className="mt-3 flex flex-wrap gap-2">
-            {Object.entries(res.monthly || {}).map(([m, v]) => <span key={m} className={'rounded-md border px-2 py-1 text-[11px] font-semibold ' + (v >= 0 ? 'border-emerald-200 text-emerald-700' : 'border-red-200 text-red-700')}>{m}: {show(v)}</span>)}
+          {err ? <div role="alert" className="rounded-lg border border-red-300 bg-red-50 p-3 text-[13px] font-semibold text-red-700">{err}</div> : null}
+          {res ? (
+            <div className={card}>
+              <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
+                {[['Net P&L (Rs)', show(res.pnl)], ['Trades', show(res.trades)], ['Trade win', show(res.tradeWin, '%')], ['Day win', show(res.dayWin, '%')],
+                  ['Max drawdown', show(res.maxDD)], ['R / MDD', show(res.rmdd)], ['Profit factor', show(res.pf)], ['Worst day', show(res.worstDay)]].map(([k, v]) => (
+                  <div key={k} className="rounded-lg bg-slate-50 p-3"><div className="text-[11px] text-slate-500">{k}</div><div className="text-[16px] font-bold">{v}</div></div>))}
+              </div>
+              <div className="mt-3 flex flex-wrap gap-2">
+                {Object.entries(res.monthly || {}).map(([m, v]) => <span key={m} className={'rounded-md border px-2 py-1 text-[11px] font-semibold ' + (v >= 0 ? 'border-emerald-200 text-emerald-700' : 'border-red-200 text-red-700')}>{m}: {show(v)}</span>)}
+              </div>
+            </div>
+          ) : null}
+          <div className={card}>
+            {head('4', 'Save to basket', 'Pick a folder and basket on the left, or choose here')}
+            <div className="flex flex-wrap items-end gap-3">
+              <div className="w-44"><F label="Folder"><select className={box} value={sv.folder} onChange={(e) => setSv({ folder: e.target.value, basket: '', name: '' })}><option value="">Unfiled</option>{idx.folders.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</select></F></div>
+              <div className="w-52"><F label="Basket"><select className={box} value={sv.basket} onChange={(e) => setSv({ ...sv, basket: e.target.value })}><option value="">+ New basket</option>{svList.map((b) => <option key={b.id} value={b.id}>{b.name + ' (' + (b.count || 0) + ')'}</option>)}</select></F></div>
+              {!sv.basket ? <div className="w-48"><F label="New basket name"><input className={box} maxLength={40} value={sv.name} onChange={(e) => setSv({ ...sv, name: e.target.value })} /></F></div> : null}
+              <button type="button" disabled={svBusy} onClick={saveSingle} className="rounded-lg bg-emerald-600 px-5 py-2 text-[12px] font-semibold text-white disabled:opacity-50">{svBusy ? 'Saving...' : 'Save to basket'}</button>
+            </div>
+            {svMsg ? <div className="mt-2 text-[12px] font-semibold text-slate-700">{svMsg}</div> : null}
           </div>
         </div>
-      ) : null}
+
+        <div className="space-y-3" style={{ display: tab === 'basket' ? undefined : 'none' }}>
+          <div className={card}>{head('1', 'Period and filters', 'Used for every run in this basket. Saved with the basket.')}{periodBlock}</div>
+          <details className={card}>
+            <summary className="cursor-pointer text-[13px] font-semibold">Template for new strategies: {f.asset}, {f.lots} lot, {legs.length} leg(s), {f.entry} - {f.exit} (click to edit)</summary>
+            <div className="mt-3 space-y-3">{indexBlock}{legsBlock}{timeBlock}</div>
+          </details>
+          <TimeBasket key={bk.key} f={f} legs={legs} days={days} dtes={dtes} buildText={buildText} user={user} isSubscribed={isSubscribed} userCredits={userCredits}
+            basket={active} folders={idx.folders} initialRows={bk.rows} onDirty={(d) => { dirty.current = d; }} onSave={saveOpen} onSaveNew={saveNew} />
+        </div>
+      </div>
     </div>
   );
 }

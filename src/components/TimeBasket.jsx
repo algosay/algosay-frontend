@@ -1,4 +1,4 @@
-/* TIMEBASKET_V2 - Build + Workspace list. Click a run strategy: full Portfolio report with Prev / Next. */
+/* TIMEBASKET_V3 - Generator + basket list. Save / load in a basket. Click a run strategy: full Portfolio report with Prev / Next. */
 import React, { useState, useRef, useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { API } from './bulkPipeline';
@@ -67,9 +67,14 @@ const Spark = ({ m }) => {
   return <svg width={w} height={h}><polyline points={d} fill="none" stroke={pts[pts.length - 1] >= 0 ? GREEN : RED} strokeWidth="1.6" strokeLinejoin="round" /></svg>;
 };
 
-export default function TimeBasket({ f, legs, days, dtes, buildText, user, isSubscribed, userCredits }) {
+export default function TimeBasket({ f, legs, days, dtes, buildText, user, isSubscribed, userCredits, basket, folders, initialRows, onDirty, onSave, onSaveNew }) {
   const [g, setG] = useState({ from: '13:15', to: '13:59', every: 2, hold: 31, sl: '', tp: '', idx: 'same' });
-  const [rows, setRows] = useState([]);
+  const [rows, setRows] = useState(initialRows || []);
+  const base = useRef(initialRows || []);
+  const [build, setBuild] = useState(!(initialRows && initialRows.length));
+  const [saving, setSaving] = useState(false);
+  const [note, setNote] = useState('');
+  const [sv, setSv] = useState({ name: '', folder: '' });
   const [sel, setSel] = useState({});
   const [busy, setBusy] = useState('');
   const [msg, setMsg] = useState('');
@@ -80,7 +85,7 @@ export default function TimeBasket({ f, legs, days, dtes, buildText, user, isSub
   const [bulk, setBulk] = useState({ sl: '', tp: '', lots: '', shift: '' });
   const [lim, setLim] = useState(200);
   const [rep, setRep] = useState(null);
-  const seq = useRef(0);
+  const seq = useRef((initialRows || []).reduce((m, r) => Math.max(m, r.no), 0));
   const tok = useRef(0);
   const cache = useRef(new Map());
   const goRef = useRef(null);
@@ -174,6 +179,24 @@ export default function TimeBasket({ f, legs, days, dtes, buildText, user, isSub
   const pos = rep ? nav.findIndex((r) => r.no === rep.no) : -1;
   const go = (d) => { const t = nav[pos + d]; if (t) openRep(t); };
   goRef.current = go;
+  const dirty = rows !== base.current;
+  useEffect(() => { if (onDirty) onDirty(rows !== base.current); });
+  const doSave = async () => {
+    setSaving(true); setMsg(''); setNote('');
+    const snap = rows;
+    try { await onSave(snap); base.current = snap; setNote('Saved ' + snap.length + ' strategies.'); } catch (e) { setMsg('Save failed: ' + (e.message || e)); }
+    setSaving(false);
+  };
+  const doSaveNew = async () => {
+    setSaving(true); setMsg(''); setNote('');
+    try { await onSaveNew(sv.name, sv.folder, rows); } catch (e) { setMsg('Save failed: ' + (e.message || e)); }
+    setSaving(false);
+  };
+  const dup = (r) => {
+    if (rows.length >= MAX) { setMsg('Maximum ' + MAX + ' strategies.'); return; }
+    seq.current += 1; const n = seq.current;
+    setRows((p) => p.concat([{ ...r, no: n, res: null, before: null, why: '' }]));
+  };
 
   useEffect(() => {
     if (!isRep) return undefined;
@@ -220,7 +243,9 @@ export default function TimeBasket({ f, legs, days, dtes, buildText, user, isSub
 
   return (
     <div className="space-y-3">
-      <Step n="2" title="Build" hint="The legs, lots, dates and filters selected above are the template. Add as many batches as you like.">
+      <Step n="2" title="Generate strategies" hint="Uses the template (legs, lots, time) from the Single Strategy form. Add as many batches as you like.">
+        <button type="button" className={btn} onClick={() => setBuild(!build)}>{build ? 'Hide generator' : '+ Generate strategies'}</button>
+        {build ? (<div className="mt-3">
         <div className="grid grid-cols-2 gap-3 md:grid-cols-7">
           {field('Index', <select className={box} value={g.idx} onChange={(e) => setG({ ...g, idx: e.target.value })}><option value="same">Same as above</option><option value="both">Nifty + Sensex</option></select>)}
           {field('Entry from', gi('from', { type: 'time' }))}
@@ -233,11 +258,27 @@ export default function TimeBasket({ f, legs, days, dtes, buildText, user, isSub
         <div className="mt-3 flex flex-wrap items-center gap-2">
           <button type="button" className="rounded-md bg-slate-900 px-4 py-1.5 text-[12px] font-semibold text-white disabled:opacity-50" disabled={!!busy || !count} onClick={add}>Add {count} to workspace</button>
           <span className="text-[12px] text-slate-600">{g.from}-{g.to}, every {g.every} min, {sls.length} SL, {tps.length} Target, {assets.length} index = {count} strategies</span>
-        </div>
+        </div></div>) : null}
       </Step>
 
-      <Step n="3" title={'Workspace (' + rows.length + ')'} hint="Run, sort, then click a strategy to open its full report.">
-        {!rows.length ? <p className="text-[12px] text-slate-500">Workspace is empty. Use Build above.</p> : (
+      <Step n="3" title={'Strategies: ' + (basket ? basket.name : 'unsaved') + ' (' + rows.length + ')'} hint="Run, sort, then click a strategy to open its full report.">
+        <div className="mb-3 flex flex-wrap items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 p-2">
+          {basket ? (
+            <>
+              <button type="button" className="rounded-md bg-slate-900 px-4 py-1.5 text-[12px] font-semibold text-white disabled:opacity-50" disabled={saving || !!busy} onClick={doSave}>{saving ? 'Saving...' : 'Save to basket'}</button>
+              <span className="text-[12px] font-semibold" style={{ color: dirty ? '#B45309' : '#047857' }}>{dirty ? 'Unsaved changes' : 'All changes saved'}</span>
+            </>
+          ) : (
+            <>
+              <input className={box + ' !w-44'} maxLength={40} placeholder="New basket name" value={sv.name} onChange={(e) => setSv({ ...sv, name: e.target.value })} />
+              <select className={box + ' !w-auto'} value={sv.folder} onChange={(e) => setSv({ ...sv, folder: e.target.value })}><option value="">Unfiled</option>{(folders || []).map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</select>
+              <button type="button" className="rounded-md bg-slate-900 px-4 py-1.5 text-[12px] font-semibold text-white disabled:opacity-50" disabled={saving || !!busy || !rows.length} onClick={doSaveNew}>{saving ? 'Saving...' : 'Save as new basket'}</button>
+              <span className="text-[12px] text-slate-500">Not saved yet. Open a basket on the left, or save this as a new one.</span>
+            </>
+          )}
+          {note ? <span className="text-[12px] font-semibold text-emerald-700">{note}</span> : null}
+        </div>
+        {!rows.length ? <p className="text-[12px] text-slate-500">Basket is empty. Use Generate strategies above, or save one from the Single Strategy tab.</p> : (
           <>
             <div className="mb-3 grid grid-cols-2 gap-2 md:grid-cols-5">
               <Stat label="Strategies" value={rows.length} sub={ran.length + ' run'} />
@@ -288,6 +329,7 @@ export default function TimeBasket({ f, legs, days, dtes, buildText, user, isSub
                     <td className="whitespace-nowrap px-2" onClick={stop}>
                       <button type="button" className={btn} disabled={!!busy} onClick={() => run([r])}>Run</button>{' '}
                       <button type="button" className={btn} disabled={!r.res} onClick={() => openRow(r)}>Open</button>{' '}
+                      <button type="button" className={btn} onClick={() => dup(r)}>Copy</button>{' '}
                       <button type="button" className={btn + ' !text-red-600'} onClick={() => setRows((p) => p.filter((x) => x.no !== r.no))}>X</button>
                     </td>
                   </tr>))}

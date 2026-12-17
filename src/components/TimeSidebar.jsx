@@ -1,0 +1,137 @@
+/* TIMEBASKET_V3 - StockMock style BASKETS sidebar: folders > baskets, search, drag and drop, rename, move, delete. */
+import React, { useState } from 'react';
+
+const BG = '#58B5D8';
+const HEAD = '#6CC0E0';
+const INK = '#0B2A4A';
+const Ico = ({ d, size = 15 }) => <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d={d} /></svg>;
+const FOLDER = 'M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z';
+const SLIDERS = 'M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0M14 4v4M8 10v4M16 16v4';
+const TRASH = 'M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13';
+const CHEV = 'M9 6l6 6-6 6';
+const field = 'w-full rounded-md border border-white/60 bg-white px-2 py-1 text-[12px] text-slate-800 outline-none';
+const link = 'rounded-md border border-white/70 px-2 py-0.5 text-[11px] font-semibold text-white hover:bg-white/20 cursor-pointer';
+
+export default function TimeSidebar({ folders, baskets, activeId, error, onOpen, onCreateFolder, onCreateBasket, onRenameFolder, onDeleteFolder, onRenameBasket, onMoveBasket, onDeleteBasket }) {
+  const [open, setOpen] = useState({});
+  const [q, setQ] = useState('');
+  const [add, setAdd] = useState('');
+  const [name, setName] = useState('');
+  const [into, setInto] = useState('');
+  const [menu, setMenu] = useState('');
+  const [ren, setRen] = useState('');
+  const [rv, setRv] = useState('');
+  const [drag, setDrag] = useState('');
+  const [over, setOver] = useState('');
+  const ql = q.trim().toLowerCase();
+  const groups = folders.map((f) => ({ id: f.id, name: f.name, real: true })).concat([{ id: 'none', name: 'Unfiled', real: false }]).map((g) => {
+    const all = baskets.filter((b) => (g.real ? b.folder === g.id : !b.folder || !folders.some((f) => f.id === b.folder)));
+    const hit = ql && String(g.name).toLowerCase().includes(ql);
+    return { ...g, all, list: hit ? all : all.filter((b) => !ql || String(b.name).toLowerCase().includes(ql)) };
+  }).filter((g) => !ql || g.list.length);
+  const intoName = into && folders.find((f) => f.id === into) ? folders.find((f) => f.id === into).name : 'Unfiled';
+
+  const submit = async () => {
+    const nm = name.trim().slice(0, 40);
+    if (!nm) return;
+    if (add === 'folder') await onCreateFolder(nm); else await onCreateBasket(nm, into);
+    setName(''); setAdd('');
+  };
+  const doRename = async (kind, id) => {
+    const nm = rv.trim().slice(0, 40);
+    if (nm) { if (kind === 'f') await onRenameFolder(id, nm); else await onRenameBasket(id, nm); }
+    setRen(''); setMenu('');
+  };
+  const drop = (e, g) => {
+    e.preventDefault(); setOver('');
+    const id = e.dataTransfer.getData('text/plain') || drag; setDrag('');
+    const to = g.real ? g.id : '';
+    const b = baskets.find((x) => x.id === id);
+    if (b && (b.folder || '') !== to) onMoveBasket(id, to);
+  };
+  const dots = (key) => (
+    <button type="button" onClick={(e) => { e.stopPropagation(); setMenu(menu === key ? '' : key); setRen(''); }} className="cursor-pointer rounded px-1.5 text-[16px] font-bold leading-none text-white/80 hover:bg-white/25" title="Options">&#8942;</button>
+  );
+  const renameRow = (kind, id, cur) => (
+    <div className="flex gap-1 px-3 pb-2">
+      <input autoFocus className={field} maxLength={40} value={rv} onChange={(e) => setRv(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') doRename(kind, id); if (e.key === 'Escape') setRen(''); }} />
+      <button type="button" className={link} onClick={() => doRename(kind, id)}>Save</button>
+      <button type="button" className={link} onClick={() => setRen('')}>x</button>
+      <span className="hidden">{cur}</span>
+    </div>
+  );
+
+  return (
+    <aside className="w-full shrink-0 overflow-hidden rounded-xl lg:w-[272px]" style={{ background: BG }}>
+      <div className="py-3 text-center text-[14px] font-bold tracking-[0.25em] text-white" style={{ background: HEAD }}>BASKETS</div>
+      <div className="flex items-center justify-between border-b border-white/40 px-3 py-2 text-[12px] font-semibold text-white">
+        <button type="button" onClick={() => { setAdd(add === 'folder' ? '' : 'folder'); setName(''); }} className="flex cursor-pointer items-center gap-1 hover:opacity-80"><b>+</b><Ico d={FOLDER} size={14} />Folder</button>
+        <button type="button" onClick={() => { setAdd(add === 'basket' ? '' : 'basket'); setName(''); }} className="flex cursor-pointer items-center gap-1 hover:opacity-80"><b>+</b>Basket</button>
+        <button type="button" disabled={!activeId} onClick={() => { if (activeId && window.confirm('Delete the open basket and all its strategies?')) onDeleteBasket(activeId); }} className="flex cursor-pointer items-center gap-1 hover:opacity-80 disabled:opacity-40"><Ico d={TRASH} size={14} />Basket</button>
+      </div>
+      {add ? (
+        <div className="space-y-1 border-b border-white/40 p-3">
+          <input autoFocus className={field} maxLength={40} placeholder={add === 'folder' ? 'Folder name' : 'Basket name'} value={name} onChange={(e) => setName(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') submit(); if (e.key === 'Escape') setAdd(''); }} />
+          {add === 'basket' ? <div className="text-[11px] text-white/90">Created in: <b>{intoName}</b> (click a folder to change)</div> : null}
+          <div className="flex gap-1"><button type="button" className={link} onClick={submit}>Create</button><button type="button" className={link} onClick={() => setAdd('')}>Cancel</button></div>
+        </div>
+      ) : null}
+      <div className="p-3">
+        <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search basket" className="w-full rounded-md bg-[#F1F3F5] px-3 py-2 text-[12px] text-slate-700 outline-none" />
+      </div>
+      {error ? <div className="mx-3 mb-2 rounded bg-white/90 px-2 py-1 text-[11px] font-semibold text-red-700">{error}</div> : null}
+      <div className="max-h-[72vh] overflow-y-auto pb-3">
+        {groups.map((g) => {
+          const isOpen = ql ? true : !!open[g.id];
+          const fk = 'f:' + g.id;
+          return (
+            <div key={g.id} onDragOver={(e) => { e.preventDefault(); if (over !== g.id) setOver(g.id); }} onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) setOver(''); }} onDrop={(e) => drop(e, g)} style={over === g.id ? { background: 'rgba(255,255,255,0.28)' } : undefined}>
+              <div className="flex cursor-pointer items-center gap-2 px-3 py-2 hover:bg-white/15" onClick={() => { setOpen({ ...open, [g.id]: !open[g.id] }); setInto(g.real ? g.id : ''); }}>
+                <span className="text-white"><Ico d={FOLDER} size={17} /></span>
+                <span className="flex-1 truncate text-[12px] font-bold uppercase" style={{ color: INK }}>{g.name} <span className="font-semibold">({g.all.length})</span></span>
+                {g.real ? dots(fk) : null}
+                <span className="text-white" style={{ transform: isOpen ? 'rotate(90deg)' : 'none' }}><Ico d={CHEV} size={14} /></span>
+              </div>
+              {menu === fk && g.real ? (
+                ren === g.id ? renameRow('f', g.id, g.name) : (
+                  <div className="flex gap-1 px-3 pb-2">
+                    <button type="button" className={link} onClick={() => { setRen(g.id); setRv(g.name); }}>Rename</button>
+                    <button type="button" className={link} onClick={() => { if (window.confirm('Delete folder "' + g.name + '"? Baskets inside are NOT deleted; they move to Unfiled.')) { onDeleteFolder(g.id); setMenu(''); } }}>Delete folder</button>
+                  </div>)
+              ) : null}
+              {isOpen ? (g.list.length ? g.list.map((b) => {
+                const on = b.id === activeId;
+                const bk = 'b:' + b.id;
+                return (
+                  <div key={b.id} style={drag === b.id ? { opacity: 0.4 } : undefined}>
+                    <div draggable onDragStart={(e) => { e.dataTransfer.setData('text/plain', b.id); e.dataTransfer.effectAllowed = 'move'; setDrag(b.id); }} onDragEnd={() => { setDrag(''); setOver(''); }}
+                      onClick={() => onOpen(b.id)} className="mx-2 my-0.5 flex cursor-pointer items-center gap-2 rounded px-3 py-2 hover:bg-white/20"
+                      style={on ? { background: '#EAF6FB', borderLeft: '4px solid ' + INK } : { borderLeft: '4px solid rgba(255,255,255,0.45)' }}>
+                      <span style={{ color: on ? INK : '#fff' }}><Ico d={SLIDERS} size={15} /></span>
+                      <span className="flex-1 truncate text-[12px] font-semibold" style={{ color: on ? INK : '#fff' }} title={b.name}>{b.name}</span>
+                      <span className="text-[10px]" style={{ color: on ? '#475569' : 'rgba(255,255,255,0.85)' }}>{b.count || 0}</span>
+                      {dots(bk)}
+                    </div>
+                    {menu === bk ? (
+                      ren === b.id ? renameRow('b', b.id, b.name) : (
+                        <div className="space-y-1 px-4 pb-2">
+                          <div className="flex gap-1">
+                            <button type="button" className={link} onClick={() => { setRen(b.id); setRv(b.name); }}>Rename</button>
+                            <button type="button" className={link} onClick={() => { if (window.confirm('Delete basket "' + b.name + '" and its strategies?')) { onDeleteBasket(b.id); setMenu(''); } }}>Delete</button>
+                          </div>
+                          <select className={field} value={b.folder || ''} onChange={(e) => { onMoveBasket(b.id, e.target.value); setMenu(''); }}>
+                            <option value="">Move to: Unfiled</option>
+                            {folders.map((f) => <option key={f.id} value={f.id}>{'Move to: ' + f.name}</option>)}
+                          </select>
+                        </div>)
+                    ) : null}
+                  </div>
+                );
+              }) : <div className="px-6 py-2 text-[11px] text-white/85">Empty. Drag a basket here.</div>) : null}
+            </div>
+          );
+        })}
+      </div>
+    </aside>
+  );
+}
