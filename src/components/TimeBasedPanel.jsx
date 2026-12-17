@@ -2,6 +2,7 @@
 import React, { useState } from 'react';
 import { API } from './bulkPipeline';
 import { deductUserCredit } from '../firebase';
+import TimeFactory from './TimeFactory'; // TIMEFACTORY_V1
 
 const STEP = { Nifty: 50, Sensex: 100 };
 const pad = (n) => String(n).padStart(2, '0');
@@ -172,6 +173,7 @@ export default function TimeBasedPanel({ user, isSubscribed, userCredits }) {
         <button type="button" disabled={!!busy} onClick={run} className="rounded-lg bg-slate-900 px-5 py-2 text-[12px] font-semibold text-white disabled:opacity-50">{busy || (isSubscribed ? 'Run Fast lane backtest (Free)' : 'Run Fast lane backtest (1 Credit)')}</button>
       </div>
       {err ? <div role="alert" className="rounded-lg border border-red-300 bg-red-50 p-3 text-[13px] font-semibold text-red-700">{err}</div> : null}
+      <TimeFactory f={f} legs={legs} days={days} dtes={dtes} buildText={buildText} user={user} isSubscribed={isSubscribed} userCredits={userCredits} />
       {res ? (
         <div className={card}>
           <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
