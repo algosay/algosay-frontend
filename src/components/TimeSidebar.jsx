@@ -1,9 +1,9 @@
 /* TIMEBASKET_V3 - StockMock style BASKETS sidebar: folders > baskets, search, drag and drop, rename, move, delete. */
 import React, { useState } from 'react';
 
-const BG = '#58B5D8';
-const HEAD = '#6CC0E0';
-const INK = '#0B2A4A';
+const BG = '#4F46E5';
+const HEAD = '#6366F1';
+const INK = '#1E1B4B';
 const Ico = ({ d, size = 15 }) => <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d={d} /></svg>;
 const FOLDER = 'M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z';
 const SLIDERS = 'M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0M14 4v4M8 10v4M16 16v4';
@@ -85,7 +85,7 @@ export default function TimeSidebar({ folders, baskets, activeId, error, onOpen,
       {add ? (
         <div style={{ position: 'fixed', inset: 0, zIndex: 10002, background: 'rgba(15,23,42,0.55)', display: 'flex', alignItems: 'center', justifyContent: 'center' }} onClick={() => setAdd('')}>
           <div className="w-[min(92vw,460px)] overflow-hidden rounded-lg bg-white shadow-2xl" onClick={(e) => e.stopPropagation()}>
-            <div className="px-4 py-3 text-[14px] font-bold text-white" style={{ background: '#4FB3D9' }}>{add === 'folder' ? 'Create New Folder' : 'Add Basket'}</div>
+            <div className="px-4 py-3 text-[14px] font-bold text-white" style={{ background: '#4F46E5' }}>{add === 'folder' ? 'Create New Folder' : 'Add Basket'}</div>
             <div className="space-y-3 p-4">
               <div>
                 <div className="mb-1 text-[12px] text-slate-500">{add === 'folder' ? 'Folder Name (Max 40 characters):' : 'Basket Name (Max 40 characters):'}</div>
@@ -102,8 +102,8 @@ export default function TimeSidebar({ folders, baskets, activeId, error, onOpen,
               ) : null}
             </div>
             <div className="flex justify-end gap-2 border-t border-slate-200 p-3">
-              <button type="button" className="rounded-md px-4 py-1.5 text-[12px] font-bold text-white" style={{ background: '#4FB3D9' }} onClick={() => setAdd('')}>Cancel</button>
-              <button type="button" className="rounded-md px-4 py-1.5 text-[12px] font-bold text-white disabled:opacity-50" style={{ background: '#4FB3D9' }} disabled={!name.trim()} onClick={submit}>Create</button>
+              <button type="button" className="rounded-md px-4 py-1.5 text-[12px] font-bold text-white" style={{ background: '#4F46E5' }} onClick={() => setAdd('')}>Cancel</button>
+              <button type="button" className="rounded-md px-4 py-1.5 text-[12px] font-bold text-white disabled:opacity-50" style={{ background: '#4F46E5' }} disabled={!name.trim()} onClick={submit}>Create</button>
             </div>
           </div>
         </div>
@@ -144,7 +144,7 @@ export default function TimeSidebar({ folders, baskets, activeId, error, onOpen,
                   <div key={b.id} style={drag === b.id ? { opacity: 0.4 } : undefined}>
                     <div draggable onDragStart={(e) => { e.dataTransfer.setData('text/plain', b.id); e.dataTransfer.effectAllowed = 'move'; setDrag(b.id); }} onDragEnd={() => { setDrag(''); setOver(''); }}
                       onClick={() => onOpen(b.id)} className="mx-2 my-0.5 flex cursor-pointer items-center gap-2 rounded px-3 py-2 hover:bg-white/20"
-                      style={on ? { background: '#EAF6FB', borderLeft: '4px solid ' + INK } : { borderLeft: '4px solid rgba(255,255,255,0.45)' }}>
+                      style={on ? { background: '#EEF2FF', borderLeft: '4px solid ' + INK } : { borderLeft: '4px solid rgba(255,255,255,0.45)' }}>
                       <span style={{ color: on ? INK : '#fff' }}><Ico d={SLIDERS} size={15} /></span>
                       <span className="flex-1 truncate text-[12px] font-semibold" style={{ color: on ? INK : '#fff' }} title={b.name}>{b.name}</span>
                       <span className="text-[10px]" style={{ color: on ? '#475569' : 'rgba(255,255,255,0.85)' }}>{b.count || 0}</span>

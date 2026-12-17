@@ -39,7 +39,7 @@ function Leg({ l, i, count, patch, remove, qty }) { // TIMEBASKET_V14
   return (
     <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2">
       <div className="flex flex-wrap items-center gap-2">
-        <span className="rounded bg-sky-500 px-1.5 py-0.5 text-[11px] font-bold text-white">L{i + 1}</span>
+        <span className="rounded bg-indigo-600 px-1.5 py-0.5 text-[11px] font-bold text-white">L{i + 1}</span>
         <span className="rounded border border-red-300 bg-white px-2 py-1 text-[11px] font-bold text-red-600">SELL</span>
         <div className="inline-flex overflow-hidden rounded-md border border-slate-300">
           {['CE', 'PE'].map((t) => (

@@ -89,19 +89,19 @@ const card = 'rounded-xl border border-slate-200 bg-white p-4 shadow-sm';
 const TB_CSS = `
 .tb-root button { transition: background-color .15s, border-color .15s, box-shadow .15s, opacity .15s; }
 .tb-root button:not(:disabled):active { transform: translateY(1px); }
-.tb-root input:focus, .tb-root select:focus { outline: none; border-color: #4FB3D9; box-shadow: 0 0 0 3px rgba(79,179,217,.25); }
+.tb-root input:focus, .tb-root select:focus { outline: none; border-color: #6366F1; box-shadow: 0 0 0 3px rgba(99,102,241,.25); }
 .tb-root table { font-variant-numeric: tabular-nums; }
 .tb-root tbody tr { transition: background-color .12s; }
 `;
 const head = (n, t, h) => (
   <div className="mb-3 flex flex-wrap items-center gap-2">
-    <span className="flex h-6 w-6 items-center justify-center rounded-full bg-sky-500 text-[12px] font-bold text-white">{n}</span>
+    <span className="flex h-6 w-6 items-center justify-center rounded-full bg-indigo-600 text-[12px] font-bold text-white">{n}</span>
     <b className="text-[14px]">{t}</b><span className="text-[11px] text-slate-500">{h}</span>
   </div>
 );
 const show = (v, s = '') => (v === null || v === undefined ? '-' : Number(v).toLocaleString('en-IN') + s);
 
-export default function TimeBasedPanel({ user, isSubscribed, userCredits }) {
+export default function TimeBasedPanel({ user, isSubscribed, userCredits, onClose }) { // TBUI_V1
   const uid = user && user.uid;
   const [f, setF] = useState({ asset: 'Nifty', lots: 1, entry: '09:20', exit: '15:15', from: '', to: '', osl: '', otp: '', slip: 0 });
   const [legs, setLegs] = useState([{ ...NEW_LEG }]);
@@ -123,6 +123,9 @@ export default function TimeBasedPanel({ user, isSubscribed, userCredits }) {
   const [svBusy, setSvBusy] = useState(false);
   const dirty = useRef(false);
   const [side, setSide] = useState(false); // TIMEBASKET_V12 basket drawer
+  const [addOpen, setAddOpen] = useState(false);
+  const [addErr, setAddErr] = useState('');
+  const addRef = useRef(null);
   useEffect(() => {
     if (!side) return undefined;
     const esc = (e) => { if (e.key === 'Escape' && e.target.tagName !== 'INPUT') setSide(false); };
@@ -278,30 +281,73 @@ export default function TimeBasedPanel({ user, isSubscribed, userCredits }) {
   const svList = idx.baskets.filter((b) => (b.folder || '') === sv.folder || (!sv.folder && !idx.folders.some((x) => x.id === b.folder)));
   const active = idx.baskets.find((b) => b.id === openId) || null;
   const tabBtn = (k, label) => (
-    <button key={k} type="button" onClick={() => setTab(k)} className={'rounded-lg px-5 py-2 text-[13px] font-bold transition ' + (tab === k ? 'bg-sky-600 text-white shadow' : 'text-slate-600 hover:bg-white/70')}>{label}</button>
+    <button key={k} type="button" onClick={() => setTab(k)} className={'rounded-lg px-5 py-2 text-[13px] font-bold transition ' + (tab === k ? 'bg-white text-indigo-700 shadow' : 'text-white/80 hover:bg-white/15')}>{label}</button>
   );
 
+  const closeTb = () => {
+    if (onClose) { onClose(); return; }
+    const b = Array.from(document.querySelectorAll('button')).find((x) => x.textContent.trim() === 'AI Prompt');
+    if (b) b.click();
+  };
+  const sLeg = (l) => {
+    const n = Number(l.strike) || 0;
+    const k = l.mode === 'closest' ? 'premium ~' + (l.prem || '?') : l.mode === 'range' ? 'premium ' + (l.lo || '?') + ' to ' + (l.hi || '?') : (n === 0 ? 'ATM' : (n < 0 ? 'ITM' : 'OTM') + Math.abs(n));
+    const un = (x) => (x === '%' ? '%' : ' pts');
+    const risk = [];
+    if (l.mtmSl) risk.push('SL Rs ' + l.mtmSl); else if (l.sl) risk.push('SL ' + l.sl + un(l.slU));
+    if (l.mtmTp) risk.push('Target Rs ' + l.mtmTp); else if (l.tp) risk.push('Target ' + l.tp + un(l.tpU));
+    if (l.trX && l.trY) risk.push('Trail SL');
+    if (l.cost) risk.push('SL to cost');
+    if (l.lkA) risk.push('Lock and trail');
+    if (l.afterSl) risk.push(l.afterSl + ' x' + l.slN + ' after SL');
+    if (l.afterTp) risk.push(l.afterTp + ' x' + l.tpN + ' after Target');
+    return { head: 'Sell ' + l.ty + ' ' + k, risk };
+  };
+  const sumLegs = legs.map(sLeg);
+  const lotTxt = f.lots + (Number(f.lots) > 1 ? ' lots' : ' lot');
+  const hdr = { background: 'linear-gradient(90deg,#312E81,#5B21B6)' }; // TBUI_V1
+  const addNow = (keep) => {
+    const m = addRef.current ? addRef.current() : 'Open the Basket tab first.';
+    if (m) { setAddErr(m); return; }
+    setAddErr('');
+    if (!keep) setAddOpen(false);
+  };
+
   return (
-    <div className="tb-root mt-4">
+    <div className="tb-root fixed inset-0 overflow-auto bg-slate-100" style={{ zIndex: 9000 }}>
       <style>{TB_CSS}</style>
       <style>{'@keyframes tbSlide{from{transform:translateX(-100%)}to{transform:none}}'}</style>
       <div style={{ display: side ? 'block' : 'none', position: 'fixed', inset: 0, zIndex: 10000 }}>
         <div onClick={() => setSide(false)} style={{ position: 'absolute', inset: 0, background: 'rgba(15,23,42,0.45)' }} />
-        <div style={{ position: 'absolute', top: 0, bottom: 0, left: 0, width: 'min(272px, 88vw)', overflowY: 'auto', background: '#58B5D8', boxShadow: '0 0 30px rgba(0,0,0,0.3)', animation: 'tbSlide .18s ease-out' }}>
+        <div style={{ position: 'absolute', top: 0, bottom: 0, left: 0, width: 'min(272px, 88vw)', overflowY: 'auto', background: '#4F46E5', boxShadow: '0 0 30px rgba(0,0,0,0.3)', animation: 'tbSlide .18s ease-out' }}>
           <button type="button" onClick={() => setSide(false)} className="block w-full cursor-pointer px-4 py-2 text-right text-[12px] font-bold text-white hover:bg-white/15">&times; Close</button>
-      <TimeSidebar folders={idx.folders} baskets={idx.baskets} activeId={openId} error={sbMsg}
-        onOpen={sbOpen} onCreateFolder={sbCreateFolder} onCreateBasket={sbCreateBasket} onRenameFolder={sbRenameFolder} onDeleteFolder={sbDeleteFolder}
-        onRenameBasket={sbRenameBasket} onMoveBasket={sbMove} onDeleteBasket={sbDeleteBasket} />
+          <TimeSidebar folders={idx.folders} baskets={idx.baskets} activeId={openId} error={sbMsg}
+            onOpen={sbOpen} onCreateFolder={sbCreateFolder} onCreateBasket={sbCreateBasket} onRenameFolder={sbRenameFolder} onDeleteFolder={sbDeleteFolder}
+            onRenameBasket={sbRenameBasket} onMoveBasket={sbMove} onDeleteBasket={sbDeleteBasket} />
         </div>
       </div>
-      <div className="min-w-0 flex-1 space-y-3">
-        {/* TIMEBASKET_V9 welcome card */}
+
+      <div className="sticky top-0 flex flex-wrap items-center gap-3 px-4 py-3 text-white shadow-lg" style={{ ...hdr, zIndex: 20 }}>
+        <div className="mr-2">
+          <div className="text-[16px] font-extrabold leading-tight">Time Based Backtest</div>
+          <div className="text-[11px] text-indigo-200">Pick the time, legs and risk. Fast lane gives the full report in seconds.</div>
+        </div>
+        <div className="inline-flex rounded-xl bg-white/15 p-1">
+          {tabBtn('single', 'Single Strategy')}
+          {tabBtn('basket', 'Basket' + (active ? ': ' + active.name : ''))}
+        </div>
+        <button type="button" onClick={() => setSide(true)} className="cursor-pointer rounded-xl bg-white/15 px-4 py-2 text-[13px] font-bold text-white hover:bg-white/25">&#9776; Baskets ({idx.baskets.length})</button>
+        {sbMsg && !side ? <span role="alert" className="rounded bg-white/90 px-2 py-1 text-[12px] font-semibold text-red-700">{sbMsg}</span> : null}
+        <button type="button" onClick={closeTb} className="ml-auto cursor-pointer rounded-xl border border-white/40 px-4 py-2 text-[13px] font-bold text-white hover:bg-white/15">&#10005; Close</button>
+      </div>
+
+      <div className="mx-auto max-w-[1400px] space-y-3 p-4">
         {idxLoaded && !idx.folders.length && !idx.baskets.length && !openId ? (
-          <div className="rounded-xl border border-sky-200 bg-sky-50 p-5">
+          <div className="rounded-xl border border-indigo-200 bg-indigo-50 p-5">
             <div className="text-[15px] font-bold text-slate-900">Welcome. Set up your first basket</div>
             <ol className="mt-2 list-decimal space-y-0.5 pl-5 text-[12px] text-slate-600">
               <li>Name your basket below. We create a folder for it.</li>
-              <li>Pick dates and click a quick preset to generate strategies.</li>
+              <li>Add strategies one by one, or bulk generate many at once.</li>
               <li>Run all, click a row for its report, then Save.</li>
             </ol>
             <div className="mt-3 flex flex-wrap items-center gap-2">
@@ -310,27 +356,47 @@ export default function TimeBasedPanel({ user, isSubscribed, userCredits }) {
             </div>
           </div>
         ) : null}
-        <div className="flex flex-wrap items-center gap-2">
-          <button type="button" onClick={() => setSide(true)} className="cursor-pointer rounded-xl px-4 py-2 text-[13px] font-bold text-white shadow" style={{ background: '#3B9CC2' }}>&#9776; Baskets ({idx.baskets.length})</button>
-          <div className="inline-flex rounded-xl bg-slate-200 p-1">
-            {tabBtn('single', 'Single Strategy')}
-            {tabBtn('basket', 'Basket' + (active ? ': ' + active.name : ''))}
-          </div>
-          {sbMsg && !side ? <span role="alert" className="text-[12px] font-semibold text-red-700">{sbMsg}</span> : null}
-        </div>
 
-        <div className="space-y-3" style={{ display: tab === 'single' ? undefined : 'none' }}>
-          <div className={card}>{head('1', 'Setup', 'Index, dates, entry and exit time, overall risk')}<div className="space-y-4">{indexBlock}{periodBlock}{timeBlock}</div></div>
-          <div className={card}>{head('2', 'Legs', 'Strike, SL, Target, re-entry, trail')}{legsBlock}</div>
-          
-          <div className="sticky bottom-2 z-10 flex flex-wrap justify-center gap-2 rounded-xl border border-slate-200 bg-white/95 p-3 shadow-lg">
-            <button type="button" disabled={!!busy} onClick={run} className="rounded-lg bg-slate-900 px-5 py-2 text-[12px] font-semibold text-white disabled:opacity-50">{busy || (isSubscribed ? 'Run Fast lane backtest (Free)' : 'Run Fast lane backtest (1 Credit)')}</button>
+        <div style={{ display: tab === 'single' ? undefined : 'none' }}>
+          <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_340px]">
+            <div className="min-w-0 space-y-3">
+              <div className={card}>{head('1', 'Setup', 'Index, dates, entry and exit time, overall risk')}<div className="space-y-4">{indexBlock}{periodBlock}{timeBlock}</div></div>
+              <div className={card}>{head('2', 'Legs', 'Strike, SL, Target, re-entry, trail')}{legsBlock}</div>
+              <div className={card}>
+                {head('3', 'Save to basket', 'Keep this strategy in a folder and basket')}
+                <div className="flex flex-wrap items-end gap-3">
+                  <div className="w-44"><F label="Folder"><select className={box} value={sv.folder} onChange={(e) => setSv({ folder: e.target.value, basket: '', name: '' })}><option value="">Unfiled</option>{idx.folders.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</select></F></div>
+                  <div className="w-52"><F label="Basket"><select className={box} value={sv.basket} onChange={(e) => setSv({ ...sv, basket: e.target.value })}><option value="">+ New basket</option>{svList.map((b) => <option key={b.id} value={b.id}>{b.name + ' (' + (b.count || 0) + ')'}</option>)}</select></F></div>
+                  {!sv.basket ? <div className="w-48"><F label="New basket name"><input className={box} maxLength={40} value={sv.name} onChange={(e) => setSv({ ...sv, name: e.target.value })} /></F></div> : null}
+                  <button type="button" disabled={svBusy} onClick={saveSingle} className="rounded-lg bg-indigo-600 px-5 py-2 text-[12px] font-semibold text-white disabled:opacity-50">{svBusy ? 'Saving...' : 'Save to basket'}</button>
+                </div>
+                {svMsg ? <div className="mt-2 text-[12px] font-semibold text-slate-700">{svMsg}</div> : null}
+              </div>
+            </div>
+            <aside className="self-start lg:sticky lg:top-24">
+              <div className="overflow-hidden rounded-xl border border-indigo-100 bg-white shadow-sm">
+                <div className="px-4 py-2 text-[12px] font-bold tracking-wider text-white" style={hdr}>YOUR STRATEGY</div>
+                <div className="space-y-2 p-4 text-[13px] text-slate-700">
+                  <div className="font-bold text-slate-900">{f.asset} | Weekly | Sell | {lotTxt}</div>
+                  <div>Enter <b>{f.entry}</b>, exit <b>{f.exit}</b></div>
+                  <div className="text-[12px] text-slate-500">{f.from && f.to ? f.from + ' to ' + f.to : 'Select From and To date'}</div>
+                  {sumLegs.map((s, i) => (
+                    <div key={i} className="rounded-lg bg-indigo-50 px-3 py-2">
+                      <div className="font-semibold text-indigo-900">L{i + 1}: {s.head}</div>
+                      <div className="text-[11px] text-slate-600">{s.risk.length ? s.risk.join(' | ') : 'No SL or Target'}</div>
+                    </div>
+                  ))}
+                  <div className="text-[12px] text-slate-600">Overall MTM: {(N(f.osl) ? 'SL Rs ' + N(f.osl) : 'SL off') + ' | ' + (N(f.otp) ? 'Target Rs ' + N(f.otp) : 'Target off')}</div>
+                  <button type="button" disabled={!!busy} onClick={run} className="w-full rounded-lg px-5 py-3 text-[13px] font-bold text-white shadow disabled:opacity-50" style={{ background: 'linear-gradient(90deg,#059669,#10B981)' }}>{busy || (isSubscribed ? 'Run Fast lane backtest (Free)' : 'Run Fast lane backtest (1 Credit)')}</button>
+                </div>
+              </div>
+            </aside>
           </div>
-          {err ? <div role="alert" className="rounded-lg border border-red-300 bg-red-50 p-3 text-[13px] font-semibold text-red-700">{err}</div> : null}
+          {err ? <div role="alert" className="mt-3 rounded-lg border border-red-300 bg-red-50 p-3 text-[13px] font-semibold text-red-700">{err}</div> : null}
           {rep ? (
             <div className="mt-4"><ReportBody A={rep} strats={rep.strats} /></div>
           ) : res ? (
-            <div className={card}>
+            <div className={card + ' mt-3'}>
               <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
                 {[['Net P&L (Rs)', show(res.pnl)], ['Trades', show(res.trades)], ['Trade win', show(res.tradeWin, '%')], ['Day win', show(res.dayWin, '%')],
                   ['Max drawdown', show(res.maxDD)], ['R / MDD', show(res.rmdd)], ['Profit factor', show(res.pf)], ['Worst day', show(res.worstDay)]].map(([k, v]) => (
@@ -341,28 +407,39 @@ export default function TimeBasedPanel({ user, isSubscribed, userCredits }) {
               </div>
             </div>
           ) : null}
-          <div className={card}>
-            {head('3', 'Save to basket', 'Choose a folder and basket here')}
-            <div className="flex flex-wrap items-end gap-3">
-              <div className="w-44"><F label="Folder"><select className={box} value={sv.folder} onChange={(e) => setSv({ folder: e.target.value, basket: '', name: '' })}><option value="">Unfiled</option>{idx.folders.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</select></F></div>
-              <div className="w-52"><F label="Basket"><select className={box} value={sv.basket} onChange={(e) => setSv({ ...sv, basket: e.target.value })}><option value="">+ New basket</option>{svList.map((b) => <option key={b.id} value={b.id}>{b.name + ' (' + (b.count || 0) + ')'}</option>)}</select></F></div>
-              {!sv.basket ? <div className="w-48"><F label="New basket name"><input className={box} maxLength={40} value={sv.name} onChange={(e) => setSv({ ...sv, name: e.target.value })} /></F></div> : null}
-              <button type="button" disabled={svBusy} onClick={saveSingle} className="rounded-lg bg-emerald-600 px-5 py-2 text-[12px] font-semibold text-white disabled:opacity-50">{svBusy ? 'Saving...' : 'Save to basket'}</button>
-            </div>
-            {svMsg ? <div className="mt-2 text-[12px] font-semibold text-slate-700">{svMsg}</div> : null}
-          </div>
         </div>
 
         <div className="space-y-3" style={{ display: tab === 'basket' ? undefined : 'none' }}>
           <div className={card}>{head('1', 'Period and filters', 'Used for every run in this basket. Saved with the basket.')}{periodBlock}</div>
-          <details className={card}>
-            <summary className="cursor-pointer text-[13px] font-semibold">Template for new strategies: {f.asset}, {f.lots} lot, {legs.length} leg(s), {f.entry} - {f.exit} (click to edit)</summary>
-            <div className="mt-3 space-y-3">{indexBlock}{legsBlock}{timeBlock}</div>
-          </details>
+          <div className={card + ' flex flex-wrap items-center gap-3'}>
+            <button type="button" onClick={() => { setAddErr(''); setAddOpen(true); }} className="cursor-pointer rounded-lg px-5 py-2 text-[13px] font-bold text-white shadow" style={hdr}>+ Add Strategy</button>
+            <span className="text-[12px] text-slate-500">Opens the same form as Single Strategy. Add as many strategies as you want to this basket.</span>
+          </div>
           <TimeBasket key={bk.key} f={f} legs={legs} days={days} dtes={dtes} buildText={buildText} user={user} isSubscribed={isSubscribed} userCredits={userCredits}
-            basket={active} folders={idx.folders} initialRows={bk.rows} onRename={sbRenameBasket} onRemove={sbDeleteBasket} onDirty={(d) => { dirty.current = d; }} onSave={saveOpen} onSaveNew={saveNew} />
+            basket={active} folders={idx.folders} initialRows={bk.rows} onRename={sbRenameBasket} onRemove={sbDeleteBasket} onDirty={(d) => { dirty.current = d; }} onSave={saveOpen} onSaveNew={saveNew} addRef={addRef} />
         </div>
       </div>
+
+      {addOpen ? (
+        <div style={{ position: 'fixed', inset: 0, zIndex: 10001, background: 'rgba(15,23,42,0.55)', overflowY: 'auto' }} onClick={() => setAddOpen(false)}>
+          <div className="mx-auto my-6 w-[min(96vw,1100px)] overflow-hidden rounded-2xl bg-white shadow-2xl" onClick={(e) => e.stopPropagation()}>
+            <div className="flex items-center justify-between px-5 py-3 text-white" style={hdr}>
+              <div className="text-[15px] font-bold">Add strategy to {active ? active.name : 'this basket'}</div>
+              <button type="button" onClick={() => setAddOpen(false)} className="cursor-pointer rounded px-2 text-[20px] leading-none hover:bg-white/20">&times;</button>
+            </div>
+            <div className="space-y-4 bg-slate-50 p-4">
+              <div className={card}>{head('1', 'Setup', 'Index, lots, entry and exit time, overall risk. Dates come from Period and filters.')}<div className="space-y-4">{indexBlock}{timeBlock}</div></div>
+              <div className={card}>{head('2', 'Legs', 'Strike, SL, Target, re-entry, trail')}{legsBlock}</div>
+            </div>
+            <div className="flex flex-wrap items-center justify-end gap-2 border-t border-slate-200 p-3">
+              {addErr ? <span role="alert" className="mr-auto text-[12px] font-semibold text-red-700">{addErr}</span> : null}
+              <button type="button" onClick={() => setAddOpen(false)} className="rounded-lg border border-slate-300 px-4 py-2 text-[12px] font-bold text-slate-700">Cancel</button>
+              <button type="button" onClick={() => addNow(true)} className="rounded-lg border border-indigo-300 bg-indigo-50 px-4 py-2 text-[12px] font-bold text-indigo-700">Add and keep adding</button>
+              <button type="button" onClick={() => addNow(false)} className="rounded-lg px-5 py-2 text-[12px] font-bold text-white" style={hdr}>Add to basket</button>
+            </div>
+          </div>
+        </div>
+      ) : null}
     </div>
   );
 }

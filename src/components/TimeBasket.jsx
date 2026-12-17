@@ -61,7 +61,7 @@ const job = async (body, onPct) => {
 const Step = ({ n, title, hint, children }) => (
   <div className={card}>
     <div className="mb-3 flex flex-wrap items-center gap-2">
-      <span className="flex h-6 w-6 items-center justify-center rounded-full bg-sky-500 text-[12px] font-bold text-white">{n}</span>
+      <span className="flex h-6 w-6 items-center justify-center rounded-full bg-indigo-600 text-[12px] font-bold text-white">{n}</span>
       <b className="text-[14px]">{title}</b>
       <span className="text-[11px] text-slate-500">{hint}</span>
     </div>
@@ -86,7 +86,7 @@ const Spark = ({ m }) => {
   return <svg width={w} height={h}><polyline points={d} fill="none" stroke={pts[pts.length - 1] >= 0 ? GREEN : RED} strokeWidth="1.6" strokeLinejoin="round" /></svg>;
 };
 
-export default function TimeBasket({ f, legs, days, dtes, buildText, user, isSubscribed, userCredits, basket, folders, initialRows, onDirty, onSave, onSaveNew, onRename, onRemove }) {
+export default function TimeBasket({ f, legs, days, dtes, buildText, user, isSubscribed, userCredits, basket, folders, initialRows, onDirty, onSave, onSaveNew, onRename, onRemove, addRef }) {
   const [g, setG] = useState({ from: '13:15', to: '13:59', every: 2, hold: 31, sl: '', tp: '', idx: 'same' });
   const [rows, setRows] = useState(initialRows || []);
   const base = useRef(initialRows || []);
@@ -154,6 +154,18 @@ export default function TimeBasket({ f, legs, days, dtes, buildText, user, isSub
       setRows((p) => p.concat(out));
     } catch (e) { setMsg(e.message); }
   };
+
+  const addOne = () => { // TBUI_V1: add one strategy from the Add Strategy form
+    try {
+      if (rows.length + 1 > MAX) throw new Error('Workspace is full. Maximum is ' + MAX + ' strategies.');
+      const r = { no: seq.current + 1, asset: f.asset, entry: f.entry, exit: f.exit, sl: '', tp: '', lots: f.lots, osl: f.osl, otp: f.otp, legs: legs.map((l) => ({ ...l })), res: null, before: null, why: '' };
+      raw(r);
+      seq.current += 1;
+      setRows((p) => p.concat([r]));
+      return '';
+    } catch (e) { return String(e.message || e); }
+  };
+  if (addRef) addRef.current = addOne;
 
   const run = async (items) => {
     if (!items.length) return;
@@ -430,8 +442,8 @@ export default function TimeBasket({ f, legs, days, dtes, buildText, user, isSub
 
   return (
     <div className="space-y-3">
-      <Step n="2" title="Generate strategies" hint="Uses the template (legs, lots, time) from the Single Strategy form. Add as many batches as you like.">
-        <button type="button" className={btn} onClick={() => setBuild(!build)}>{build ? 'Hide generator' : '+ Generate strategies'}</button>
+      <Step n="2" title="Bulk generate" hint="Many entry times at once. Uses the legs and lots from the Add Strategy form.">
+        <button type="button" className={btn} onClick={() => setBuild(!build)}>{build ? 'Hide generator' : '+ Bulk generate'}</button>
         {build ? (<div className="mt-3">
         <div className="mb-3 flex flex-wrap items-center gap-2">
           <span className="text-[11px] font-semibold text-slate-500">Quick presets:</span>
