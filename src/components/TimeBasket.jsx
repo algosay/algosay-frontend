@@ -30,6 +30,13 @@ const IC_COPY = 'M8 8h12v12H8zM4 16V4h12';
 const IC_DEL = 'M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13';
 const ibtn = 'inline-flex h-7 w-7 items-center justify-center rounded-md border border-slate-200 bg-white text-slate-600 hover:bg-slate-100 disabled:opacity-40';
 const fmt = (v) => (v === null || v === undefined ? '-' : Number(v).toLocaleString('en-IN'));
+// TIMEBASKET_V9 - one-click generator presets
+const PRESETS = [
+  ['Afternoon scan', { from: '13:15', to: '13:59', every: 2, hold: 31, sl: '25,50,75', tp: '' }],
+  ['Morning scan', { from: '09:20', to: '10:30', every: 5, hold: 60, sl: '25,50', tp: '' }],
+  ['Quick test (12)', { from: '13:15', to: '13:25', every: 2, hold: 31, sl: '25,50', tp: '' }],
+  ['All day, every 15 min', { from: '09:20', to: '14:30', every: 15, hold: 0, sl: '', tp: '' }],
+];
 
 const call = async (path, body) => {
   const r = await fetch(API + path, body ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : { cache: 'no-store' });
@@ -374,6 +381,10 @@ export default function TimeBasket({ f, legs, days, dtes, buildText, user, isSub
       <Step n="2" title="Generate strategies" hint="Uses the template (legs, lots, time) from the Single Strategy form. Add as many batches as you like.">
         <button type="button" className={btn} onClick={() => setBuild(!build)}>{build ? 'Hide generator' : '+ Generate strategies'}</button>
         {build ? (<div className="mt-3">
+        <div className="mb-3 flex flex-wrap items-center gap-2">
+          <span className="text-[11px] font-semibold text-slate-500">Quick presets:</span>
+          {PRESETS.map(([label, v]) => <button key={label} type="button" className="rounded-full border border-indigo-200 bg-indigo-50 px-3 py-1 text-[11px] font-semibold text-indigo-700 hover:bg-indigo-100" onClick={() => setG({ ...g, ...v })}>{label}</button>)}
+        </div>
         <div className="grid grid-cols-2 gap-3 md:grid-cols-7">
           {field('Index', <select className={box} value={g.idx} onChange={(e) => setG({ ...g, idx: e.target.value })}><option value="same">Same as above</option><option value="both">Nifty + Sensex</option></select>)}
           {field('Entry from', gi('from', { type: 'time' }))}
@@ -406,7 +417,11 @@ export default function TimeBasket({ f, legs, days, dtes, buildText, user, isSub
           )}
           {note ? <span className="text-[12px] font-semibold text-emerald-700">{note}</span> : null}
         </div>
-        {!rows.length ? <p className="text-[12px] text-slate-500">Basket is empty. Use Generate strategies above, or save one from the Single Strategy tab.</p> : (
+        {!rows.length ? <div className="rounded-lg border border-dashed border-slate-300 bg-slate-50 p-5 text-center">
+          <div className="text-[13px] font-semibold text-slate-700">This basket is empty</div>
+          <div className="mt-1 text-[12px] text-slate-500">Generate many strategies at once, or save one from the Single Strategy tab.</div>
+          <button type="button" className="mt-3 rounded-md bg-indigo-600 px-4 py-1.5 text-[12px] font-bold text-white" onClick={() => setBuild(true)}>Open generator</button>
+        </div> : (
           <>
             <div className="mb-3 grid grid-cols-2 gap-2 md:grid-cols-5">
               <Stat label="Strategies" value={rows.length} sub={ran.length + ' run'} />

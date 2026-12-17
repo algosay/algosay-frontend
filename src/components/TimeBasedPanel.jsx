@@ -98,6 +98,8 @@ export default function TimeBasedPanel({ user, isSubscribed, userCredits }) {
   const [openId, setOpenId] = useState('');
   const [bk, setBk] = useState({ key: 'scratch', rows: [] });
   const [sbMsg, setSbMsg] = useState('');
+  const [idxLoaded, setIdxLoaded] = useState(false); // TIMEBASKET_V9
+  const [first, setFirst] = useState('');
   const [sv, setSv] = useState({ folder: '', basket: '', name: '' });
   const [svMsg, setSvMsg] = useState('');
   const [svBusy, setSvBusy] = useState(false);
@@ -114,7 +116,7 @@ export default function TimeBasedPanel({ user, isSubscribed, userCredits }) {
   /* ---------- baskets (Firestore) ---------- */
   const refresh = async () => {
     if (!uid) return;
-    try { setIdx(await store.loadIndex(uid)); setSbMsg(''); } catch (e) { setSbMsg('Could not load baskets: ' + (e.message || e)); }
+    try { setIdx(await store.loadIndex(uid)); setSbMsg(''); setIdxLoaded(true); } catch (e) { setSbMsg('Could not load baskets: ' + (e.message || e)); }
   };
   useEffect(() => { refresh(); /* eslint-disable-next-line */ }, [uid]);
   const ctx = () => ({ from: f.from, to: f.to, slip: f.slip, days, dtes });
@@ -142,6 +144,15 @@ export default function TimeBasedPanel({ user, isSubscribed, userCredits }) {
     dirty.current = false;
     setOpenId(b.id); setBk({ key: b.id + ':' + Date.now(), rows });
   };
+  const startFirst = guard(async () => {
+    const nm = first.trim().slice(0, 40);
+    if (!nm) return;
+    const fo = await store.createFolder(uid, 'My Strategies');
+    const b = await store.createBasket(uid, nm, fo.id);
+    setFirst('');
+    await refresh();
+    await openBasket(b.id, false);
+  });
   const sbOpen = guard((id) => openBasket(id, false));
   const sbCreateFolder = guard(async (nm) => { await store.createFolder(uid, nm); await refresh(); });
   const sbCreateBasket = guard(async (nm, folder) => { const b = await store.createBasket(uid, nm, folder); await refresh(); await openBasket(b.id, false); });
@@ -250,6 +261,21 @@ export default function TimeBasedPanel({ user, isSubscribed, userCredits }) {
         onOpen={sbOpen} onCreateFolder={sbCreateFolder} onCreateBasket={sbCreateBasket} onRenameFolder={sbRenameFolder} onDeleteFolder={sbDeleteFolder}
         onRenameBasket={sbRenameBasket} onMoveBasket={sbMove} onDeleteBasket={sbDeleteBasket} />
       <div className="min-w-0 flex-1 space-y-3">
+        {/* TIMEBASKET_V9 welcome card */}
+        {idxLoaded && !idx.folders.length && !idx.baskets.length && !openId ? (
+          <div className="rounded-xl border border-sky-200 bg-sky-50 p-5">
+            <div className="text-[15px] font-bold text-slate-900">Welcome. Set up your first basket</div>
+            <ol className="mt-2 list-decimal space-y-0.5 pl-5 text-[12px] text-slate-600">
+              <li>Name your basket below. We create a folder for it.</li>
+              <li>Pick dates and click a quick preset to generate strategies.</li>
+              <li>Run all, click a row for its report, then Save.</li>
+            </ol>
+            <div className="mt-3 flex flex-wrap items-center gap-2">
+              <input className={box + ' !w-64'} maxLength={40} placeholder="Basket name, for example NIFTY 13:15" value={first} onChange={(e) => setFirst(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') startFirst(); }} />
+              <button type="button" disabled={!first.trim()} onClick={startFirst} className="rounded-lg bg-indigo-600 px-5 py-2 text-[12px] font-bold text-white disabled:opacity-50">Create my first basket</button>
+            </div>
+          </div>
+        ) : null}
         <div className="inline-flex rounded-xl bg-slate-200 p-1">
           {tabBtn('single', 'Single Strategy')}
           {tabBtn('basket', 'Basket' + (active ? ': ' + active.name : ''))}
