@@ -77,18 +77,9 @@ const Stat = ({ label, value, sub, color }) => (
   </div>
 );
 // mini equity line from the month-wise P&L that Fast lane already returns
-const Spark = ({ m }) => {
-  const v = Object.keys(m || {}).sort().map((k) => Number(m[k]) || 0);
-  if (v.length < 2) return <span className="text-slate-300">-</span>;
-  let c = 0; const pts = v.map((x) => { c += x; return c; });
-  const mn = Math.min(0, ...pts); const mx = Math.max(0, ...pts); const rg = mx - mn || 1;
-  const w = 72; const h = 22;
-  const d = pts.map((p, i) => ((i * (w - 2)) / (pts.length - 1) + 1).toFixed(1) + ',' + (h - 2 - ((p - mn) / rg) * (h - 4)).toFixed(1)).join(' ');
-  return <svg width={w} height={h}><polyline points={d} fill="none" stroke={pts[pts.length - 1] >= 0 ? GREEN : RED} strokeWidth="1.6" strokeLinejoin="round" /></svg>;
-};
 
 export default function TimeBasket({ f, legs, days, dtes, buildText, user, isSubscribed, userCredits, basket, folders, initialRows, onDirty, onSave, onSaveNew, onRename, onRemove, addRef, onAdd }) { // TBUI_V2
-  const [g, setG] = useState({ from: '13:15', to: '13:59', every: 2, hold: 31, sl: '', tp: '', idx: 'same' });
+  const [g, setG] = useState({ from: '13:15', to: '13:59', every: 2, hold: 31, sl: '', tp: '', idx: 'Nifty' });
   const [rows, setRows] = useState(initialRows || []);
   const base = useRef(initialRows || []);
   const [build, setBuild] = useState(!(initialRows && initialRows.length));
@@ -111,6 +102,7 @@ export default function TimeBasket({ f, legs, days, dtes, buildText, user, isSub
   // TIMEBASKET_V8
   const [toast, setToast] = useState(null);
   const [prog, setProg] = useState(null);
+  const [live, setLive] = useState([]); // TBUI_V7
   const cancelRun = useRef(false);
   const [pfBusy, setPfBusy] = useState('');
   const [pfNote, setPfNote] = useState('');
@@ -136,7 +128,7 @@ export default function TimeBasket({ f, legs, days, dtes, buildText, user, isSub
   const applySel = (fn) => setRows((p) => p.map((r) => (sel[r.no] ? fn(r) : r)));
 
   const times = () => { const out = []; const step = Math.max(1, Number(g.every)); for (let m = mins(g.from); m <= mins(g.to); m += step) out.push(m); return out; };
-  const assets = g.idx === 'both' ? ['Nifty', 'Sensex'] : [f.asset];
+  const assets = g.idx === 'both' ? ['Nifty', 'Sensex'] : [g.idx === 'Sensex' ? 'Sensex' : 'Nifty'];
   const sls = list(g.sl).length ? list(g.sl) : [''];
   const tps = list(g.tp).length ? list(g.tp) : [''];
   const count = g.from && g.to ? times().length * assets.length * sls.length * tps.length : 0;
@@ -151,7 +143,7 @@ export default function TimeBasket({ f, legs, days, dtes, buildText, user, isSub
         const exit = Number(g.hold) ? hm(Math.min(m + Number(g.hold), HI)) : f.exit;
         seq.current += 1;
         const r = { no: seq.current, asset: a, entry: hm(m), exit, sl, tp, lots: f.lots, osl: f.osl, otp: f.otp, legs: legs.map((l) => ({ ...l })), res: null, before: null, why: '' };
-        raw(r);
+        raw(r, { from: f.from || '2026-01-01', to: f.to || '2026-01-31' });
         out.push(r);
       }))));
       setRows((p) => p.concat(out));
@@ -184,6 +176,7 @@ export default function TimeBasket({ f, legs, days, dtes, buildText, user, isSub
         const end = same.findIndex((x) => key(x) !== key(sorted[i]));
         n = end < 0 ? same.length : end;
         const part = prep.slice(i, i + n);
+        setLive(part.map((x) => x.no));
         if (cancelRun.current) { setMsg('Stopped. ' + done + ' of ' + prep.length + ' were run.'); break; }
         const out = await job({ prompts: part, fromDate: f.from, toDate: f.to, dateMode: 'prompt', weekdays: days, ...cfg(sorted[i]) }, (p) => { setBusy(done + ' of ' + prep.length + ' done, batch ' + p + '%'); setProg({ done: done + Math.round((part.length * p) / 100), total: prep.length }); });
         if (!paid && out.some((x) => x.status === 'done')) {
@@ -196,7 +189,7 @@ export default function TimeBasket({ f, legs, days, dtes, buildText, user, isSub
         setBusy(done + ' of ' + prep.length + ' done');
       }
     } catch (e) { setMsg(e.message); }
-    setBusy(''); setProg(null);
+    setBusy(''); setProg(null); setLive([]);
   };
 
   // full report for one strategy: loaded only when it is opened, last 8 kept in memory
@@ -469,7 +462,7 @@ export default function TimeBasket({ f, legs, days, dtes, buildText, user, isSub
           {PRESETS.map(([label, v]) => <button key={label} type="button" className="rounded-full border border-indigo-200 bg-indigo-50 px-3 py-1 text-[11px] font-semibold text-indigo-700 hover:bg-indigo-100" onClick={() => setG({ ...g, ...v })}>{label}</button>)}
         </div>
         <div className="grid grid-cols-2 gap-3 md:grid-cols-7">
-          {field('Index', <select className={box} value={g.idx} onChange={(e) => setG({ ...g, idx: e.target.value })}><option value="same">Same as above</option><option value="both">Nifty + Sensex</option></select>)}
+          {field('Index', <select className={box} value={g.idx} onChange={(e) => setG({ ...g, idx: e.target.value })}><option value="Nifty">Nifty</option><option value="Sensex">Sensex</option><option value="both">Nifty + Sensex</option></select>)}
           {field('Entry from', gi('from', { type: 'time' }))}
           {field('Entry to', gi('to', { type: 'time' }))}
           {field('Every (min)', <select className={box} value={g.every} onChange={(e) => setG({ ...g, every: e.target.value })}>{[1, 2, 3, 5, 10, 15, 30].map((x) => <option key={x}>{x}</option>)}</select>)}
@@ -529,13 +522,6 @@ export default function TimeBasket({ f, legs, days, dtes, buildText, user, isSub
             <div className="mb-2 flex flex-wrap items-center gap-2">
               <label className="flex items-center gap-1 text-[12px] text-slate-600"><input type="checkbox" checked={editRows} onChange={(e) => setEditRows(e.target.checked)} />Edit rows</label>
               <span className="text-[12px] text-slate-600">{busy}</span>
-              {prog ? (
-                <span className="flex min-w-[240px] flex-1 items-center gap-2">
-                  <span className="h-2 flex-1 overflow-hidden rounded-full bg-slate-200"><span className="block h-full rounded-full bg-emerald-500 transition-all" style={{ width: Math.round((100 * prog.done) / Math.max(1, prog.total)) + '%' }} /></span>
-                  <span className="text-[12px] font-semibold text-slate-700">{prog.done}/{prog.total}</span>
-                  <button type="button" className={btn + ' !text-red-600'} title="Stops after the current batch" onClick={() => { cancelRun.current = true; }}>Stop</button>
-                </span>
-              ) : null}
             </div>
             {rows.length ? (
               <div className="mb-2 flex flex-wrap items-center gap-2 rounded-lg border border-indigo-200 bg-indigo-50 p-2 text-[12px]">
@@ -564,7 +550,7 @@ export default function TimeBasket({ f, legs, days, dtes, buildText, user, isSub
                       <div className="flex items-center gap-2" onClick={x ? undefined : stop}>
                         <span onClick={stop} className="flex items-center gap-2">
                           <input type="checkbox" checked={!!sel[r.no]} onChange={() => setSel({ ...sel, [r.no]: !sel[r.no] })} />
-                          <button type="button" className="w-16 rounded border border-emerald-600 py-1 font-bold text-emerald-700 hover:bg-emerald-50 disabled:opacity-50" disabled={!!busy} onClick={() => run([r])}>{x ? '\u2713 RUN' : 'RUN'}</button>
+                          <button type="button" className="w-16 rounded border border-emerald-600 py-1 font-bold text-emerald-700 hover:bg-emerald-50 disabled:opacity-50" disabled={!!busy} onClick={() => run([r])}>{live.includes(r.no) ? <span className="inline-block h-3 w-3 animate-spin rounded-full border-2 border-emerald-600 border-t-transparent align-middle" /> : x ? '\u2713 RUN' : 'RUN'}</button>
                         </span>
                         <span className="rounded bg-indigo-600 px-2 py-1 text-[11px] font-bold text-white">#S-{r.no}</span>
                         <span className="min-w-0 flex-1 truncate font-semibold">{r.name || 'Strategy ' + r.no} <span className="font-normal text-slate-400">{r.asset}</span></span>
@@ -579,12 +565,7 @@ export default function TimeBasket({ f, legs, days, dtes, buildText, user, isSub
                           <button type="button" title="Delete" className={ibtn + ' hover:!text-red-600'} onClick={() => removeRows([r.no])}><Ic d={IC_DEL} /></button>
                         </span>
                       </div>
-                      {r.why ? <div className="pl-24 text-amber-700">{r.why}</div> : x ? (
-                        <div className="flex flex-wrap items-center gap-x-4 pl-24 pt-1 text-[11px] text-slate-500">
-                          {[['P&L', 'pnl'], ['After charges', 'afterCharges'], ['Trade win %', 'tradeWin'], ['Day win %', 'dayWin'], ['Max DD', 'maxDD'], ['Expect/day', 'expDay'], ['Exp. ratio', 'expRatio'], ['R/MDD', 'rmdd'], ['PF', 'pf']].map(([l, k]) => <span key={k}>{l} <b style={k === 'pnl' || k === 'afterCharges' ? { color: x[k] >= 0 ? GREEN : RED } : { color: '#1e293b' }}>{fmt(x[k])}</b></span>)}
-                          <Spark m={x.monthly} />
-                        </div>
-                      ) : null}
+                      {r.why ? <div className="pl-24 text-amber-700">{r.why}</div> : null}
                     </div>);
                 })}
               </div>
@@ -605,7 +586,11 @@ export default function TimeBasket({ f, legs, days, dtes, buildText, user, isSub
               ) : null}
               <span className="ml-auto" />
               <button type="button" className={btn} disabled={!!busy || !chosen.length} onClick={() => run(chosen)}>Run selected ({chosen.length})</button>
-              <button type="button" className="rounded-md bg-emerald-600 px-4 py-1.5 text-[12px] font-bold text-white disabled:opacity-50" disabled={!!busy} onClick={() => run(rows)}>Run all {rows.length} strategies</button>
+              {prog ? <button type="button" className={btn + ' !text-red-600'} onClick={() => { cancelRun.current = true; }}>Stop</button> : null}
+              <button type="button" className="relative min-w-[260px] overflow-hidden rounded-lg bg-emerald-600 px-5 py-2.5 text-[13px] font-bold text-white shadow" disabled={!!busy} onClick={() => run(rows)}>
+                {prog ? <span className="absolute inset-y-0 left-0 bg-emerald-900/50 transition-all duration-500" style={{ width: Math.max(4, Math.round((100 * prog.done) / Math.max(1, prog.total))) + '%' }} /> : null}
+                <span className="relative">{prog ? 'Running ' + prog.done + ' / ' + prog.total + '...' : 'Run all ' + rows.length + ' strategies'}</span>
+              </button>
             </div>
             <div className="mt-2 text-right text-[11px] text-slate-500">{isSubscribed ? 'Run all is free with your plan.' : 'Run all uses 1 credit per run (not per strategy). Reports are free.'}</div>
           </>

@@ -312,6 +312,7 @@ export default function TimeBasedPanel({ user, isSubscribed, userCredits, onClos
   const lotTxt = f.lots + (Number(f.lots) > 1 ? ' lots' : ' lot');
   const hdr = { background: 'linear-gradient(90deg,#312E81,#5B21B6)' }; // TBUI_V1
   const addNow = (keep) => {
+    if (!addName.trim()) { setAddErr('Enter a strategy name.'); return; } // TBUI_V7
     const m = addRef.current ? addRef.current(addName) : 'Open the Basket tab first.';
     if (m) { setAddErr(m); return; }
     setAddErr('');
@@ -437,12 +438,16 @@ export default function TimeBasedPanel({ user, isSubscribed, userCredits, onClos
         </div>
 
         <div className="space-y-3" style={{ display: tab === 'basket' ? undefined : 'none' }}>
-          <div className={card}>{head('1', 'Period and filters', 'Used for every run in this basket. Saved with the basket.')}{periodBlock}</div>
+          <div className={card + ' flex flex-wrap items-center gap-3'}>
+            <b className="text-[13px] text-slate-800">Backtest period</b>
+            {['from', 'to'].map((k) => <label key={k} className="flex items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-1 text-[11px] font-bold uppercase text-slate-500">{k}<input type="date" className="bg-transparent text-[13px] font-semibold text-slate-800" value={f[k]} onChange={(e) => { const v = e.target.value; setF((p) => ({ ...p, [k]: v })); }} /></label>)}
+            {[['1M', 1], ['3M', 3], ['6M', 6], ['1Y', 12]].map(([label, n]) => <button type="button" key={label} className="rounded-full border border-indigo-200 px-3 py-1 text-[12px] font-bold text-indigo-700 hover:bg-indigo-50" onClick={() => { const end = f.to ? new Date(f.to) : new Date(); const start = new Date(end); start.setMonth(start.getMonth() - n); const iso = (d) => d.toISOString().slice(0, 10); setF((p) => ({ ...p, from: iso(start), to: iso(end) })); }}>{label}</button>)}
+          </div>
           <div className={card + ' flex flex-wrap items-center gap-3'}>
             <button type="button" onClick={() => { setAddErr(''); setAddOpen(true); }} className="cursor-pointer rounded-lg px-5 py-2 text-[13px] font-bold text-white shadow" style={hdr}>+ Add Strategy</button>
             <span className="text-[12px] text-slate-500">Opens the same form as Single Strategy. Add as many strategies as you want to this basket.</span>
           </div>
-          <TimeBasket key={bk.key} f={f} legs={legs} days={days} dtes={dtes} buildText={buildText} user={user} isSubscribed={isSubscribed} userCredits={userCredits}
+          <TimeBasket key={bk.key} f={{ ...f, slip: 0 }} legs={legs} days={[]} dtes={[]} buildText={buildText} user={user} isSubscribed={isSubscribed} userCredits={userCredits}
             basket={active} folders={idx.folders} initialRows={bk.rows} onRename={sbRenameBasket} onRemove={sbDeleteBasket} onDirty={(d) => { dirty.current = d; }} onSave={saveOpen} onSaveNew={saveNew} addRef={addRef} onAdd={() => { setAddErr(''); setAddOpen(true); }} />
         </div>
       </div>
@@ -455,8 +460,8 @@ export default function TimeBasedPanel({ user, isSubscribed, userCredits, onClos
               <button type="button" onClick={() => setAddOpen(false)} className="cursor-pointer rounded px-2 text-[20px] leading-none hover:bg-white/20">&times;</button>
             </div>
             <div className="space-y-4 bg-slate-50 p-4">
-              <label className={card + ' block'}><span className="mb-1 block text-[12px] font-bold text-slate-700">Strategy name</span><input className="w-full rounded-md border border-slate-300 px-3 py-2 text-[13px]" maxLength={40} placeholder="Example: Morning straddle" value={addName} onChange={(e) => setAddName(e.target.value)} /></label>
-              <div className={card}>{head('1', 'Setup', 'Index, lots, entry and exit time, overall risk. Dates come from Period and filters.')}<div className="space-y-4">{indexBlock}{timeBlock}</div></div>
+              <label className={card + ' block'}><span className="mb-1 block text-[12px] font-bold text-slate-700">Strategy name (required)</span><input className="w-full rounded-md border border-slate-300 px-3 py-2 text-[13px]" maxLength={40} placeholder="Example: Morning straddle" value={addName} onChange={(e) => setAddName(e.target.value)} /></label>
+              <div className={card}>{head('1', 'Setup', 'Index, lots, entry and exit time, overall risk. Dates come from Backtest period.')}<div className="space-y-4">{indexBlock}{timeBlock}</div></div>
               <div className={card}>{head('2', 'Legs', 'Strike, SL, Target, re-entry, trail')}{legsBlock}</div>
             </div>
             <div className="flex flex-wrap items-center justify-end gap-2 border-t border-slate-200 p-3">

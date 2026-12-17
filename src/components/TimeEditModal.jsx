@@ -40,15 +40,16 @@ export default function EditModal({ row, isSubscribed, onClose, onTest, onReplac
   return createPortal(
     <div style={{ position: 'fixed', inset: 0, zIndex: 10001, background: 'rgba(15,23,42,0.55)', display: 'flex', alignItems: 'flex-start', justifyContent: 'center', overflow: 'auto', padding: 16 }}>
       <div className="w-full max-w-5xl overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xl">
-        <div className="flex flex-wrap items-center gap-2 px-4 py-3 text-white" style={{ background: '#4FB3D9' }}>
+        <div className="flex flex-wrap items-center gap-2 px-4 py-3 text-white" style={{ background: 'linear-gradient(90deg,#312E81,#5B21B6)' }}>
           <b className="text-[15px]">Update Strategy</b>
           <span className="text-[12px] opacity-90">{title}</span>
           <button type="button" className="ml-auto rounded-md border border-white/70 px-3 py-1 text-[12px] font-semibold text-white hover:bg-white/20 disabled:opacity-50" disabled={busy} onClick={onClose}>Close (Esc)</button>
         </div>
 
-        <div className="p-4">
+        <div className="p-4">{/* TBUI_V7 */}
+          <input className={box + ' mb-3 !text-[14px] font-bold'} maxLength={40} placeholder="Strategy name" value={d.name || ''} onChange={(e) => setD((p) => ({ ...p, name: e.target.value }))} />
           <div className="grid grid-cols-2 gap-3 md:grid-cols-6">
-            <F label="Index"><select className={box} value={d.asset} onChange={(e) => set({ asset: e.target.value })}><option>Nifty</option><option>Sensex</option></select></F>
+            <F label="Index"><div className="flex overflow-hidden rounded-md border border-slate-300">{['Nifty', 'Sensex'].map((a) => <button type="button" key={a} className={'flex-1 py-1.5 text-[12px] font-bold ' + (d.asset === a ? 'bg-indigo-600 text-white' : 'bg-white text-slate-600')} onClick={() => set({ asset: a })}>{a}</button>)}</div></F>
             <F label="Lots (all legs)"><input type="number" min="1" className={box} value={d.lots} onChange={(e) => Number(e.target.value) > 0 && set({ lots: Number(e.target.value) })} /></F>
             <F label="Entry time"><input type="time" className={box} value={d.entry} onChange={(e) => e.target.value && set({ entry: e.target.value })} /></F>
             <F label="Exit time"><input type="time" className={box} value={d.exit} onChange={(e) => e.target.value && set({ exit: e.target.value })} /></F>
