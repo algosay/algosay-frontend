@@ -70,10 +70,29 @@ export default function TimeSidebar({ folders, baskets, activeId, error, onOpen,
         <button type="button" disabled={!activeId} onClick={() => { if (activeId && window.confirm('Delete the open basket and all its strategies?')) onDeleteBasket(activeId); }} className="flex cursor-pointer items-center gap-1 hover:opacity-80 disabled:opacity-40"><Ico d={TRASH} size={14} />Basket</button>
       </div>
       {add ? (
-        <div className="space-y-1 border-b border-white/40 p-3">
-          <input autoFocus className={field} maxLength={40} placeholder={add === 'folder' ? 'Folder name' : 'Basket name'} value={name} onChange={(e) => setName(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') submit(); if (e.key === 'Escape') setAdd(''); }} />
-          {add === 'basket' ? <div className="text-[11px] text-white/90">Created in: <b>{intoName}</b> (click a folder to change)</div> : null}
-          <div className="flex gap-1"><button type="button" className={link} onClick={submit}>Create</button><button type="button" className={link} onClick={() => setAdd('')}>Cancel</button></div>
+        <div style={{ position: 'fixed', inset: 0, zIndex: 10002, background: 'rgba(15,23,42,0.55)', display: 'flex', alignItems: 'center', justifyContent: 'center' }} onClick={() => setAdd('')}>
+          <div className="w-[min(92vw,460px)] overflow-hidden rounded-lg bg-white shadow-2xl" onClick={(e) => e.stopPropagation()}>
+            <div className="px-4 py-3 text-[14px] font-bold text-white" style={{ background: '#4FB3D9' }}>{add === 'folder' ? 'Create New Folder' : 'Add Basket'}</div>
+            <div className="space-y-3 p-4">
+              <div>
+                <div className="mb-1 text-[12px] text-slate-500">{add === 'folder' ? 'Folder Name (Max 40 characters):' : 'Basket Name (Max 40 characters):'}</div>
+                <input autoFocus className="w-full rounded-md border border-slate-300 px-3 py-2 text-[13px] text-slate-800 outline-none focus:border-sky-400" maxLength={40} placeholder={add === 'folder' ? 'Enter folder name' : 'Enter basket name'} value={name} onChange={(e) => setName(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') submit(); if (e.key === 'Escape') setAdd(''); }} />
+              </div>
+              {add === 'basket' ? (
+                <div>
+                  <div className="mb-1 text-[12px] text-slate-500">Create in folder:</div>
+                  <select className="w-full rounded-md border border-slate-300 px-3 py-2 text-[13px] text-slate-800" value={into} onChange={(e) => setInto(e.target.value)}>
+                    <option value="">Unfiled</option>
+                    {folders.map((fo) => <option key={fo.id} value={fo.id}>{fo.name}</option>)}
+                  </select>
+                </div>
+              ) : null}
+            </div>
+            <div className="flex justify-end gap-2 border-t border-slate-200 p-3">
+              <button type="button" className="rounded-md px-4 py-1.5 text-[12px] font-bold text-white" style={{ background: '#4FB3D9' }} onClick={() => setAdd('')}>Cancel</button>
+              <button type="button" className="rounded-md px-4 py-1.5 text-[12px] font-bold text-white disabled:opacity-50" style={{ background: '#4FB3D9' }} disabled={!name.trim()} onClick={submit}>Create</button>
+            </div>
+          </div>
         </div>
       ) : null}
       <div className="p-3">

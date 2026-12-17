@@ -4,6 +4,7 @@ import { API } from './bulkPipeline';
 import { deductUserCredit } from '../firebase';
 import TimeBasket from './TimeBasket';
 import TimeSidebar from './TimeSidebar';
+import LegsEditor from './TimeLegs'; // TIMEBASKET_V7B
 import * as store from './tbStore';
 
 const STEP = { Nifty: 50, Sensex: 100 };
@@ -69,7 +70,6 @@ function buildText(f, legs) {
 const box = 'w-full rounded-md border border-slate-300 bg-white px-2 py-1.5 text-[12px] text-slate-800';
 const F = ({ label, children }) => (<label className="block"><span className="mb-1 block text-[11px] font-semibold text-slate-500">{label}</span>{children}</label>);
 const opts = (a) => a.map((o) => (Array.isArray(o) ? <option key={o[0]} value={o[0]}>{o[1]}</option> : <option key={o} value={o}>{o}</option>));
-const UNITS = [['%', '%'], ['pts', 'Points']];
 const post = async (path, body) => {
   const r = await fetch(API + path, body ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : { cache: 'no-store' });
   if (!r.ok) throw new Error('Server error ' + r.status);
@@ -105,9 +105,6 @@ export default function TimeBasedPanel({ user, isSubscribed, userCredits }) {
 
   const inp = (k, props) => <input className={box} value={f[k]} onChange={(e) => setF({ ...f, [k]: e.target.value })} {...props} />;
   const sel = (k, list, num) => <select className={box} value={f[k]} onChange={(e) => setF({ ...f, [k]: num ? Number(e.target.value) : e.target.value })}>{opts(list)}</select>;
-  const setLeg = (i, k, v) => setLegs((p) => p.map((l, j) => (j === i ? { ...l, [k]: v } : l)));
-  const lin = (i, k) => <input type="number" min="0" className={box} value={legs[i][k]} placeholder="Off" onChange={(e) => setLeg(i, k, e.target.value)} />;
-  const lsel = (i, k, list) => <select className={box} value={legs[i][k]} onChange={(e) => setLeg(i, k, e.target.value)}>{opts(list)}</select>;
   const chips = (list, val, set, label) => (
     <div className="flex flex-wrap items-center gap-1"><span className="mr-1 text-[11px] font-semibold text-slate-500">{label}</span>
       {list.map((x) => <button key={x} type="button" onClick={() => set(val.includes(x) ? val.filter((y) => y !== x) : [...val, x])}
@@ -239,36 +236,7 @@ export default function TimeBasedPanel({ user, isSubscribed, userCredits }) {
       <F label="Overall MTM Stop Loss (Rs)">{inp('osl', { type: 'number', min: 0, placeholder: 'Off' })}</F>
       <F label="Overall MTM Target (Rs)">{inp('otp', { type: 'number', min: 0, placeholder: 'Off' })}</F>
     </div>);
-  const legsBlock = (
-    <div className="space-y-3">
-      {legs.map((l, i) => (
-        <div key={i} className="rounded-lg border border-slate-200 bg-slate-50 p-3">
-          <div className="mb-2 flex items-center justify-between"><b className="text-[13px]">L{i + 1} (Sell)</b>
-            {legs.length > 1 ? <button type="button" className="text-[12px] font-semibold text-red-600" onClick={() => setLegs(legs.filter((_, j) => j !== i))}>Remove</button> : null}</div>
-          <div className="grid grid-cols-2 gap-3 md:grid-cols-6">
-            <F label="CE / PE">{lsel(i, 'ty', ['CE', 'PE'])}</F>
-            <F label="Strike by">{lsel(i, 'mode', [['strike', 'ATM / ITM / OTM'], ['closest', 'Closest premium'], ['range', 'Premium range']])}</F>
-            {l.mode === 'strike' ? <F label="Strike">{lsel(i, 'strike', Array.from({ length: 21 }, (_, k) => [k - 10, k === 10 ? 'ATM' : (k < 10 ? 'ITM' : 'OTM') + Math.abs(k - 10)]))}</F> : null}
-            {l.mode === 'closest' ? <F label="Premium">{lin(i, 'prem')}</F> : null}
-            {l.mode === 'range' ? <><F label="Premium from">{lin(i, 'lo')}</F><F label="Premium to">{lin(i, 'hi')}</F></> : null}
-            <F label="Stop Loss">{lin(i, 'sl')}</F><F label="SL unit">{lsel(i, 'slU', UNITS)}</F>
-            <F label="Target">{lin(i, 'tp')}</F><F label="Target unit">{lsel(i, 'tpU', UNITS)}</F>
-            <F label="After SL">{lsel(i, 'afterSl', [['', 'Nothing'], ['Re-entry', 'Re-entry'], ['Re-execute', 'Re-execute']])}</F>
-            <F label="Times (SL)">{lsel(i, 'slN', [1, 2, 3, 4, 5, 6, 7, 8, 9, 10])}</F>
-            <F label="After Target">{lsel(i, 'afterTp', [['', 'Nothing'], ['Re-entry', 'Re-entry'], ['Re-execute', 'Re-execute']])}</F>
-            <F label="Times (Target)">{lsel(i, 'tpN', [1, 2, 3, 4, 5, 6, 7, 8, 9, 10])}</F>
-          </div>
-          <details className="mt-3"><summary className="cursor-pointer text-[12px] font-semibold text-indigo-600">Trailing SL, SL to cost, Lock and trail</summary>
-            <div className="mt-2 grid grid-cols-2 gap-3 md:grid-cols-6">
-              <F label="Trail: every">{lin(i, 'trX')}</F><F label="Trail: SL moves">{lin(i, 'trY')}</F><F label="Trail unit">{lsel(i, 'trU', UNITS)}</F>
-              <F label="SL to cost at profit">{lin(i, 'cost')}</F><F label="Cost unit">{lsel(i, 'costU', UNITS)}</F><span />
-              <F label="Lock: at profit">{lin(i, 'lkA')}</F><F label="Lock">{lin(i, 'lkB')}</F><F label="Every more">{lin(i, 'lkC')}</F><F label="Move lock">{lin(i, 'lkD')}</F><F label="Lock unit">{lsel(i, 'lkU', UNITS)}</F>
-            </div>
-          </details>
-        </div>
-      ))}
-      <button type="button" disabled={legs.length >= 50} onClick={() => setLegs([...legs, { ...NEW_LEG, ty: legs[legs.length - 1].ty === 'CE' ? 'PE' : 'CE' }])} className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-[12px] font-semibold">+ Add leg</button>
-    </div>);
+  const legsBlock = <LegsEditor legs={legs} onChange={setLegs} />;
 
   const svList = idx.baskets.filter((b) => (b.folder || '') === sv.folder || (!sv.folder && !idx.folders.some((x) => x.id === b.folder)));
   const active = idx.baskets.find((b) => b.id === openId) || null;
@@ -288,9 +256,9 @@ export default function TimeBasedPanel({ user, isSubscribed, userCredits }) {
         </div>
 
         <div className="space-y-3" style={{ display: tab === 'single' ? undefined : 'none' }}>
-          <div className={card}>{head('1', 'Setup', 'One index, weekly expiry, date period and day filter')}<div className="space-y-3">{indexBlock}{periodBlock}</div></div>
+          <div className={card}>{head('1', 'Setup', 'Index, dates, entry and exit time, overall risk')}<div className="space-y-4">{indexBlock}{periodBlock}{timeBlock}</div></div>
           <div className={card}>{head('2', 'Legs', 'Strike, SL, Target, re-entry, trail')}{legsBlock}</div>
-          <div className={card}>{head('3', 'Time and overall risk', 'Entry, exit, overall MTM SL / Target')}{timeBlock}</div>
+          
           <div className="sticky bottom-2 z-10 flex flex-wrap gap-2 rounded-xl border border-slate-200 bg-white/95 p-3 shadow-lg">
             <button type="button" disabled={!!busy} onClick={run} className="rounded-lg bg-slate-900 px-5 py-2 text-[12px] font-semibold text-white disabled:opacity-50">{busy || (isSubscribed ? 'Run Fast lane backtest (Free)' : 'Run Fast lane backtest (1 Credit)')}</button>
           </div>
@@ -308,7 +276,7 @@ export default function TimeBasedPanel({ user, isSubscribed, userCredits }) {
             </div>
           ) : null}
           <div className={card}>
-            {head('4', 'Save to basket', 'Pick a folder and basket on the left, or choose here')}
+            {head('3', 'Save to basket', 'Pick a folder and basket on the left, or choose here')}
             <div className="flex flex-wrap items-end gap-3">
               <div className="w-44"><F label="Folder"><select className={box} value={sv.folder} onChange={(e) => setSv({ folder: e.target.value, basket: '', name: '' })}><option value="">Unfiled</option>{idx.folders.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</select></F></div>
               <div className="w-52"><F label="Basket"><select className={box} value={sv.basket} onChange={(e) => setSv({ ...sv, basket: e.target.value })}><option value="">+ New basket</option>{svList.map((b) => <option key={b.id} value={b.id}>{b.name + ' (' + (b.count || 0) + ')'}</option>)}</select></F></div>
