@@ -77,7 +77,7 @@ const Spark = ({ m }) => {
   return <svg width={w} height={h}><polyline points={d} fill="none" stroke={pts[pts.length - 1] >= 0 ? GREEN : RED} strokeWidth="1.6" strokeLinejoin="round" /></svg>;
 };
 
-export default function TimeBasket({ f, legs, days, dtes, buildText, user, isSubscribed, userCredits, basket, folders, initialRows, onDirty, onSave, onSaveNew }) {
+export default function TimeBasket({ f, legs, days, dtes, buildText, user, isSubscribed, userCredits, basket, folders, initialRows, onDirty, onSave, onSaveNew, onRename, onRemove }) {
   const [g, setG] = useState({ from: '13:15', to: '13:59', every: 2, hold: 31, sl: '', tp: '', idx: 'same' });
   const [rows, setRows] = useState(initialRows || []);
   const base = useRef(initialRows || []);
@@ -452,6 +452,20 @@ export default function TimeBasket({ f, legs, days, dtes, buildText, user, isSub
               </table>
             </div>
             {shown.length > lim ? <button type="button" className={btn + ' mt-2'} onClick={() => setLim(lim + 200)}>Show more ({shown.length - lim} hidden)</button> : null}
+            {/* TIMEBASKET_V7C bottom action bar */}
+            <div className="sticky bottom-2 z-10 mt-3 flex flex-wrap items-center gap-2 rounded-xl border border-slate-200 bg-white/95 p-3 shadow-lg">
+              <button type="button" className={btn} onClick={() => { setBuild(true); window.scrollTo({ top: 0, behavior: 'smooth' }); }}>+ Add Strategy</button>
+              {basket ? (
+                <>
+                  <button type="button" className={btn} onClick={() => { const nm = window.prompt('Rename basket', basket.name); if (nm && nm.trim() && onRename) onRename(basket.id, nm.trim().slice(0, 40)); }}>Rename Basket</button>
+                  <button type="button" className={btn + ' !border-red-200 !bg-red-50 !text-red-600'} onClick={() => { if (window.confirm('Remove basket "' + basket.name + '" and all its strategies?') && onRemove) onRemove(basket.id); }}>Remove Basket</button>
+                </>
+              ) : null}
+              <span className="ml-auto" />
+              <button type="button" className={btn} disabled={!!busy || !chosen.length} onClick={() => run(chosen)}>Run selected ({chosen.length})</button>
+              <button type="button" className="rounded-md bg-emerald-600 px-4 py-1.5 text-[12px] font-bold text-white disabled:opacity-50" disabled={!!busy} onClick={() => run(rows)}>Run all {rows.length} strategies</button>
+            </div>
+            <div className="mt-2 text-right text-[11px] text-slate-500">{isSubscribed ? 'Run all is free with your plan.' : 'Run all uses 1 credit per run (not per strategy). Reports are free.'}</div>
           </>
         )}
         {msg ? <div role="alert" className="mt-2 text-[12px] font-semibold text-red-700">{msg}</div> : null}

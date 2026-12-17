@@ -294,7 +294,7 @@ export default function TimeBasedPanel({ user, isSubscribed, userCredits }) {
             <div className="mt-3 space-y-3">{indexBlock}{legsBlock}{timeBlock}</div>
           </details>
           <TimeBasket key={bk.key} f={f} legs={legs} days={days} dtes={dtes} buildText={buildText} user={user} isSubscribed={isSubscribed} userCredits={userCredits}
-            basket={active} folders={idx.folders} initialRows={bk.rows} onDirty={(d) => { dirty.current = d; }} onSave={saveOpen} onSaveNew={saveNew} />
+            basket={active} folders={idx.folders} initialRows={bk.rows} onRename={sbRenameBasket} onRemove={sbDeleteBasket} onDirty={(d) => { dirty.current = d; }} onSave={saveOpen} onSaveNew={saveNew} />
         </div>
       </div>
     </div>

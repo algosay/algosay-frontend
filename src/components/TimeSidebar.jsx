@@ -23,6 +23,7 @@ export default function TimeSidebar({ folders, baskets, activeId, error, onOpen,
   const [rv, setRv] = useState('');
   const [drag, setDrag] = useState('');
   const [over, setOver] = useState('');
+  const [help, setHelp] = useState(false);
   const ql = q.trim().toLowerCase();
   const groups = folders.map((f) => ({ id: f.id, name: f.name, real: true })).concat([{ id: 'none', name: 'Unfiled', real: false }]).map((g) => {
     const all = baskets.filter((b) => (g.real ? b.folder === g.id : !b.folder || !folders.some((f) => f.id === b.folder)));
@@ -64,6 +65,18 @@ export default function TimeSidebar({ folders, baskets, activeId, error, onOpen,
   return (
     <aside className="w-full shrink-0 overflow-hidden rounded-xl lg:w-[272px]" style={{ background: BG }}>
       <div className="py-3 text-center text-[14px] font-bold tracking-[0.25em] text-white" style={{ background: HEAD }}>BASKETS</div>
+      {/* TIMEBASKET_V7C how to use */}
+      <button type="button" onClick={() => setHelp(!help)} className="flex w-full cursor-pointer items-center justify-center gap-2 border-b border-white/40 py-2 text-[12px] font-semibold text-white hover:bg-white/15">&#9654; How To Use</button>
+      {help ? (
+        <div className="border-b border-white/40 bg-white/90 px-4 py-3 text-[12px] text-slate-700">
+          <ol className="list-decimal space-y-1 pl-4">
+            <li>Click <b>+ Folder</b>, then a folder, then <b>+ Basket</b>.</li>
+            <li>Basket tab: pick dates, generate strategies, Run all.</li>
+            <li>Click a row to open its report. Use the pencil to edit and re-test.</li>
+            <li>Click <b>Save to basket</b>. Drag baskets between folders.</li>
+          </ol>
+        </div>
+      ) : null}
       <div className="flex items-center justify-between border-b border-white/40 px-3 py-2 text-[12px] font-semibold text-white">
         <button type="button" onClick={() => { setAdd(add === 'folder' ? '' : 'folder'); setName(''); }} className="flex cursor-pointer items-center gap-1 hover:opacity-80"><b>+</b><Ico d={FOLDER} size={14} />Folder</button>
         <button type="button" onClick={() => { setAdd(add === 'basket' ? '' : 'basket'); setName(''); }} className="flex cursor-pointer items-center gap-1 hover:opacity-80"><b>+</b>Basket</button>
