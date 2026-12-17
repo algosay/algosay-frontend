@@ -49,7 +49,7 @@ const job = async (body, onPct) => {
   const { job_id: id } = await call('/bulk_fast_async', body);
   const began = Date.now(); let fails = 0;
   for (;;) {
-    await new Promise((ok) => setTimeout(ok, 1500));
+    await new Promise((ok) => setTimeout(ok, 600)); // TBPF_V1
     if (Date.now() - began > 15 * 60 * 1000) throw new Error('Timed out');
     let p;
     try { p = await call('/run_strategy_progress/' + id); fails = 0; } catch (e) { fails += 1; if (fails >= 10) throw e; continue; }
@@ -263,8 +263,8 @@ export default function TimeBasket({ f, legs, days, dtes, buildText, user, isSub
     const sigs = items.map((r) => pfSig(r));
     const need = [];
     items.forEach((r, i) => { if (!runCache.current.has(sigs[i])) need.push({ r, sig: sigs[i] }); });
-    for (let i = 0; i < need.length; i += 20) {
-      const part = need.slice(i, i + 20);
+    for (let i = 0; i < need.length; i += 50) { // TBPF_V1
+      const part = need.slice(i, i + 50);
       onStep(i, need.length);
       const out = await job({ prompts: part.map((x) => ({ no: x.r.no, raw: raw(x.r) })), fromDate: f.from, toDate: f.to, dateMode: 'prompt', slippage: Number(f.slip) || 0, weekdays: days, dtes, portfolio: true, rebuildOnly: true }, () => {});
       const by = {}; out.forEach((x) => { by[x.no] = x; });
@@ -289,10 +289,14 @@ export default function TimeBasket({ f, legs, days, dtes, buildText, user, isSub
     const title = 'Portfolio: ' + items.length + ' strategies' + (basket ? ' (' + basket.name + ')' : '');
     setRep({ no: -1, title, loading: true });
     try {
+      const _t0 = performance.now();
       const got = await pfRuns(items, () => {});
+      console.log('TBPF_V1 build runs ms', Math.round(performance.now() - _t0), 'strategies', items.length);
       if (!got.length) throw new Error('No trades for these strategies.');
       const strats = got.map((x, i) => ({ name: pfName(x.r), color: PALETTE[i % PALETTE.length], margin: x.run.summary.margin, trades: x.run.payload.trades || [], mtm: x.run.payload.mtm || {} }));
+      const _t1 = performance.now();
       const A = analyze(strats, false, 0);
+      console.log('TBPF_V1 analyze ms', Math.round(performance.now() - _t1));
       const skip = items.length - got.length;
       if (tok.current === my) setRep({ no: -1, title: skip ? title + ' - ' + skip + ' had no trades' : title, A });
     } catch (e) { if (tok.current === my) setRep({ no: -1, title, err: String(e.message || e) }); }
