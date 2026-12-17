@@ -96,6 +96,10 @@ export default function TimeBasket({ f, legs, days, dtes, buildText, user, isSub
   const [lim, setLim] = useState(200);
   const [rep, setRep] = useState(null);
   const [ed, setEd] = useState(null);
+  // TIMEBASKET_V8
+  const [toast, setToast] = useState(null);
+  const [prog, setProg] = useState(null);
+  const cancelRun = useRef(false);
   const [pfBusy, setPfBusy] = useState('');
   const [pfNote, setPfNote] = useState('');
   const [pfF, setPfF] = useState({ list: [], pick: '', loaded: false });
@@ -144,12 +148,13 @@ export default function TimeBasket({ f, legs, days, dtes, buildText, user, isSub
     if (!items.length) return;
     if (!f.from || !f.to) { setMsg('Select From and To date above.'); return; }
     if (!isSubscribed && userCredits <= 0) { setMsg('Insufficient credits. Please recharge first.'); return; }
-    setMsg(''); let paid = isSubscribed; let done = 0;
+    setMsg(''); let paid = isSubscribed; let done = 0; cancelRun.current = false; setProg({ done: 0, total: items.length });
     try {
       const prep = items.map((r) => ({ no: r.no, raw: raw(r) }));
       for (let i = 0; i < prep.length; i += CHUNK) {
         const part = prep.slice(i, i + CHUNK);
-        const out = await job({ prompts: part, fromDate: f.from, toDate: f.to, dateMode: 'prompt', slippage: Number(f.slip) || 0, weekdays: days, dtes }, (p) => setBusy(done + ' of ' + prep.length + ' done, batch ' + p + '%'));
+        if (cancelRun.current) { setMsg('Stopped. ' + done + ' of ' + prep.length + ' were run.'); break; }
+        const out = await job({ prompts: part, fromDate: f.from, toDate: f.to, dateMode: 'prompt', slippage: Number(f.slip) || 0, weekdays: days, dtes }, (p) => { setBusy(done + ' of ' + prep.length + ' done, batch ' + p + '%'); setProg({ done: done + Math.round((part.length * p) / 100), total: prep.length }); });
         if (!paid && out.some((x) => x.status === 'done')) {
           if (!(await deductUserCredit(user.uid))) throw new Error('Could not deduct the credit.');
           paid = true;
@@ -160,7 +165,7 @@ export default function TimeBasket({ f, legs, days, dtes, buildText, user, isSub
         setBusy(done + ' of ' + prep.length + ' done');
       }
     } catch (e) { setMsg(e.message); }
-    setBusy('');
+    setBusy(''); setProg(null);
   };
 
   // full report for one strategy: loaded only when it is opened, last 8 kept in memory
@@ -199,7 +204,7 @@ export default function TimeBasket({ f, legs, days, dtes, buildText, user, isSub
   const doSave = async () => {
     setSaving(true); setMsg(''); setNote('');
     const snap = rows;
-    try { await onSave(snap); base.current = snap; setNote('Saved ' + snap.length + ' strategies.'); } catch (e) { setMsg('Save failed: ' + (e.message || e)); }
+    try { await onSave(snap); base.current = snap; setNote('Saved ' + snap.length + ' strategies.'); say('Saved ' + snap.length + ' strategies'); } catch (e) { setMsg('Save failed: ' + (e.message || e)); }
     setSaving(false);
   };
   const doSaveNew = async () => {
@@ -300,10 +305,25 @@ export default function TimeBasket({ f, legs, days, dtes, buildText, user, isSub
     setPfF((p) => ({ ...p, loaded: true }));
     pfFolders(user.uid).then((list) => setPfF((p) => ({ ...p, list }))).catch(() => {});
   }, [chosen.length]); // eslint-disable-line
+  const say = (text, undo) => {
+    const id = Date.now();
+    setToast({ id, text, undo });
+    setTimeout(() => setToast((t) => (t && t.id === id ? null : t)), undo ? 7000 : 3000);
+  };
+  const removeRows = (nos) => {
+    const gone = rows.map((r, i) => ({ r, i })).filter((x) => nos.includes(x.r.no));
+    if (!gone.length) return;
+    setRows((p) => p.filter((r) => !nos.includes(r.no)));
+    say(gone.length + (gone.length === 1 ? ' strategy deleted' : ' strategies deleted'), () => setRows((p) => {
+      const out = p.slice();
+      gone.forEach((x) => out.splice(Math.min(x.i, out.length), 0, x.r));
+      return out;
+    }));
+  };
   const dup = (r) => {
     if (rows.length >= MAX) { setMsg('Maximum ' + MAX + ' strategies.'); return; }
     seq.current += 1; const n = seq.current;
-    setRows((p) => p.concat([{ ...r, no: n, res: null, before: null, why: '' }]));
+    setRows((p) => p.concat([{ ...r, no: n, res: null, before: null, why: '' }])); say('Strategy #' + n + ' copied');
   };
 
   useEffect(() => {
@@ -403,6 +423,13 @@ export default function TimeBasket({ f, legs, days, dtes, buildText, user, isSub
               <span className="flex items-center gap-1 text-[12px] text-slate-600">Range <input className={mini + ' !w-14'} value={rng.a} onChange={(e) => setRng({ ...rng, a: e.target.value })} /> to <input className={mini + ' !w-14'} placeholder="end" value={rng.b} onChange={(e) => setRng({ ...rng, b: e.target.value })} /><button type="button" className={btn} onClick={pickRange}>Select</button></span>
               <label className="flex items-center gap-1 text-[12px] text-slate-600"><input type="checkbox" checked={editRows} onChange={(e) => setEditRows(e.target.checked)} />Edit rows</label>
               <span className="text-[12px] text-slate-600">{busy}</span>
+              {prog ? (
+                <span className="flex min-w-[240px] flex-1 items-center gap-2">
+                  <span className="h-2 flex-1 overflow-hidden rounded-full bg-slate-200"><span className="block h-full rounded-full bg-emerald-500 transition-all" style={{ width: Math.round((100 * prog.done) / Math.max(1, prog.total)) + '%' }} /></span>
+                  <span className="text-[12px] font-semibold text-slate-700">{prog.done}/{prog.total}</span>
+                  <button type="button" className={btn + ' !text-red-600'} title="Stops after the current batch" onClick={() => { cancelRun.current = true; }}>Stop</button>
+                </span>
+              ) : null}
             </div>
             {chosen.length ? (
               <div className="mb-2 flex flex-wrap items-center gap-2 rounded-lg border border-indigo-200 bg-indigo-50 p-2 text-[12px]">
@@ -412,7 +439,7 @@ export default function TimeBasket({ f, legs, days, dtes, buildText, user, isSub
                 {bi('lots', 'Lots')}<button type="button" className={btn} onClick={() => { if (Number(bulk.lots) > 0) applySel((r) => touch(r, { lots: Number(bulk.lots) })); }}>Set lots</button>
                 <input className={box + ' !w-24'} type="number" placeholder="+/- min" value={bulk.shift} onChange={(e) => setBulk({ ...bulk, shift: e.target.value })} /><button type="button" className={btn} onClick={shift}>Shift time</button>
                 <button type="button" className={btn} onClick={copyOther}>Copy to {chosen[0].asset === 'Nifty' ? 'Sensex' : 'Nifty'}</button>
-                <button type="button" className={btn + ' !text-red-600'} onClick={() => { setRows((p) => p.filter((r) => !sel[r.no])); setSel({}); }}>Delete</button>
+                <button type="button" className={btn + ' !text-red-600'} onClick={() => { removeRows(chosen.map((r) => r.no)); setSel({}); }}>Delete</button>
                 <button type="button" className={btn} onClick={() => setSel({})}>Clear</button>
                 <span className="text-slate-300">|</span>
                 <button type="button" className={btn} disabled={!!busy || !!pfBusy} onClick={openPf}>Open as Portfolio</button>
@@ -445,7 +472,7 @@ export default function TimeBasket({ f, legs, days, dtes, buildText, user, isSub
                       <button type="button" title="Open full report" className={ibtn} disabled={!r.res} onClick={() => openRow(r)}><Ic d={IC_REP} /></button>{' '}
                       <button type="button" title="Update strategy" className={ibtn} disabled={!!busy} onClick={() => setEd(r)}><Ic d={IC_EDIT} /></button>{' '}
                       <button type="button" title="Duplicate" className={ibtn} onClick={() => dup(r)}><Ic d={IC_COPY} /></button>{' '}
-                      <button type="button" title="Delete" className={ibtn + ' hover:!text-red-600'} onClick={() => setRows((p) => p.filter((x) => x.no !== r.no))}><Ic d={IC_DEL} /></button>
+                      <button type="button" title="Delete" className={ibtn + ' hover:!text-red-600'} onClick={() => removeRows([r.no])}><Ic d={IC_DEL} /></button>
                     </td>
                   </tr>))}
                 </tbody>
@@ -470,6 +497,13 @@ export default function TimeBasket({ f, legs, days, dtes, buildText, user, isSub
         )}
         {msg ? <div role="alert" className="mt-2 text-[12px] font-semibold text-red-700">{msg}</div> : null}
       </Step>
+
+      {toast ? createPortal(
+        <div style={{ position: 'fixed', left: '50%', bottom: 24, transform: 'translateX(-50%)', zIndex: 10050 }} className="flex items-center gap-3 rounded-lg bg-slate-900 px-4 py-2.5 text-[13px] font-semibold text-white shadow-2xl">
+          <span>{toast.text}</span>
+          {toast.undo ? <button type="button" className="rounded bg-white/15 px-2 py-0.5 text-[12px] font-bold text-sky-300 hover:bg-white/25" onClick={() => { toast.undo(); setToast(null); }}>Undo</button> : null}
+          <button type="button" aria-label="Close" className="text-white/60 hover:text-white" onClick={() => setToast(null)}>&#10005;</button>
+        </div>, document.body) : null}
 
       {ed ? <EditModal key={ed.no} row={ed} isSubscribed={isSubscribed} onClose={() => setEd(null)} onTest={retest} onReplace={editReplace} onCopy={editCopy} /> : null}
 
