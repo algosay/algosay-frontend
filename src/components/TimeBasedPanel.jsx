@@ -1,4 +1,4 @@
-/* TIMEBASKET_V3 - Time Based: sidebar (folders, baskets) + Single Strategy | Basket tabs. Writes the exact Fast lane text, no AI call. */
+/* TBWOW_V2 TIMEBASKET_V3 - Time Based: sidebar (folders, baskets) + Single Strategy | Basket tabs. Writes the exact Fast lane text, no AI call. */
 import React, { useState, useEffect, useRef } from 'react';
 import { API } from './bulkPipeline';
 import { deductUserCredit } from '../firebase';
@@ -198,6 +198,8 @@ export default function TimeBasedPanel({ user, isSubscribed, userCredits, onClos
     if (id === openId) { setOpenId(''); dirty.current = false; setBk({ key: 'scratch' + Date.now(), rows: [] }); }
     await refresh();
   });
+
+  const moveRows = async (id, moved) => { await store.appendRows(uid, id, moved, ctx()); await refresh(); };
 
   /* ---------- single strategy run ---------- */
   const run = async () => {
@@ -448,7 +450,7 @@ export default function TimeBasedPanel({ user, isSubscribed, userCredits, onClos
             <span className="text-[12px] text-slate-500">Opens the same form as Single Strategy. Add as many strategies as you want to this basket.</span>
           </div>
           <TimeBasket key={bk.key} f={{ ...f, slip: 0 }} legs={legs} days={[]} dtes={[]} buildText={buildText} user={user} isSubscribed={isSubscribed} userCredits={userCredits}
-            basket={active} folders={idx.folders} initialRows={bk.rows} onRename={sbRenameBasket} onRemove={sbDeleteBasket} onDirty={(d) => { dirty.current = d; }} onSave={saveOpen} onSaveNew={saveNew} addRef={addRef} onAdd={() => { setAddErr(''); setAddOpen(true); }} />
+            basket={active} folders={idx.folders} baskets={idx.baskets} onMove={moveRows} initialRows={bk.rows} onRename={sbRenameBasket} onRemove={sbDeleteBasket} onDirty={(d) => { dirty.current = d; }} onSave={saveOpen} onSaveNew={saveNew} addRef={addRef} onAdd={() => { setAddErr(''); setAddOpen(true); }} />
         </div>
       </div>
 

@@ -1,4 +1,4 @@
-/* TIMEBASKET_V3 - Generator + basket list. Save / load in a basket. Click a run strategy: full Portfolio report with Prev / Next. */
+/* TBWOW_V2 TIMEBASKET_V3 - Generator + basket list. Save / load in a basket. Click a run strategy: full Portfolio report with Prev / Next. */
 import React, { useState, useRef, useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { API } from './bulkPipeline';
@@ -78,7 +78,7 @@ const Stat = ({ label, value, sub, color }) => (
 );
 // mini equity line from the month-wise P&L that Fast lane already returns
 
-export default function TimeBasket({ f, legs, days, dtes, buildText, user, isSubscribed, userCredits, basket, folders, initialRows, onDirty, onSave, onSaveNew, onRename, onRemove, addRef, onAdd }) { // TBUI_V2
+export default function TimeBasket({ f, legs, days, dtes, buildText, user, isSubscribed, userCredits, basket, folders, initialRows, onDirty, onSave, onSaveNew, onRename, onRemove, addRef, onAdd, baskets, onMove }) { // TBUI_V2
   const [g, setG] = useState({ from: '13:15', to: '13:59', every: 2, hold: 31, sl: '', tp: '', idx: 'Nifty' });
   const [rows, setRows] = useState(initialRows || []);
   const base = useRef(initialRows || []);
@@ -99,6 +99,10 @@ export default function TimeBasket({ f, legs, days, dtes, buildText, user, isSub
   const [q, setQ] = useState('');
   const [rep, setRep] = useState(null);
   const [ed, setEd] = useState(null);
+  const [ren, setRen] = useState(null);
+  const [mv, setMv] = useState('');
+  const skipRen = useRef(false);
+  const searchRef = useRef(null);
   // TIMEBASKET_V8
   const [toast, setToast] = useState(null);
   const [prog, setProg] = useState(null);
@@ -215,12 +219,12 @@ export default function TimeBasket({ f, legs, days, dtes, buildText, user, isSub
     setMsg(''); openRep(r);
   };
 
-  const val = (r) => (sort === 'no' ? -r.no : r.res && r.res[sort] !== null && r.res[sort] !== undefined ? r.res[sort] : -Infinity);
+  const val = (r) => (sort === 'no' ? -r.no : sort === 'time' ? -mins(r.entry) : r.res && r.res[sort] !== null && r.res[sort] !== undefined ? r.res[sort] : -Infinity);
   const pass = (r) => (flt === 'all' ? true : flt === 'unrun' ? !r.res : flt === 'profit' ? !!r.res && r.res.pnl > 0 : !!r.res && r.res.pnl <= 0);
   const textOf = (r) => { try { return raw(r).toLowerCase(); } catch (e) { return ''; } };
   const find = q.trim().toLowerCase();
-  const hit = (r) => !find || (/^#?\d+$/.test(find) ? r.no === Number(find.replace('#', '')) : textOf(r).includes(find));
-  const shown = rows.filter((r) => pass(r) && (idxF === 'all' || r.asset === idxF) && hit(r)).sort((a, b) => val(b) - val(a));
+  const hit = (r) => !find || (/^#?\d+$/.test(find) ? r.no === Number(find.replace('#', '')) : (String(r.name || '').toLowerCase().includes(find) || textOf(r).includes(find)));
+  const shown = rows.filter((r) => pass(r) && (idxF === 'all' || r.asset === idxF) && hit(r)).sort((a, b) => ((b.pin ? 1 : 0) - (a.pin ? 1 : 0)) || (sort === 'name' ? String(a.name || 'Strategy ' + a.no).localeCompare(String(b.name || 'Strategy ' + b.no)) : (val(b) - val(a)) || 0));
   const PER = 50;
   const pages = Math.max(1, Math.ceil(shown.length / PER));
   const pg = Math.min(page, pages - 1);
@@ -253,13 +257,18 @@ export default function TimeBasket({ f, legs, days, dtes, buildText, user, isSub
     if (!isSubscribed && !(await deductUserCredit(user.uid))) throw new Error('Could not deduct the credit.');
     return x.res;
   };
-  const pick = (d) => ({ asset: d.asset, entry: d.entry, exit: d.exit, lots: d.lots, osl: d.osl, otp: d.otp, sl: d.sl, tp: d.tp, legs: d.legs });
+  const pick = (d) => ({ name: String(d.name || '').trim(), asset: d.asset, entry: d.entry, exit: d.exit, lots: d.lots, osl: d.osl, otp: d.otp, sl: d.sl, tp: d.tp, legs: d.legs });
   const editReplace = (no, d, res) => {
     raw(d);
-    setRows((p) => p.map((r) => (r.no === no ? { ...r, ...pick(d), res: res || null, before: r.res || r.before, why: '' } : r)));
+    setRows((p) => p.map((r) => {
+      if (r.no !== no) return r;
+      const same = !res && JSON.stringify({ ...pick(d), name: 0 }) === JSON.stringify({ ...pick(r), name: 0 });
+      return { ...r, ...pick(d), res: same ? r.res : (res || null), before: same ? r.before : (r.res || r.before), why: same ? r.why : '' };
+    }));
     setEd(null);
   };
   const editCopy = (d, res) => {
+    if (!String(d.name || '').trim()) throw new Error('Give the copy a name.');
     raw(d);
     if (rows.length >= MAX) throw new Error('Maximum ' + MAX + ' strategies.');
     seq.current += 1; const n = seq.current;
@@ -374,7 +383,7 @@ export default function TimeBasket({ f, legs, days, dtes, buildText, user, isSub
   const dup = (r) => {
     if (rows.length >= MAX) { setMsg('Maximum ' + MAX + ' strategies.'); return; }
     seq.current += 1; const n = seq.current;
-    setRows((p) => p.concat([{ ...r, no: n, res: null, before: null, why: '' }])); say('Strategy #' + n + ' copied');
+    setRows((p) => p.concat([{ ...r, no: n, name: r.name ? r.name + ' copy' : '', pin: false, res: null, before: null, why: '' }])); say('Strategy #' + n + ' copied');
   };
 
   useEffect(() => {
@@ -392,6 +401,43 @@ export default function TimeBasket({ f, legs, days, dtes, buildText, user, isSub
     return () => { document.body.style.overflow = b; window.removeEventListener('keydown', h); };
   }, [isRep]);
 
+  const renameRow = (no, v) => {
+    setRen(null);
+    if (skipRen.current) { skipRen.current = false; return; }
+    const nm = String(v || '').trim().slice(0, 40);
+    if (!nm) return;
+    setRows((p) => p.map((r) => (r.no === no ? { ...r, name: nm } : r)));
+  };
+  const togglePin = (no) => setRows((p) => p.map((r) => (r.no === no ? { ...r, pin: !r.pin } : r)));
+  const delChosen = () => {
+    if (!chosen.length) return;
+    if (window.confirm('Delete ' + chosen.length + ' selected strategies? You can undo for a few seconds.')) { removeRows(chosen.map((r) => r.no)); setSel({}); }
+  };
+  const moveChosen = async () => {
+    if (!mv || !chosen.length || !onMove) return;
+    const tgt = (baskets || []).find((b) => b.id === mv);
+    if (!tgt) return;
+    setMsg(''); setBusy('Moving...');
+    try {
+      const out = chosen.map((r) => ({ ...r, no: 0, before: null, why: '', pin: false }));
+      await onMove(mv, out);
+      const gone = chosen.map((r) => r.no);
+      const keep = rows.filter((r) => !gone.includes(r.no));
+      setRows(keep);
+      await onSave(keep); base.current = keep;
+      setSel({}); setMv('');
+      say(gone.length + (gone.length === 1 ? ' strategy' : ' strategies') + ' moved to ' + tgt.name);
+    } catch (e) { setMsg('Move failed: ' + (e.message || e)); }
+    setBusy('');
+  };
+  useEffect(() => {
+    const h = (e) => {
+      const t = e.target && e.target.tagName;
+      if (e.key === '/' && t !== 'INPUT' && t !== 'SELECT' && t !== 'TEXTAREA' && searchRef.current) { e.preventDefault(); searchRef.current.focus(); }
+    };
+    window.addEventListener('keydown', h);
+    return () => window.removeEventListener('keydown', h);
+  }, []);
   const allOn = visible.length > 0 && visible.every((r) => sel[r.no]);
   const toggleAll = () => { const n = { ...sel }; visible.forEach((r) => { if (allOn) delete n[r.no]; else n[r.no] = true; }); setSel(n); };
   const pickRange = () => {
@@ -522,11 +568,30 @@ export default function TimeBasket({ f, legs, days, dtes, buildText, user, isSub
             <div className="mb-2 flex flex-wrap items-center gap-2">
               <label className="flex items-center gap-1 text-[12px] text-slate-600"><input type="checkbox" checked={editRows} onChange={(e) => setEditRows(e.target.checked)} />Edit rows</label>
               <span className="text-[12px] text-slate-600">{busy}</span>
+              <span className="ml-auto flex flex-wrap items-center gap-1">
+                {['all', 'Nifty', 'Sensex'].map((k) => <button key={k} type="button" onClick={() => { setIdxF(k); setPage(0); }} className={'rounded-full border px-3 py-1 text-[11px] font-bold ' + (idxF === k ? 'border-indigo-600 bg-indigo-600 text-white' : 'border-slate-300 bg-white text-slate-600')}>{k === 'all' ? 'All' : k}</button>)}
+                <span className="mx-1 h-4 w-px bg-slate-300" />
+                {[['all', 'Any'], ['profit', 'Profit'], ['loss', 'Loss'], ['unrun', 'Not run']].map(([k, label]) => <button key={k} type="button" onClick={() => { setFlt(k); setPage(0); }} className={'rounded-full border px-3 py-1 text-[11px] font-bold ' + (flt === k ? 'border-emerald-600 bg-emerald-600 text-white' : 'border-slate-300 bg-white text-slate-600')}>{label}</button>)}
+                <input ref={searchRef} className={box + ' !w-44'} placeholder="Search name or #  ( / )" value={q} onChange={(e) => { setQ(e.target.value); setPage(0); }} />
+                <select className={box + ' !w-auto'} value={sort} onChange={(e) => setSort(e.target.value)}>
+                  <option value="no">Order added</option><option value="pnl">P&amp;L high to low</option><option value="time">Entry time</option><option value="name">Name A-Z</option>
+                </select>
+              </span>
             </div>
             {rows.length ? (
               <div className="mb-2 flex flex-wrap items-center gap-2 rounded-lg border border-indigo-200 bg-indigo-50 p-2 text-[12px]">
                 <b>{chosen.length} selected</b>
                 <button type="button" className={btn} disabled={!!busy || !!pfBusy || !chosen.length} onClick={openPf}>Open as Portfolio</button>
+                {basket && (baskets || []).filter((b) => b.id !== basket.id).length ? (
+                  <>
+                    <select className={box + ' !w-auto'} value={mv} onChange={(e) => setMv(e.target.value)}>
+                      <option value="">Move to basket...</option>
+                      {(baskets || []).filter((b) => b.id !== basket.id).map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
+                    </select>
+                    <button type="button" className={btn} disabled={!mv || !chosen.length || !!busy} onClick={moveChosen}>Move</button>
+                  </>
+                ) : null}
+                <button type="button" className={btn + ' !border-red-200 !bg-red-50 !text-red-600'} disabled={!chosen.length || !!busy} onClick={delChosen}>Delete selected</button>
                 
                 <button type="button" className={btn} disabled={!!busy || !!pfBusy || !chosen.length} onClick={() => setAsk({ folder: '', name: '' })}>{pfBusy || 'Save to Portfolio'}</button>
                 {pfNote ? <span className="font-semibold text-emerald-700">{pfNote}</span> : null}
@@ -553,9 +618,15 @@ export default function TimeBasket({ f, legs, days, dtes, buildText, user, isSub
                           <button type="button" className="w-16 rounded border border-emerald-600 py-1 font-bold text-emerald-700 hover:bg-emerald-50 disabled:opacity-50" disabled={!!busy} onClick={() => run([r])}>{live.includes(r.no) ? <span className="inline-block h-3 w-3 animate-spin rounded-full border-2 border-emerald-600 border-t-transparent align-middle" /> : x ? '\u2713 RUN' : 'RUN'}</button>
                         </span>
                         <span className="rounded bg-indigo-600 px-2 py-1 text-[11px] font-bold text-white">#S-{r.no}</span>
-                        <span className="min-w-0 flex-1 truncate font-semibold">{r.name || 'Strategy ' + r.no} <span className="font-normal text-slate-400">{r.asset}</span></span>
+                        <span onClick={stop} className="flex min-w-0 flex-1 items-center gap-1">
+                          <button type="button" title={r.pin ? 'Unpin' : 'Pin to top'} className={'text-[15px] leading-none ' + (r.pin ? 'text-amber-500' : 'text-slate-300 hover:text-amber-400')} onClick={() => togglePin(r.no)}>{r.pin ? '\u2605' : '\u2606'}</button>
+                          {ren && ren.no === r.no
+                            ? <input autoFocus className={mini + ' !w-56 font-semibold'} maxLength={40} value={ren.v} onChange={(e) => setRen({ no: r.no, v: e.target.value })} onBlur={() => renameRow(r.no, ren.v)} onKeyDown={(e) => { if (e.key === 'Enter') e.target.blur(); else if (e.key === 'Escape') { skipRen.current = true; e.target.blur(); } }} />
+                            : <span title="Click to rename" className="min-w-0 cursor-text truncate font-semibold hover:text-indigo-700" onClick={() => setRen({ no: r.no, v: r.name || '' })}>{r.name || 'Strategy ' + r.no}</span>}
+                        </span>
                         <span className="flex items-center gap-2" onClick={stop}>
-                          {editRows ? <><input type="time" className={mini} value={r.entry} onChange={(e) => e.target.value && upd(r.no, { entry: e.target.value })} /><input type="time" className={mini} value={r.exit} onChange={(e) => e.target.value && upd(r.no, { exit: e.target.value })} /></> : <span className="rounded bg-slate-100 px-2 py-1 text-slate-600">{r.entry} - {r.exit}</span>}
+                          {editRows ? <><input type="time" className={mini} value={r.entry} onChange={(e) => e.target.value && upd(r.no, { entry: e.target.value })} /><input type="time" className={mini} value={r.exit} onChange={(e) => e.target.value && upd(r.no, { exit: e.target.value })} /></> : <span className="rounded bg-slate-100 px-2 py-1 text-slate-600"><b className={'mr-1 rounded px-1 text-[10px] text-white ' + (r.asset === 'Sensex' ? 'bg-fuchsia-600' : 'bg-sky-600')} title={r.asset}>{r.asset === 'Sensex' ? 'S' : 'N'}</b>{r.entry} - {r.exit}</span>}
+                          <span className="w-20 text-right text-[13px] font-bold" style={{ color: x ? (x.pnl >= 0 ? GREEN : RED) : '#94A3B8' }}>{x ? (x.trades ? fmt(Math.round(x.pnl)) : 'No trades') : '-'}</span>
                           <label className="flex items-center gap-1 text-slate-400"><input type="number" min="1" className={mini + ' !w-12'} value={r.lots} onChange={(e) => Number(e.target.value) > 0 && upd(r.no, { lots: Number(e.target.value) })} />x</label>
                           <label className="flex items-center gap-1 text-slate-400">Slip %<input type="number" min="0" step="0.1" className={mini + ' !w-14'} value={r.slip ?? f.slip ?? 0} onChange={(e) => upd(r.no, { slip: e.target.value })} /></label>
                           <span className="flex gap-1">{[4, 3, 2, 1, 0].map((d) => <button type="button" key={d} className={'rounded border px-1.5 py-1 text-[11px] font-semibold ' + (on.includes(d) ? 'border-indigo-600 bg-indigo-600 text-white' : 'border-slate-300 bg-white text-slate-500')} onClick={() => upd(r.no, { dtes: on.includes(d) ? on.filter((v) => v !== d) : on.concat(d).sort() })}>{d} DTE</button>)}</span>
