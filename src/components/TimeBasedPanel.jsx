@@ -6,6 +6,7 @@ import TimeBasket from './TimeBasket';
 import TimeSidebar from './TimeSidebar';
 import LegsEditor from './TimeLegs'; // TIMEBASKET_V7B
 import * as store from './tbStore';
+import { analyze, ReportBody } from './PortfolioView'; // TBREPORT_V1
 
 const STEP = { Nifty: 50, Sensex: 100 };
 const LOT = { Nifty: 65, Sensex: 20 }; // TIMEBASKET_V14 current lot sizes
@@ -109,6 +110,7 @@ export default function TimeBasedPanel({ user, isSubscribed, userCredits }) {
   const [busy, setBusy] = useState('');
   const [err, setErr] = useState('');
   const [res, setRes] = useState(null);
+  const [rep, setRep] = useState(null); // TBREPORT_V1
   const [tab, setTab] = useState('single');
   const [idx, setIdx] = useState({ folders: [], baskets: [] });
   const [openId, setOpenId] = useState('');
@@ -191,7 +193,7 @@ export default function TimeBasedPanel({ user, isSubscribed, userCredits }) {
 
   /* ---------- single strategy run ---------- */
   const run = async () => {
-    setErr(''); setRes(null); setSvMsg('');
+    setErr(''); setRes(null); setRep(null); setSvMsg('');
     const t = buildText(f, legs);
     if (t.why) { setErr(t.why); return; }
     if (!isSubscribed && userCredits <= 0) { setErr('Insufficient credits. Please recharge first.'); return; }
@@ -201,7 +203,7 @@ export default function TimeBasedPanel({ user, isSubscribed, userCredits }) {
       if (!st.available) throw new Error('Fast lane is not available: ' + st.reason);
       const chk = (await post('/bulk_fast_check', { prompts: [{ no: 1, raw: t.text }] })).results[0];
       if (!chk.fast) throw new Error('Fast lane cannot run this: ' + chk.reason);
-      const job = await post('/bulk_fast_async', { prompts: [{ no: 1, raw: t.text }], fromDate: f.from, toDate: f.to, dateMode: 'prompt', slippage: N(f.slip), weekdays: days, dtes });
+      const job = await post('/bulk_fast_async', { prompts: [{ no: 1, raw: t.text }], fromDate: f.from, toDate: f.to, dateMode: 'prompt', slippage: N(f.slip), weekdays: days, dtes, portfolio: true });
       let p; let fails = 0; const began = Date.now();
       for (;;) {
         await new Promise((ok) => setTimeout(ok, 1500));
@@ -215,6 +217,7 @@ export default function TimeBasedPanel({ user, isSubscribed, userCredits }) {
       if (x.status !== 'done') throw new Error(x.reason || 'Fast lane could not run this');
       if (!isSubscribed && !(await deductUserCredit(user.uid))) throw new Error('Could not deduct the credit.');
       setRes(x.res);
+      try { if (x.run && x.run.payload) setRep(analyze([{ name: x.run.name, color: '#1d4ed8', margin: x.run.summary.margin, trades: x.run.payload.trades || [], mtm: x.run.payload.mtm || {} }], false, 0)); else setRep(null); } catch (e2) { setRep(null); }
     } catch (e) { setErr(String(e.message || e)); }
     setBusy('');
   };
@@ -324,7 +327,9 @@ export default function TimeBasedPanel({ user, isSubscribed, userCredits }) {
             <button type="button" disabled={!!busy} onClick={run} className="rounded-lg bg-slate-900 px-5 py-2 text-[12px] font-semibold text-white disabled:opacity-50">{busy || (isSubscribed ? 'Run Fast lane backtest (Free)' : 'Run Fast lane backtest (1 Credit)')}</button>
           </div>
           {err ? <div role="alert" className="rounded-lg border border-red-300 bg-red-50 p-3 text-[13px] font-semibold text-red-700">{err}</div> : null}
-          {res ? (
+          {rep ? (
+            <div className="mt-4"><ReportBody A={rep} strats={rep.strats} /></div>
+          ) : res ? (
             <div className={card}>
               <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
                 {[['Net P&L (Rs)', show(res.pnl)], ['Trades', show(res.trades)], ['Trade win', show(res.tradeWin, '%')], ['Day win', show(res.dayWin, '%')],
