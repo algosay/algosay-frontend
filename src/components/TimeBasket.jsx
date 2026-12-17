@@ -21,7 +21,8 @@ const list = (s) => String(s).split(',').map((x) => x.trim()).filter((x) => Numb
 const box = 'w-full rounded-md border border-slate-300 bg-white px-2 py-1.5 text-[12px]';
 const mini = 'w-full rounded border border-slate-300 bg-white px-1 py-1 text-[11px]';
 const btn = 'rounded-md border border-slate-300 bg-white px-3 py-1.5 text-[12px] font-semibold disabled:opacity-50';
-const card = 'rounded-xl border border-slate-200 bg-white p-4';
+const card = 'rounded-xl border border-slate-200 bg-white p-4 shadow-sm';
+// TIMEBASKET_V10
 // TIMEBASKET_V7 - icon buttons
 const Ic = ({ d }) => <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d={d} /></svg>;
 const IC_REP = 'M5 20V11M12 20V4M19 20v-6';
@@ -59,7 +60,7 @@ const job = async (body, onPct) => {
 const Step = ({ n, title, hint, children }) => (
   <div className={card}>
     <div className="mb-3 flex flex-wrap items-center gap-2">
-      <span className="flex h-6 w-6 items-center justify-center rounded-full bg-slate-900 text-[12px] font-bold text-white">{n}</span>
+      <span className="flex h-6 w-6 items-center justify-center rounded-full bg-sky-500 text-[12px] font-bold text-white">{n}</span>
       <b className="text-[14px]">{title}</b>
       <span className="text-[11px] text-slate-500">{hint}</span>
     </div>
@@ -67,9 +68,9 @@ const Step = ({ n, title, hint, children }) => (
   </div>
 );
 const Stat = ({ label, value, sub, color }) => (
-  <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2">
+  <div className="rounded-xl border border-slate-200 bg-white px-4 py-3 shadow-sm" style={{ borderTop: '3px solid ' + (color || '#4FB3D9') }}>
     <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">{label}</div>
-    <div className="text-[16px] font-bold" style={{ color: color || '#0B1530' }}>{value}</div>
+    <div className="text-[22px] font-bold leading-tight" style={{ color: color || '#0B1530' }}>{value}</div>
     {sub ? <div className="truncate text-[10px] text-slate-400">{sub}</div> : null}
   </div>
 );
@@ -468,7 +469,7 @@ export default function TimeBasket({ f, legs, days, dtes, buildText, user, isSub
               <table className="w-full text-[12px]">
                 <thead className="sticky top-0 z-10 bg-slate-100 text-[11px] uppercase tracking-wide text-slate-500"><tr><th className="px-2 py-2"><input type="checkbox" checked={allOn} onChange={toggleAll} /></th>{['#', 'Index', 'Time', 'Lots', 'SL', 'Target', 'Net P&L', 'Max DD', 'R/MDD', 'Day win %', 'Trend', ''].map(th)}</tr></thead>
                 <tbody>{visible.map((r) => (
-                  <tr key={r.no} onClick={() => openRow(r)} className={'h-11 border-b border-slate-100 text-right ' + (r.res ? 'cursor-pointer hover:bg-slate-50 ' : '') + (sel[r.no] ? 'bg-indigo-50/60' : '')}>
+                  <tr key={r.no} onClick={() => openRow(r)} className={'h-11 border-b border-slate-100 text-right ' + (r.res ? 'cursor-pointer hover:bg-sky-50 ' : '') + (sel[r.no] ? 'bg-sky-100/60' : '')}>
                     <td className="px-2" onClick={stop}><input type="checkbox" checked={!!sel[r.no]} onChange={() => setSel({ ...sel, [r.no]: !sel[r.no] })} /></td>
                     <td className="px-2"><span className="rounded bg-slate-100 px-1.5 py-0.5 text-[11px] font-bold text-slate-600">#{r.no}</span></td><td className="px-2"><span className={'rounded px-1.5 py-0.5 text-[11px] font-semibold ' + (r.asset === 'Nifty' ? 'bg-indigo-50 text-indigo-700' : 'bg-amber-50 text-amber-700')}>{r.asset}</span></td>
                     {editRows ? (

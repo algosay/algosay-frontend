@@ -75,10 +75,18 @@ const post = async (path, body) => {
   if (!r.ok) throw new Error('Server error ' + r.status);
   return r.json();
 };
-const card = 'rounded-xl border border-slate-200 bg-white p-4';
+const card = 'rounded-xl border border-slate-200 bg-white p-4 shadow-sm';
+// TIMEBASKET_V10 - shared polish for the Time Based screen
+const TB_CSS = `
+.tb-root button { transition: background-color .15s, border-color .15s, box-shadow .15s, opacity .15s; }
+.tb-root button:not(:disabled):active { transform: translateY(1px); }
+.tb-root input:focus, .tb-root select:focus { outline: none; border-color: #4FB3D9; box-shadow: 0 0 0 3px rgba(79,179,217,.25); }
+.tb-root table { font-variant-numeric: tabular-nums; }
+.tb-root tbody tr { transition: background-color .12s; }
+`;
 const head = (n, t, h) => (
   <div className="mb-3 flex flex-wrap items-center gap-2">
-    <span className="flex h-6 w-6 items-center justify-center rounded-full bg-slate-900 text-[12px] font-bold text-white">{n}</span>
+    <span className="flex h-6 w-6 items-center justify-center rounded-full bg-sky-500 text-[12px] font-bold text-white">{n}</span>
     <b className="text-[14px]">{t}</b><span className="text-[11px] text-slate-500">{h}</span>
   </div>
 );
@@ -252,11 +260,12 @@ export default function TimeBasedPanel({ user, isSubscribed, userCredits }) {
   const svList = idx.baskets.filter((b) => (b.folder || '') === sv.folder || (!sv.folder && !idx.folders.some((x) => x.id === b.folder)));
   const active = idx.baskets.find((b) => b.id === openId) || null;
   const tabBtn = (k, label) => (
-    <button key={k} type="button" onClick={() => setTab(k)} className={'rounded-lg px-5 py-2 text-[13px] font-bold transition ' + (tab === k ? 'bg-indigo-600 text-white shadow' : 'text-slate-600 hover:bg-white/70')}>{label}</button>
+    <button key={k} type="button" onClick={() => setTab(k)} className={'rounded-lg px-5 py-2 text-[13px] font-bold transition ' + (tab === k ? 'bg-sky-600 text-white shadow' : 'text-slate-600 hover:bg-white/70')}>{label}</button>
   );
 
   return (
-    <div className="mt-4 flex flex-col gap-4 lg:flex-row lg:items-start">
+    <div className="tb-root mt-4 flex flex-col gap-4 lg:flex-row lg:items-start">
+      <style>{TB_CSS}</style>
       <TimeSidebar folders={idx.folders} baskets={idx.baskets} activeId={openId} error={sbMsg}
         onOpen={sbOpen} onCreateFolder={sbCreateFolder} onCreateBasket={sbCreateBasket} onRenameFolder={sbRenameFolder} onDeleteFolder={sbDeleteFolder}
         onRenameBasket={sbRenameBasket} onMoveBasket={sbMove} onDeleteBasket={sbDeleteBasket} />
