@@ -7,7 +7,7 @@ const GREEN = '#1F9D6B';
 const RED = '#D64545';
 const box = 'w-full rounded-md border border-slate-300 bg-white px-2 py-1.5 text-[12px] text-slate-800';
 const btn = 'rounded-md border border-slate-300 bg-white px-3 py-1.5 text-[12px] font-semibold disabled:opacity-50';
-const CMP = [['Net P&L (Rs)', 'pnl'], ['Trades', 'trades'], ['Trade win %', 'tradeWin'], ['Day win %', 'dayWin'], ['Max drawdown', 'maxDD'], ['R / MDD', 'rmdd'], ['Profit factor', 'pf']];
+const CMP = [['Net P&L (Rs)', 'pnl'], ['After charges', 'afterCharges'], ['Expectancy / day', 'expDay'], ['Avg win day', 'avgWinD'], ['Avg loss day', 'avgLossD'], ['Max drawdown', 'maxDD'], ['Worst day', 'worstDay'], ['Longest DD (days)', 'ddDays'], ['R / MDD', 'rmdd'], ['Trades', 'trades'], ['Trade win %', 'tradeWin'], ['Day win %', 'dayWin'], ['Profit factor (days)', 'pf'], ['Expectancy ratio', 'expRatio']]; // TBUI_V4
 const fmt = (v) => (v === null || v === undefined ? '-' : Number(v).toLocaleString('en-IN'));
 const F = ({ label, children }) => (<label className="block"><span className="mb-1 block text-[11px] font-semibold text-slate-500">{label}</span>{children}</label>);
 
@@ -64,11 +64,11 @@ export default function EditModal({ row, isSubscribed, onClose, onTest, onReplac
             <div className="mt-4 overflow-auto rounded-lg border border-slate-200">
               <table className="w-full text-[12px]">
                 <thead className="bg-slate-100"><tr><th className="px-3 py-2 text-left">Result</th><th className="px-3 py-2 text-right">Before (saved)</th><th className="px-3 py-2 text-right">After (re-test)</th></tr></thead>
-                <tbody>{CMP.map(([label, k]) => (
+                <tbody>{CMP.concat(Object.keys({ ...((was || {}).monthly), ...((res || {}).monthly) }).sort().map((m) => ['Month ' + m, m, true])).map(([label, k, mon]) => (
                   <tr key={k} className="border-t border-slate-100">
                     <td className="px-3 py-1.5">{label}</td>
-                    <td className="px-3 py-1.5 text-right">{was ? fmt(was[k]) : '-'}</td>
-                    <td className="px-3 py-1.5 text-right font-semibold" style={res && k === 'pnl' ? { color: res.pnl >= 0 ? GREEN : RED } : undefined}>{res ? fmt(res[k]) : '-'}</td>
+                    <td className="px-3 py-1.5 text-right">{was ? fmt(mon ? (was.monthly || {})[k] : was[k]) : '-'}</td>
+                    <td className="px-3 py-1.5 text-right font-semibold" style={res && k === 'pnl' ? { color: res.pnl >= 0 ? GREEN : RED } : undefined}>{res ? fmt(mon ? (res.monthly || {})[k] : res[k]) : '-'}</td>
                   </tr>))}
                 </tbody>
               </table>
