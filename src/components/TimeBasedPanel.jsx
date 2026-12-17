@@ -112,6 +112,13 @@ export default function TimeBasedPanel({ user, isSubscribed, userCredits }) {
   const [svMsg, setSvMsg] = useState('');
   const [svBusy, setSvBusy] = useState(false);
   const dirty = useRef(false);
+  const [side, setSide] = useState(false); // TIMEBASKET_V12 basket drawer
+  useEffect(() => {
+    if (!side) return undefined;
+    const esc = (e) => { if (e.key === 'Escape' && e.target.tagName !== 'INPUT') setSide(false); };
+    window.addEventListener('keydown', esc);
+    return () => window.removeEventListener('keydown', esc);
+  }, [side]);
 
   const inp = (k, props) => <input className={box} value={f[k]} onChange={(e) => setF({ ...f, [k]: e.target.value })} {...props} />;
   const sel = (k, list, num) => <select className={box} value={f[k]} onChange={(e) => setF({ ...f, [k]: num ? Number(e.target.value) : e.target.value })}>{opts(list)}</select>;
@@ -140,7 +147,7 @@ export default function TimeBasedPanel({ user, isSubscribed, userCredits }) {
     }
     dirty.current = false;
     setBk({ key: id + ':' + Date.now(), rows: d.rows });
-    setOpenId(id); setTab('basket'); setSbMsg('');
+    setOpenId(id); setTab('basket'); setSbMsg(''); setSide(false);
   };
   const saveOpen = async (rows) => { await store.saveBasket(uid, openId, rows, ctx()); await refresh(); };
   const saveNew = async (name, folder, rows) => {
@@ -264,11 +271,18 @@ export default function TimeBasedPanel({ user, isSubscribed, userCredits }) {
   );
 
   return (
-    <div className="tb-root mt-4 flex flex-col gap-4 lg:flex-row lg:items-start">
+    <div className="tb-root mt-4">
       <style>{TB_CSS}</style>
+      <style>{'@keyframes tbSlide{from{transform:translateX(-100%)}to{transform:none}}'}</style>
+      <div style={{ display: side ? 'block' : 'none', position: 'fixed', inset: 0, zIndex: 10000 }}>
+        <div onClick={() => setSide(false)} style={{ position: 'absolute', inset: 0, background: 'rgba(15,23,42,0.45)' }} />
+        <div style={{ position: 'absolute', top: 0, bottom: 0, left: 0, width: 'min(272px, 88vw)', overflowY: 'auto', background: '#58B5D8', boxShadow: '0 0 30px rgba(0,0,0,0.3)', animation: 'tbSlide .18s ease-out' }}>
+          <button type="button" onClick={() => setSide(false)} className="block w-full cursor-pointer px-4 py-2 text-right text-[12px] font-bold text-white hover:bg-white/15">&times; Close</button>
       <TimeSidebar folders={idx.folders} baskets={idx.baskets} activeId={openId} error={sbMsg}
         onOpen={sbOpen} onCreateFolder={sbCreateFolder} onCreateBasket={sbCreateBasket} onRenameFolder={sbRenameFolder} onDeleteFolder={sbDeleteFolder}
         onRenameBasket={sbRenameBasket} onMoveBasket={sbMove} onDeleteBasket={sbDeleteBasket} />
+        </div>
+      </div>
       <div className="min-w-0 flex-1 space-y-3">
         {/* TIMEBASKET_V9 welcome card */}
         {idxLoaded && !idx.folders.length && !idx.baskets.length && !openId ? (
@@ -285,9 +299,13 @@ export default function TimeBasedPanel({ user, isSubscribed, userCredits }) {
             </div>
           </div>
         ) : null}
-        <div className="inline-flex rounded-xl bg-slate-200 p-1">
-          {tabBtn('single', 'Single Strategy')}
-          {tabBtn('basket', 'Basket' + (active ? ': ' + active.name : ''))}
+        <div className="flex flex-wrap items-center gap-2">
+          <button type="button" onClick={() => setSide(true)} className="cursor-pointer rounded-xl px-4 py-2 text-[13px] font-bold text-white shadow" style={{ background: '#3B9CC2' }}>&#9776; Baskets ({idx.baskets.length})</button>
+          <div className="inline-flex rounded-xl bg-slate-200 p-1">
+            {tabBtn('single', 'Single Strategy')}
+            {tabBtn('basket', 'Basket' + (active ? ': ' + active.name : ''))}
+          </div>
+          {sbMsg && !side ? <span role="alert" className="text-[12px] font-semibold text-red-700">{sbMsg}</span> : null}
         </div>
 
         <div className="space-y-3" style={{ display: tab === 'single' ? undefined : 'none' }}>
@@ -311,7 +329,7 @@ export default function TimeBasedPanel({ user, isSubscribed, userCredits }) {
             </div>
           ) : null}
           <div className={card}>
-            {head('3', 'Save to basket', 'Pick a folder and basket on the left, or choose here')}
+            {head('3', 'Save to basket', 'Choose a folder and basket here')}
             <div className="flex flex-wrap items-end gap-3">
               <div className="w-44"><F label="Folder"><select className={box} value={sv.folder} onChange={(e) => setSv({ folder: e.target.value, basket: '', name: '' })}><option value="">Unfiled</option>{idx.folders.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</select></F></div>
               <div className="w-52"><F label="Basket"><select className={box} value={sv.basket} onChange={(e) => setSv({ ...sv, basket: e.target.value })}><option value="">+ New basket</option>{svList.map((b) => <option key={b.id} value={b.id}>{b.name + ' (' + (b.count || 0) + ')'}</option>)}</select></F></div>
