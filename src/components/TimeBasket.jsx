@@ -4,6 +4,7 @@ import { createPortal } from 'react-dom';
 import { API } from './bulkPipeline';
 import { deductUserCredit } from '../firebase';
 import { analyze, ReportBody } from './PortfolioView';
+import { CombinedMatrix } from './BulkStrategyRunner'; // TIMEREPORT_V11
 import EditModal from './TimeEditModal'; // TIMEBASKET_V4
 import TimeMatrix from './TimeMatrix'; // TIMEBASKET_V5
 import { savePfRun, pfFolders, pfCount } from './tbPortfolio'; // TIMEBASKET_V6
@@ -101,7 +102,9 @@ export default function TimeBasket({ f, legs, days, dtes, buildText, user, isSub
   const [editRows, setEditRows] = useState(false);
   const [rng, setRng] = useState({ a: '1', b: '' });
   const [bulk, setBulk] = useState({ sl: '', tp: '', lots: '', shift: '' });
-  const [lim, setLim] = useState(200);
+  const [page, setPage] = useState(0);
+  const [idxF, setIdxF] = useState('all');
+  const [q, setQ] = useState('');
   const [rep, setRep] = useState(null);
   const [ed, setEd] = useState(null);
   // TIMEBASKET_V8
@@ -201,8 +204,14 @@ export default function TimeBasket({ f, legs, days, dtes, buildText, user, isSub
 
   const val = (r) => (sort === 'no' ? -r.no : r.res && r.res[sort] !== null && r.res[sort] !== undefined ? r.res[sort] : -Infinity);
   const pass = (r) => (flt === 'all' ? true : flt === 'unrun' ? !r.res : flt === 'profit' ? !!r.res && r.res.pnl > 0 : !!r.res && r.res.pnl <= 0);
-  const shown = rows.filter(pass).sort((a, b) => val(b) - val(a));
-  const visible = shown.slice(0, lim);
+  const textOf = (r) => { try { return raw(r).toLowerCase(); } catch (e) { return ''; } };
+  const find = q.trim().toLowerCase();
+  const hit = (r) => !find || (/^#?\d+$/.test(find) ? r.no === Number(find.replace('#', '')) : textOf(r).includes(find));
+  const shown = rows.filter((r) => pass(r) && (idxF === 'all' || r.asset === idxF) && hit(r)).sort((a, b) => val(b) - val(a));
+  const PER = 50;
+  const pages = Math.max(1, Math.ceil(shown.length / PER));
+  const pg = Math.min(page, pages - 1);
+  const visible = shown.slice(pg * PER, (pg + 1) * PER);
   const nav = shown.filter((r) => r.res);
   const pos = rep ? nav.findIndex((r) => r.no === rep.no) : -1;
   const go = (d) => { if (pos < 0) return; const t = nav[pos + d]; if (t) openRep(t); };
@@ -265,16 +274,16 @@ export default function TimeBasket({ f, legs, days, dtes, buildText, user, isSub
     while (runCache.current.size > 60) runCache.current.delete(runCache.current.keys().next().value);
     return got;
   };
-  const pfItems = () => {
+  const pfItems = (max) => {
     const items = chosen.filter((r) => r.res);
     if (!items.length) { setMsg('Select strategies that have been run first.'); return null; }
-    if (items.length > PF_MAX) { setMsg('Select at most ' + PF_MAX + ' strategies at a time (you selected ' + items.length + ').'); return null; }
+    if (items.length > max) { setMsg('Select at most ' + max + ' strategies at a time (you selected ' + items.length + ').'); return null; }
     if (!f.from || !f.to) { setMsg('Select From and To date in Period and filters.'); return null; }
     setMsg(''); setPfNote('');
     return items;
   };
   const openPf = async () => {
-    const items = pfItems();
+    const items = pfItems(PF_MAX);
     if (!items) return;
     const my = tok.current + 1; tok.current = my;
     const title = 'Portfolio: ' + items.length + ' strategies' + (basket ? ' (' + basket.name + ')' : '');
@@ -289,7 +298,7 @@ export default function TimeBasket({ f, legs, days, dtes, buildText, user, isSub
     } catch (e) { if (tok.current === my) setRep({ no: -1, title, err: String(e.message || e) }); }
   };
   const savePf = async () => {
-    const items = pfItems();
+    const items = pfItems(500);
     if (!items) return;
     if (!user || !user.uid) { setMsg('Please log in.'); return; }
     setPfBusy('Preparing...');
@@ -366,6 +375,44 @@ export default function TimeBasket({ f, legs, days, dtes, buildText, user, isSub
   const prof = ran.filter((r) => r.res.pnl > 0).length;
   const best = ran.reduce((a, r) => (!a || r.res.pnl > a.res.pnl ? r : a), null);
   const bestR = ran.filter((r) => r.res.rmdd !== null && r.res.rmdd !== undefined).reduce((a, r) => (!a || r.res.rmdd > a.res.rmdd ? r : a), null);
+  // TIMEREPORT_V11
+  const traded = ran.filter((r) => r.res.trades > 0);
+  const total = traded.reduce((a, r) => a + r.res.pnl, 0);
+  const wins = traded.filter((r) => r.res.pnl > 0).length;
+  const worst = traded.reduce((a, r) => (!a || r.res.pnl < a.res.pnl ? r : a), null);
+  const top = traded.reduce((a, r) => (!a || r.res.pnl > a.res.pnl ? r : a), null);
+  const failed = rows.filter((r) => !r.res && r.why).length;
+  const combined = ran.map((r) => ({ status: 'done', res: r.res }));
+  const byIdx = [...new Set(rows.map((r) => r.asset))].map((name) => {
+    const all = rows.filter((r) => r.asset === name);
+    const done = all.filter((r) => r.res);
+    const t = done.filter((r) => r.res.trades > 0);
+    return { name, n: all.length, done: done.length, none: done.length - t.length, failed: all.filter((r) => !r.res && r.why).length, profit: t.filter((r) => r.res.pnl > 0).length, traded: t.length, pnl: t.reduce((a, r) => a + r.res.pnl, 0) };
+  });
+  const pick4 = (kind, n) => {
+    let list2 = shown.filter((r) => r.res && r.res.trades > 0);
+    if (kind === 'all') list2 = shown;
+    else if (kind === 'profit') list2 = list2.filter((r) => r.res.pnl > 0);
+    else if (kind === 'loss') list2 = list2.filter((r) => r.res.pnl <= 0);
+    else if (kind === 'top') list2 = list2.slice().sort((a, b) => b.res.pnl - a.res.pnl).slice(0, n);
+    const next = {}; list2.forEach((r) => { next[r.no] = true; }); setSel(next);
+  };
+  const csv = () => {
+    const cell = (v) => '"' + String(v === null || v === undefined ? '' : v).replace(/"/g, '""') + '"';
+    const keys = ['trades', 'pnl', 'afterCharges', 'tradeWin', 'dayWin', 'maxDD', 'expDay', 'expRatio', 'rmdd', 'pf'];
+    const head = ['No', 'Index', 'From', 'To', 'Entry', 'Exit', 'Lots', 'SL', 'Target', 'Trades', 'P&L', 'After charges', 'Trade win %', 'Day win %', 'Max DD', 'Expect/day', 'Exp. ratio', 'R/MDD', 'PF (days)', 'Error', 'Strategy'];
+    const lines = [head.map(cell).join(',')].concat(shown.map((r) => [r.no, r.asset, f.from, f.to, r.entry, r.exit, r.lots, r.sl || 'Leg', r.tp || 'Leg'].concat(keys.map((k) => (r.res ? r.res[k] : '')), [r.why, textOf(r)]).map(cell).join(',')));
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob(['\uFEFF' + lines.join('\n')], { type: 'text/csv;charset=utf-8' }));
+    a.download = 'algosay_time_based.csv';
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+  };
+  const clearRes = () => {
+    const snap = rows;
+    setRows((p) => p.map((r) => ({ ...r, res: null, before: null, why: '' })));
+    say('Results cleared', () => setRows(snap));
+  };
   const th = (h, i) => <th key={i} className="whitespace-nowrap px-2 py-2 text-right">{h}</th>;
   const stop = (e) => e.stopPropagation();
   const num = (r, k, color) => (
@@ -424,18 +471,53 @@ export default function TimeBasket({ f, legs, days, dtes, buildText, user, isSub
           <button type="button" className="mt-3 rounded-md bg-indigo-600 px-4 py-1.5 text-[12px] font-bold text-white" onClick={() => setBuild(true)}>Open generator</button>
         </div> : (
           <>
-            <div className="mb-3 grid grid-cols-2 gap-2 md:grid-cols-5">
+            <div className="mb-3 flex flex-wrap items-center gap-2">
+              <b className="text-[13px]">Results</b>
+              <button type="button" className={btn + ' ml-auto'} disabled={!ran.length || !!busy || !!pfBusy} onClick={() => pick4('all')}>Select all for Portfolio</button>
+              <button type="button" className={btn} onClick={csv}>Download CSV</button>
+              <button type="button" className={btn + ' !text-red-600'} disabled={!ran.length || !!busy} onClick={clearRes}>Clear results</button>
+            </div>
+            <CombinedMatrix rows={combined} />
+            <div className="my-3 grid grid-cols-2 gap-2 md:grid-cols-5">
               <Stat label="Strategies" value={rows.length} sub={ran.length + ' run'} />
-              <Stat label="Profitable" value={ran.length ? Math.round((100 * prof) / ran.length) + '%' : '-'} sub={prof + ' of ' + ran.length} color={ran.length && prof / ran.length >= 0.5 ? GREEN : undefined} />
-              <Stat label="Best Net P&L" value={best ? 'Rs ' + fmt(best.res.pnl) : '-'} sub={best ? '#' + best.no + ' ' + best.entry + '-' + best.exit : ''} color={best && best.res.pnl >= 0 ? GREEN : RED} />
-              <Stat label="Best R/MDD" value={bestR ? fmt(bestR.res.rmdd) : '-'} sub={bestR ? '#' + bestR.no + ' ' + bestR.entry + '-' + bestR.exit : ''} />
+              <Stat label="Done with trades" value={traded.length} />
+              <Stat label="No trades" value={ran.length - traded.length} />
+              <Stat label="Failed" value={failed} color={failed ? RED : undefined} />
               <Stat label="Selected" value={chosen.length} sub={busy || 'ready'} />
+              <Stat label="Profitable" value={traded.length ? wins + ' (' + Math.round((100 * wins) / traded.length) + '%)' : '-'} color={GREEN} />
+              <Stat label="Losing" value={traded.length ? traded.length - wins : '-'} color={traded.length - wins ? RED : undefined} />
+              <Stat label="Total P&L" value={traded.length ? fmt(Math.round(total)) : '-'} color={total >= 0 ? GREEN : RED} />
+              <Stat label="Best" value={top ? '#' + top.no + '  ' + fmt(top.res.pnl) : '-'} sub={top ? top.entry + '-' + top.exit : ''} color={GREEN} />
+              <Stat label="Worst" value={worst ? '#' + worst.no + '  ' + fmt(worst.res.pnl) : '-'} sub={worst ? worst.entry + '-' + worst.exit : ''} color={RED} />
+            </div>
+            <div className="mb-3 overflow-auto rounded-lg border border-slate-200">
+              <div className="bg-slate-50 px-3 py-2 text-[12px] font-semibold text-slate-700">Index-wise summary (click a row to filter the table)</div>
+              <table className="w-full text-left text-[11px]">
+                <thead className="text-slate-500"><tr>{['Index', 'Strategies', 'Done', 'No trades', 'Failed', 'Profitable', 'P&L'].map((h) => <th key={h} className="px-2 py-1.5">{h}</th>)}</tr></thead>
+                <tbody>{byIdx.map((o) => (
+                  <tr key={o.name} onClick={() => { setIdxF(idxF === o.name ? 'all' : o.name); setPage(0); }} className={'cursor-pointer border-t border-slate-100 hover:bg-sky-50 ' + (idxF === o.name ? 'bg-sky-100/60' : '')}>
+                    <td className="px-2 py-1.5 font-semibold">{o.name}</td><td className="px-2 py-1.5">{o.n}</td><td className="px-2 py-1.5">{o.done}</td><td className="px-2 py-1.5">{o.none || '-'}</td><td className="px-2 py-1.5">{o.failed || '-'}</td>
+                    <td className="px-2 py-1.5">{o.traded ? o.profit + ' / ' + o.traded : '-'}</td>
+                    <td className="px-2 py-1.5 font-semibold" style={{ color: o.pnl >= 0 ? GREEN : RED }}>{o.traded ? fmt(Math.round(o.pnl)) : '-'}</td>
+                  </tr>))}
+                </tbody>
+              </table>
+            </div>
+            <div className="mb-2 flex flex-wrap items-center gap-2 text-[12px]">
+              <input className={box + ' !w-64'} placeholder="Search # or strategy text" value={q} onChange={(e) => { setQ(e.target.value); setPage(0); }} />
+              <span className="text-slate-500">{shown.length} shown</span>
+              <span className="ml-2 text-[11px] font-semibold text-slate-500">SELECT</span>
+              <button type="button" className={btn} onClick={() => pick4('all')}>All shown</button>
+              <button type="button" className={btn} onClick={() => pick4('profit')}>Profitable</button>
+              <button type="button" className={btn} onClick={() => pick4('loss')}>Losing</button>
+              <button type="button" className={btn} onClick={() => pick4('top', 10)}>Top 10 P&L</button>
+              <button type="button" className={btn} onClick={() => pick4('top', 50)}>Top 50 P&L</button>
             </div>
             <div className="mb-2 flex flex-wrap items-center gap-2">
               <button type="button" className={btn} disabled={!!busy} onClick={() => run(chosen)}>Run selected ({chosen.length})</button>
               <button type="button" className="rounded-md bg-emerald-600 px-4 py-1.5 text-[12px] font-semibold text-white disabled:opacity-50" disabled={!!busy} onClick={() => run(rows)}>Run all {rows.length} ({isSubscribed ? 'Free' : '1 Credit'})</button>
-              <select className={box + ' !w-auto'} value={sort} onChange={(e) => setSort(e.target.value)}><option value="no">Sort: list order</option><option value="pnl">Sort: Net P&L</option><option value="rmdd">Sort: R/MDD</option><option value="maxDD">Sort: smallest drawdown</option><option value="dayWin">Sort: Day win %</option></select>
-              <select className={box + ' !w-auto'} value={flt} onChange={(e) => setFlt(e.target.value)}><option value="all">Show: all</option><option value="profit">Show: profitable</option><option value="loss">Show: losing</option><option value="unrun">Show: not run</option></select>
+              <select className={box + ' !w-auto'} value={sort} onChange={(e) => { setSort(e.target.value); setPage(0); }}><option value="no">Sort: list order</option><option value="pnl">Sort: Net P&L</option><option value="rmdd">Sort: R/MDD</option><option value="maxDD">Sort: smallest drawdown</option><option value="dayWin">Sort: Day win %</option><option value="afterCharges">Sort: After charges</option><option value="tradeWin">Sort: Trade win %</option><option value="expDay">Sort: Expect/day</option><option value="pf">Sort: PF (days)</option></select>
+              <select className={box + ' !w-auto'} value={flt} onChange={(e) => { setFlt(e.target.value); setPage(0); }}><option value="all">Show: all</option><option value="profit">Show: profitable</option><option value="loss">Show: losing</option><option value="unrun">Show: not run</option></select>
               <span className="flex items-center gap-1 text-[12px] text-slate-600">Range <input className={mini + ' !w-14'} value={rng.a} onChange={(e) => setRng({ ...rng, a: e.target.value })} /> to <input className={mini + ' !w-14'} placeholder="end" value={rng.b} onChange={(e) => setRng({ ...rng, b: e.target.value })} /><button type="button" className={btn} onClick={pickRange}>Select</button></span>
               <label className="flex items-center gap-1 text-[12px] text-slate-600"><input type="checkbox" checked={editRows} onChange={(e) => setEditRows(e.target.checked)} />Edit rows</label>
               <span className="text-[12px] text-slate-600">{busy}</span>
@@ -467,7 +549,7 @@ export default function TimeBasket({ f, legs, days, dtes, buildText, user, isSub
             <TimeMatrix rows={rows} onOpen={openRow} onPick={(nos) => { const n = {}; nos.forEach((no) => { n[no] = true; }); setSel(n); }} />
             <div className="max-h-[560px] overflow-auto">
               <table className="w-full text-[12px]">
-                <thead className="sticky top-0 z-10 bg-slate-100 text-[11px] uppercase tracking-wide text-slate-500"><tr><th className="px-2 py-2"><input type="checkbox" checked={allOn} onChange={toggleAll} /></th>{['#', 'Index', 'Time', 'Lots', 'SL', 'Target', 'Net P&L', 'Max DD', 'R/MDD', 'Day win %', 'Trend', ''].map(th)}</tr></thead>
+                <thead className="sticky top-0 z-10 bg-slate-100 text-[11px] uppercase tracking-wide text-slate-500"><tr><th className="px-2 py-2"><input type="checkbox" checked={allOn} onChange={toggleAll} /></th>{['#', 'Index', 'Time', 'Lots', 'SL', 'Target', 'Trades', 'Net P&L', 'After charges', 'Trade win %', 'Day win %', 'Max DD', 'Expect/day', 'Exp. ratio', 'R/MDD', 'PF (days)', 'Trend', ''].map(th)}</tr></thead>
                 <tbody>{visible.map((r) => (
                   <tr key={r.no} onClick={() => openRow(r)} className={'h-11 border-b border-slate-100 text-right ' + (r.res ? 'cursor-pointer hover:bg-sky-50 ' : '') + (sel[r.no] ? 'bg-sky-100/60' : '')}>
                     <td className="px-2" onClick={stop}><input type="checkbox" checked={!!sel[r.no]} onChange={() => setSel({ ...sel, [r.no]: !sel[r.no] })} /></td>
@@ -482,7 +564,7 @@ export default function TimeBasket({ f, legs, days, dtes, buildText, user, isSub
                         <td className="w-16 px-1" onClick={stop}><input type="number" min="0" className={mini} placeholder="Leg" value={r.tp} onChange={(e) => upd(r.no, { tp: e.target.value })} /></td>
                       </>
                     ) : <><td className="px-2">{r.lots}</td><td className="px-2">{r.sl || 'Leg'}</td><td className="px-2">{r.tp || 'Leg'}</td></>}
-                    {r.why ? <td colSpan="5" className="px-2 text-left text-amber-700">{r.why}</td> : <>{num(r, 'pnl', true)}{num(r, 'maxDD')}{num(r, 'rmdd')}{num(r, 'dayWin')}<td className="px-2"><Spark m={r.res && r.res.monthly} /></td></>}
+                    {r.why ? <td colSpan="11" className="px-2 text-left text-amber-700">{r.why}</td> : <>{num(r, 'trades')}{num(r, 'pnl', true)}{num(r, 'afterCharges', true)}{num(r, 'tradeWin')}{num(r, 'dayWin')}{num(r, 'maxDD')}{num(r, 'expDay', true)}{num(r, 'expRatio')}{num(r, 'rmdd')}{num(r, 'pf')}<td className="px-2"><Spark m={r.res && r.res.monthly} /></td></>}
                     <td className="whitespace-nowrap px-2" onClick={stop}>
                       <button type="button" className="rounded-md bg-emerald-600 px-2.5 py-1 text-[12px] font-semibold text-white disabled:opacity-50" disabled={!!busy} onClick={() => run([r])}>&#9654; Run</button>{' '}
                       <button type="button" title="Open full report" className={ibtn} disabled={!r.res} onClick={() => openRow(r)}><Ic d={IC_REP} /></button>{' '}
@@ -494,7 +576,11 @@ export default function TimeBasket({ f, legs, days, dtes, buildText, user, isSub
                 </tbody>
               </table>
             </div>
-            {shown.length > lim ? <button type="button" className={btn + ' mt-2'} onClick={() => setLim(lim + 200)}>Show more ({shown.length - lim} hidden)</button> : null}
+            <div className="mt-2 flex items-center gap-2 text-[12px] text-slate-600">
+              <button type="button" className={btn} disabled={pg <= 0} onClick={() => setPage(pg - 1)}>Prev</button>
+              <span>Page {pg + 1} of {pages}</span>
+              <button type="button" className={btn} disabled={pg >= pages - 1} onClick={() => setPage(pg + 1)}>Next</button>
+            </div>
             {/* TIMEBASKET_V7C bottom action bar */}
             <div className="sticky bottom-2 z-10 mt-3 flex flex-wrap items-center gap-2 rounded-xl border border-slate-200 bg-white/95 p-3 shadow-lg">
               <button type="button" className={btn} onClick={() => { setBuild(true); window.scrollTo({ top: 0, behavior: 'smooth' }); }}>+ Add Strategy</button>

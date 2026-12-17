@@ -328,7 +328,7 @@ function summarize(data) {
 }
 
 /* COMBINED_V1: all strategies together, same day-basis formulas as PortfolioView.analyze */
-function CombinedMatrix({ rows }) {
+export function CombinedMatrix({ rows }) {
   const list = Object.values(rows).filter((r) => r && r.status === 'done' && r.res && r.res.trades > 0);
   const have = list.filter((r) => Array.isArray(r.res.daily));
   if (!have.length) return null;
