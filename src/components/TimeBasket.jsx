@@ -2,6 +2,8 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { API } from './bulkPipeline';
+import { collection, doc, writeBatch, serverTimestamp } from 'firebase/firestore';
+import { db } from '../firebase';
 import { deductUserCredit } from '../firebase';
 import { analyze, ReportBody } from './PortfolioView';
 import { CombinedMatrix } from './BulkStrategyRunner'; // TIMEREPORT_V11
@@ -112,6 +114,7 @@ export default function TimeBasket({ f, legs, days, dtes, buildText, user, isSub
   const cancelRun = useRef(false);
   const [pfBusy, setPfBusy] = useState('');
   const [pfNote, setPfNote] = useState('');
+  const [ask, setAsk] = useState(null);
   const [pfF, setPfF] = useState({ list: [], pick: '', loaded: false });
   const runCache = useRef(new Map());
   const seq = useRef((initialRows || []).reduce((m, r) => Math.max(m, r.no), 0));
@@ -120,9 +123,9 @@ export default function TimeBasket({ f, legs, days, dtes, buildText, user, isSub
   const goRef = useRef(null);
   const isRep = !!rep;
 
-  const raw = (r) => {
+  const raw = (r, dates) => { // TBUI_V3
     const ls = r.legs.map((l) => ({ ...l, sl: r.sl || l.sl, tp: r.tp || l.tp }));
-    const t = buildText({ ...f, asset: r.asset, entry: r.entry, exit: r.exit, lots: r.lots, osl: r.osl, otp: r.otp }, ls);
+    const t = buildText({ ...f, ...dates, asset: r.asset, entry: r.entry, exit: r.exit, lots: r.lots, osl: r.osl, otp: r.otp }, ls);
     if (t.why) throw new Error('#' + r.no + ': ' + t.why);
     return t.text;
   };
@@ -158,7 +161,7 @@ export default function TimeBasket({ f, legs, days, dtes, buildText, user, isSub
     try {
       if (rows.length + 1 > MAX) throw new Error('Workspace is full. Maximum is ' + MAX + ' strategies.');
       const r = { no: seq.current + 1, name: String(name || '').trim(), asset: f.asset, entry: f.entry, exit: f.exit, sl: '', tp: '', lots: f.lots, osl: f.osl, otp: f.otp, legs: legs.map((l) => ({ ...l })), res: null, before: null, why: '' };
-      raw(r);
+      raw(r, { from: f.from || '2026-01-01', to: f.to || '2026-01-31' });
       seq.current += 1;
       setRows((p) => p.concat([r]));
       return '';
@@ -312,19 +315,32 @@ export default function TimeBasket({ f, legs, days, dtes, buildText, user, isSub
       if (tok.current === my) setRep({ no: -1, title: skip ? title + ' - ' + skip + ' had no trades' : title, A });
     } catch (e) { if (tok.current === my) setRep({ no: -1, title, err: String(e.message || e) }); }
   };
-  const savePf = async () => {
+  const savePf = async (folder, newName) => {
     const items = pfItems(500);
     if (!items) return;
     if (!user || !user.uid) { setMsg('Please log in.'); return; }
     setPfBusy('Preparing...');
     try {
+      let folderId = folder;
+      if (folder === '__new__') {
+        const found = pfF.list.find((x) => String(x.name).toLowerCase() === newName.toLowerCase());
+        if (found) folderId = found.id;
+        else {
+          const ref = doc(collection(db, 'users', user.uid, 'portfolio_folders'));
+          const b = writeBatch(db);
+          b.set(ref, { name: newName, createdAt: serverTimestamp() });
+          await b.commit();
+          folderId = ref.id;
+          setPfF((p) => ({ ...p, list: p.list.concat([{ id: ref.id, name: newName }]) }));
+        }
+      }
       const have = await pfCount(user.uid);
       if (have + items.length > 2000) throw new Error('Your Portfolio holds up to 2000 strategies. You have ' + have + '.');
       const got = await pfRuns(items, (i, n) => setPfBusy('Building ' + i + ' of ' + n + '...'));
       let ok = 0;
       for (let i = 0; i < got.length; i += 1) {
         setPfBusy('Saving ' + (i + 1) + ' of ' + got.length + '...');
-        await savePfRun(user.uid, got[i].run, pfName(got[i].r), pfF.pick, raw(got[i].r));
+        await savePfRun(user.uid, got[i].run, pfName(got[i].r), folderId, raw(got[i].r));
         ok += 1;
       }
       const skip = items.length - got.length;
@@ -521,14 +537,14 @@ export default function TimeBasket({ f, legs, days, dtes, buildText, user, isSub
               <div className="mb-2 flex flex-wrap items-center gap-2 rounded-lg border border-indigo-200 bg-indigo-50 p-2 text-[12px]">
                 <b>{chosen.length} selected</b>
                 <button type="button" className={btn} disabled={!!busy || !!pfBusy || !chosen.length} onClick={openPf}>Open as Portfolio</button>
-                <select className={box + ' !w-auto'} value={pfF.pick} onChange={(e) => setPfF({ ...pfF, pick: e.target.value })}><option value="">Portfolio: Unfiled</option>{pfF.list.map((x) => <option key={x.id} value={x.id}>{'Portfolio: ' + x.name}</option>)}</select>
-                <button type="button" className={btn} disabled={!!busy || !!pfBusy || !chosen.length} onClick={savePf}>{pfBusy || 'Save to Portfolio'}</button>
+                
+                <button type="button" className={btn} disabled={!!busy || !!pfBusy || !chosen.length} onClick={() => setAsk({ folder: '', name: '' })}>{pfBusy || 'Save to Portfolio'}</button>
                 {pfNote ? <span className="font-semibold text-emerald-700">{pfNote}</span> : null}
               </div>
             ) : null}
             <div className="max-h-[560px] overflow-auto">
               <table className="w-full text-[12px]">
-                <thead className="sticky top-0 z-10 bg-slate-100 text-[11px] uppercase tracking-wide text-slate-500"><tr><th className="px-2 py-2"><input type="checkbox" checked={allOn} onChange={toggleAll} /></th>{['#', 'Name', 'Index', 'Time', 'Lots', 'SL', 'Target', 'Trades', 'Net P&L', 'After charges', 'Trade win %', 'Day win %', 'Max DD', 'Expect/day', 'Exp. ratio', 'R/MDD', 'PF (days)', 'Trend', ''].map(th)}</tr></thead>
+                <thead className="sticky top-0 z-10 bg-slate-100 text-[11px] uppercase tracking-wide text-slate-500"><tr><th className="px-2 py-2"><input type="checkbox" checked={allOn} onChange={toggleAll} /></th>{['#', 'Name', 'Index', 'Time', 'Lots', 'Net P&L', 'After charges', 'Trade win %', 'Day win %', 'Max DD', 'Expect/day', 'Exp. ratio', 'R/MDD', 'PF (days)', 'Trend', ''].map(th)}</tr></thead>
                 <tbody>{visible.map((r) => (
                   <tr key={r.no} onClick={() => openRow(r)} className={'h-11 border-b border-slate-100 text-right ' + (r.res ? 'cursor-pointer hover:bg-sky-50 ' : '') + (sel[r.no] ? 'bg-sky-100/60' : '')}>
                     <td className="px-2" onClick={stop}><input type="checkbox" checked={!!sel[r.no]} onChange={() => setSel({ ...sel, [r.no]: !sel[r.no] })} /></td>
@@ -541,7 +557,7 @@ export default function TimeBasket({ f, legs, days, dtes, buildText, user, isSub
                         <td className="w-14 px-1" onClick={stop}><input type="number" min="1" className={mini} value={r.lots} onChange={(e) => Number(e.target.value) > 0 && upd(r.no, { lots: Number(e.target.value) })} /></td>
                       </>
                     ) : <><td className="px-2">{r.lots}</td></>}
-                    {r.why ? <td colSpan="11" className="px-2 text-left text-amber-700">{r.why}</td> : <>{num(r, 'trades')}{num(r, 'pnl', true)}{num(r, 'afterCharges', true)}{num(r, 'tradeWin')}{num(r, 'dayWin')}{num(r, 'maxDD')}{num(r, 'expDay', true)}{num(r, 'expRatio')}{num(r, 'rmdd')}{num(r, 'pf')}<td className="px-2"><Spark m={r.res && r.res.monthly} /></td></>}
+                    {r.why ? <td colSpan="10" className="px-2 text-left text-amber-700">{r.why}</td> : <>{num(r, 'pnl', true)}{num(r, 'afterCharges', true)}{num(r, 'tradeWin')}{num(r, 'dayWin')}{num(r, 'maxDD')}{num(r, 'expDay', true)}{num(r, 'expRatio')}{num(r, 'rmdd')}{num(r, 'pf')}<td className="px-2"><Spark m={r.res && r.res.monthly} /></td></>}
                     <td className="whitespace-nowrap px-2" onClick={stop}>
                       <button type="button" className="rounded-md bg-emerald-600 px-2.5 py-1 text-[12px] font-semibold text-white disabled:opacity-50" disabled={!!busy} onClick={() => run([r])}>&#9654; Run</button>{' '}
                       <button type="button" title="Open full report" className={ibtn} disabled={!r.res} onClick={() => openRow(r)}><Ic d={IC_REP} /></button>{' '}
@@ -577,6 +593,22 @@ export default function TimeBasket({ f, legs, days, dtes, buildText, user, isSub
         {msg ? <div role="alert" className="mt-2 text-[12px] font-semibold text-red-700">{msg}</div> : null}
       </Step>
 
+      {ask ? createPortal(
+        <div style={{ position: 'fixed', inset: 0, zIndex: 10060, background: 'rgba(15,23,42,0.45)' }} className="flex items-center justify-center p-4" onClick={() => setAsk(null)}>
+          <div className="w-full max-w-sm space-y-3 rounded-xl bg-white p-5 shadow-2xl" onClick={(e) => e.stopPropagation()}>
+            <div className="text-[15px] font-bold text-slate-800">Save {chosen.length} to Portfolio</div>
+            <select className={box} value={ask.folder} onChange={(e) => setAsk({ ...ask, folder: e.target.value })}>
+              <option value="">Unfiled</option>
+              {pfF.list.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}
+              <option value="__new__">+ Create new folder</option>
+            </select>
+            {ask.folder === '__new__' ? <input autoFocus className={box} maxLength={40} placeholder="Folder name" value={ask.name} onChange={(e) => setAsk({ ...ask, name: e.target.value })} /> : null}
+            <div className="flex justify-end gap-2">
+              <button type="button" className={btn} onClick={() => setAsk(null)}>Cancel</button>
+              <button type="button" className="rounded-md bg-indigo-600 px-4 py-1.5 text-[12px] font-bold text-white disabled:opacity-50" disabled={ask.folder === '__new__' && !ask.name.trim()} onClick={() => { const a = ask; setAsk(null); savePf(a.folder, a.name.trim()); }}>Save</button>
+            </div>
+          </div>
+        </div>, document.body) : null}
       {toast ? createPortal(
         <div style={{ position: 'fixed', left: '50%', bottom: 24, transform: 'translateX(-50%)', zIndex: 10050 }} className="flex items-center gap-3 rounded-lg bg-slate-900 px-4 py-2.5 text-[13px] font-semibold text-white shadow-2xl">
           <span>{toast.text}</span>

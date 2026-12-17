@@ -321,8 +321,8 @@ export default function TimeBasedPanel({ user, isSubscribed, userCredits, onClos
       <style>{'@keyframes tbSlide{from{transform:translateX(-100%)}to{transform:none}}'}</style>
       <div style={{ display: side ? 'block' : 'none', position: 'fixed', inset: 0, zIndex: 10000 }}>
         <div onClick={() => setSide(false)} style={{ position: 'absolute', inset: 0, background: 'rgba(15,23,42,0.45)' }} />
-        <div style={{ position: 'absolute', top: 0, bottom: 0, left: 0, width: 'min(272px, 88vw)', overflowY: 'auto', background: '#4F46E5', boxShadow: '0 0 30px rgba(0,0,0,0.3)', animation: 'tbSlide .18s ease-out' }}>
-          <button type="button" onClick={() => setSide(false)} className="block w-full cursor-pointer px-4 py-2 text-right text-[12px] font-bold text-white hover:bg-white/15">&times; Close</button>
+        <div style={{ position: 'absolute', top: 0, bottom: 0, left: 0, width: 'min(272px, 88vw)', overflowY: 'auto', background: '#FFFFFF', boxShadow: '0 0 30px rgba(0,0,0,0.3)', animation: 'tbSlide .18s ease-out' }}>
+          <button type="button" onClick={() => setSide(false)} className="block w-full cursor-pointer px-4 py-2 text-right text-[12px] font-bold text-slate-600 hover:bg-slate-100">&times; Close</button>
           <TimeSidebar folders={idx.folders} baskets={idx.baskets} activeId={openId} error={sbMsg}
             onOpen={sbOpen} onCreateFolder={sbCreateFolder} onCreateBasket={sbCreateBasket} onRenameFolder={sbRenameFolder} onDeleteFolder={sbDeleteFolder}
             onRenameBasket={sbRenameBasket} onMoveBasket={sbMove} onDeleteBasket={sbDeleteBasket} />
@@ -437,7 +437,7 @@ export default function TimeBasedPanel({ user, isSubscribed, userCredits, onClos
             <div className="flex flex-wrap items-center justify-end gap-2 border-t border-slate-200 p-3">
               {addErr ? <span role="alert" className="mr-auto text-[12px] font-semibold text-red-700">{addErr}</span> : null}
               <button type="button" onClick={() => setAddOpen(false)} className="rounded-lg border border-slate-300 px-4 py-2 text-[12px] font-bold text-slate-700">Cancel</button>
-              <button type="button" onClick={() => addNow(true)} className="rounded-lg border border-indigo-300 bg-indigo-50 px-4 py-2 text-[12px] font-bold text-indigo-700">Add and keep adding</button>
+              
               <button type="button" onClick={() => addNow(false)} className="rounded-lg px-5 py-2 text-[12px] font-bold text-white" style={hdr}>Add to basket</button>
             </div>
           </div>

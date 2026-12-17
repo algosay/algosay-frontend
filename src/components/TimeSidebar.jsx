@@ -1,8 +1,8 @@
 /* TIMEBASKET_V3 - StockMock style BASKETS sidebar: folders > baskets, search, drag and drop, rename, move, delete. */
 import React, { useState } from 'react';
 
-const BG = '#131A3A'; // TBUI_V2
-const HEAD = '#26306B';
+const BG = '#FFFFFF'; // TBUI_V3
+const HEAD = '#EEF2FF';
 const INK = '#1E1B4B';
 const Ico = ({ d, size = 15 }) => <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d={d} /></svg>;
 const FOLDER = 'M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z';
@@ -10,7 +10,7 @@ const SLIDERS = 'M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0M14 4v4M8 10v4M16 
 const TRASH = 'M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13';
 const CHEV = 'M9 6l6 6-6 6';
 const field = 'w-full rounded-md border border-white/60 bg-white px-2 py-1 text-[12px] text-slate-800 outline-none';
-const link = 'rounded-md border border-white/70 px-2 py-0.5 text-[11px] font-semibold text-white hover:bg-white/20 cursor-pointer';
+const link = 'rounded-md border border-slate-300 px-2 py-0.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-100 cursor-pointer';
 
 export default function TimeSidebar({ folders, baskets, activeId, error, onOpen, onCreateFolder, onCreateBasket, onRenameFolder, onDeleteFolder, onRenameBasket, onMoveBasket, onDeleteBasket }) {
   const [open, setOpen] = useState({});
@@ -51,7 +51,7 @@ export default function TimeSidebar({ folders, baskets, activeId, error, onOpen,
     if (b && (b.folder || '') !== to) onMoveBasket(id, to);
   };
   const dots = (key) => (
-    <button type="button" onClick={(e) => { e.stopPropagation(); setMenu(menu === key ? '' : key); setRen(''); }} className="cursor-pointer rounded px-1.5 text-[16px] font-bold leading-none text-white/80 hover:bg-white/25" title="Options">&#8942;</button>
+    <button type="button" onClick={(e) => { e.stopPropagation(); setMenu(menu === key ? '' : key); setRen(''); }} className="cursor-pointer rounded px-1.5 text-[16px] font-bold leading-none text-slate-700/80 hover:bg-white/25" title="Options">&#8942;</button>
   );
   const renameRow = (kind, id, cur) => (
     <div className="flex gap-1 px-3 pb-2">
@@ -64,11 +64,11 @@ export default function TimeSidebar({ folders, baskets, activeId, error, onOpen,
 
   return (
     <aside className="w-full shrink-0 overflow-hidden rounded-xl lg:w-[272px]" style={{ background: BG }}>
-      <div className="py-3 text-center text-[14px] font-bold tracking-[0.25em] text-white" style={{ background: HEAD }}>BASKETS</div>
+      <div className="py-3 text-center text-[14px] font-bold tracking-[0.25em] text-slate-700" style={{ background: HEAD }}>BASKETS</div>
       {/* TIMEBASKET_V7C how to use */}
-      <button type="button" onClick={() => setHelp(!help)} className="flex w-full cursor-pointer items-center justify-center gap-2 border-b border-white/40 py-2 text-[12px] font-semibold text-white hover:bg-white/15">&#9654; How To Use</button>
+      <button type="button" onClick={() => setHelp(!help)} className="flex w-full cursor-pointer items-center justify-center gap-2 border-b border-slate-200 py-2 text-[12px] font-semibold text-slate-700 hover:bg-white/15">&#9654; How To Use</button>
       {help ? (
-        <div className="border-b border-white/40 bg-white/90 px-4 py-3 text-[12px] text-slate-700">
+        <div className="border-b border-slate-200 bg-white/90 px-4 py-3 text-[12px] text-slate-700">
           <ol className="list-decimal space-y-1 pl-4">
             <li>Click <b>+ Folder</b>, then a folder, then <b>+ Basket</b>.</li>
             <li>Basket tab: pick dates, generate strategies, Run all.</li>
@@ -77,7 +77,7 @@ export default function TimeSidebar({ folders, baskets, activeId, error, onOpen,
           </ol>
         </div>
       ) : null}
-      <div className="flex items-center justify-between border-b border-white/40 px-3 py-2 text-[12px] font-semibold text-white">
+      <div className="flex items-center justify-between border-b border-slate-200 px-3 py-2 text-[12px] font-semibold text-slate-700">
         <button type="button" onClick={() => { setAdd(add === 'folder' ? '' : 'folder'); setName(''); }} className="flex cursor-pointer items-center gap-1 hover:opacity-80"><b>+</b><Ico d={FOLDER} size={14} />Folder</button>
         <button type="button" onClick={() => { setAdd(add === 'basket' ? '' : 'basket'); setName(''); }} className="flex cursor-pointer items-center gap-1 hover:opacity-80"><b>+</b>Basket</button>
         <button type="button" disabled={!activeId} onClick={() => { if (activeId && window.confirm('Delete the open basket and all its strategies?')) onDeleteBasket(activeId); }} className="flex cursor-pointer items-center gap-1 hover:opacity-80 disabled:opacity-40"><Ico d={TRASH} size={14} />Basket</button>
@@ -125,10 +125,10 @@ export default function TimeSidebar({ folders, baskets, activeId, error, onOpen,
           return (
             <div key={g.id} onDragOver={(e) => { e.preventDefault(); if (over !== g.id) setOver(g.id); }} onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) setOver(''); }} onDrop={(e) => drop(e, g)} style={over === g.id ? { background: 'rgba(255,255,255,0.28)' } : undefined}>
               <div className="flex cursor-pointer items-center gap-2 px-3 py-2 hover:bg-white/15" onClick={() => { setOpen({ ...open, [g.id]: !open[g.id] }); setInto(g.real ? g.id : ''); }}>
-                <span className="text-white"><Ico d={FOLDER} size={17} /></span>
-                <span className="flex-1 truncate text-[12px] font-bold uppercase" style={{ color: '#fff' }}>{g.name} <span className="font-semibold">({g.all.length})</span></span>
+                <span className="text-slate-700"><Ico d={FOLDER} size={17} /></span>
+                <span className="flex-1 truncate text-[12px] font-bold uppercase" style={{ color: INK }}>{g.name} <span className="font-semibold">({g.all.length})</span></span>
                 {g.real ? dots(fk) : null}
-                <span className="text-white" style={{ transform: isOpen ? 'rotate(90deg)' : 'none' }}><Ico d={CHEV} size={14} /></span>
+                <span className="text-slate-700" style={{ transform: isOpen ? 'rotate(90deg)' : 'none' }}><Ico d={CHEV} size={14} /></span>
               </div>
               {menu === fk && g.real ? (
                 ren === g.id ? renameRow('f', g.id, g.name) : (
@@ -143,11 +143,11 @@ export default function TimeSidebar({ folders, baskets, activeId, error, onOpen,
                 return (
                   <div key={b.id} style={drag === b.id ? { opacity: 0.4 } : undefined}>
                     <div draggable onDragStart={(e) => { e.dataTransfer.setData('text/plain', b.id); e.dataTransfer.effectAllowed = 'move'; setDrag(b.id); }} onDragEnd={() => { setDrag(''); setOver(''); }}
-                      onClick={() => onOpen(b.id)} className="mx-2 my-0.5 flex cursor-pointer items-center gap-2 rounded px-3 py-2 hover:bg-white/20"
-                      style={on ? { background: '#EEF2FF', borderLeft: '4px solid ' + INK } : { borderLeft: '4px solid rgba(255,255,255,0.45)' }}>
-                      <span style={{ color: on ? INK : '#fff' }}><Ico d={SLIDERS} size={15} /></span>
-                      <span className="flex-1 truncate text-[12px] font-semibold" style={{ color: on ? INK : '#fff' }} title={b.name}>{b.name}</span>
-                      <span className="text-[10px]" style={{ color: on ? '#475569' : 'rgba(255,255,255,0.85)' }}>{b.count || 0}</span>
+                      onClick={() => onOpen(b.id)} className="mx-2 my-0.5 flex cursor-pointer items-center gap-2 rounded px-3 py-2 hover:bg-slate-100"
+                      style={on ? { background: '#EEF2FF', borderLeft: '4px solid ' + INK } : { borderLeft: '4px solid #E2E8F0' }}>
+                      <span style={{ color: on ? INK : INK }}><Ico d={SLIDERS} size={15} /></span>
+                      <span className="flex-1 truncate text-[12px] font-semibold" style={{ color: on ? INK : INK }} title={b.name}>{b.name}</span>
+                      <span className="text-[10px]" style={{ color: on ? '#475569' : '#64748B' }}>{b.count || 0}</span>
                       {dots(bk)}
                     </div>
                     {menu === bk ? (
@@ -165,7 +165,7 @@ export default function TimeSidebar({ folders, baskets, activeId, error, onOpen,
                     ) : null}
                   </div>
                 );
-              }) : <div className="px-6 py-2 text-[11px] text-white/85">Empty. Drag a basket here.</div>) : null}
+              }) : <div className="px-6 py-2 text-[11px] text-slate-500">Empty. Drag a basket here.</div>) : null}
             </div>
           );
         })}
