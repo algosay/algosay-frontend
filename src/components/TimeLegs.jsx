@@ -12,6 +12,7 @@ const CLEAR = {
   tr: { trX: '', trY: '' },
   cost: { cost: '' },
   lk: { lkA: '', lkB: '', lkC: '', lkD: '' },
+  mtm: { mtmSl: '', mtmTp: '' },
   rs: { afterSl: '', slN: 1 },
   rt: { afterTp: '', tpN: 1 },
 };
@@ -19,14 +20,14 @@ const base = 'h-8 rounded-md border border-slate-300 bg-white px-2 text-[12px] t
 const opts = (a) => a.map((o) => (Array.isArray(o) ? <option key={o[0]} value={o[0]}>{o[1]}</option> : <option key={o} value={o}>{o}</option>));
 const Lbl = ({ t, children }) => <span className="flex items-center gap-1 text-[11px] font-semibold text-slate-500">{t}{children}</span>;
 
-function Leg({ l, i, count, patch, remove }) {
+function Leg({ l, i, count, patch, remove, qty }) { // TIMEBASKET_V14
   const [op, setOp] = useState({});
-  const has = { tr: !!(l.trX || l.trY), cost: !!l.cost, lk: !!(l.lkA || l.lkB || l.lkC || l.lkD), rs: !!l.afterSl, rt: !!l.afterTp };
+  const has = { tr: !!(l.trX || l.trY), cost: !!l.cost, lk: !!(l.lkA || l.lkB || l.lkC || l.lkD), rs: !!l.afterSl, rt: !!l.afterTp, mtm: !!(l.mtmSl || l.mtmTp) };
   const show = (k) => has[k] || op[k];
   const click = (k) => {
     if (has[k]) { patch(CLEAR[k]); setOp({ ...op, [k]: false }); } else setOp({ ...op, [k]: !op[k] });
   };
-  const num = (k, w, ph) => <input type="number" min="0" className={base + ' ' + w} placeholder={ph || 'Off'} value={l[k]} onChange={(e) => patch({ [k]: e.target.value })} />;
+  const num = (k, w, ph) => <input type="number" min="0" className={base + ' ' + w} placeholder={ph || 'Off'} value={l[k] || ''} onChange={(e) => patch({ [k]: e.target.value })} />;
   const sel = (k, list, w) => <select className={base + ' ' + w} value={l[k]} onChange={(e) => patch({ [k]: e.target.value })}>{opts(list)}</select>;
   const chip = (k, label) => (
     <button key={k} type="button" onClick={() => click(k)} title={has[k] ? 'Click to remove' : 'Click to add'}
@@ -55,8 +56,10 @@ function Leg({ l, i, count, patch, remove }) {
         {count > 1 ? <button type="button" onClick={remove} title="Remove leg" className="ml-auto rounded-md border border-slate-200 bg-white px-2 py-1 text-[12px] font-semibold text-red-600 hover:bg-red-50">Remove</button> : null}
       </div>
       <div className="mt-2 flex flex-wrap items-center gap-2">
-        {chip('tr', 'Trail Stop Loss')}{chip('cost', 'SL to Cost')}{chip('lk', 'Lock and Trail')}{chip('rs', 'Re-Entry (SL)')}{chip('rt', 'Re-Entry (Target)')}
+        {chip('mtm', 'MTM SL / Target')}{chip('tr', 'Trail Stop Loss')}{chip('cost', 'SL to Cost')}{chip('lk', 'Lock and Trail')}{chip('rs', 'Re-Entry (SL)')}{chip('rt', 'Re-Entry (Target)')}
       </div>
+      {show('mtm') ? <div className={panel}><Lbl t="MTM Stop Loss (Rs)">{num('mtmSl', 'w-24')}</Lbl><Lbl t="MTM Target (Rs)">{num('mtmTp', 'w-24')}</Lbl>
+        {qty && has.mtm ? <span className="text-[11px] text-slate-500">{[['SL', l.mtmSl], ['Target', l.mtmTp]].filter((x) => x[1]).map((x) => x[0] + ' = ' + Math.round((Number(x[1]) / qty) * 20) / 20 + ' pts').join(', ') + ' (' + qty + ' qty)'}</span> : null}</div> : null}
       {show('tr') ? <div className={panel}><Lbl t="Trail: every">{num('trX', 'w-16')}</Lbl>{sel('trU', UNITS, 'w-[72px]')}<Lbl t="SL moves">{num('trY', 'w-16')}</Lbl><span className="text-[11px] text-slate-400">needs a stop loss</span></div> : null}
       {show('cost') ? <div className={panel}><Lbl t="SL to cost once profit reaches">{num('cost', 'w-16')}</Lbl>{sel('costU', UNITS, 'w-[72px]')}<span className="text-[11px] text-slate-400">needs a stop loss</span></div> : null}
       {show('lk') ? <div className={panel}><Lbl t="At profit">{num('lkA', 'w-16')}</Lbl><Lbl t="lock">{num('lkB', 'w-16')}</Lbl><Lbl t="then every">{num('lkC', 'w-16')}</Lbl><Lbl t="more, move lock">{num('lkD', 'w-16')}</Lbl>{sel('lkU', UNITS, 'w-[72px]')}<span className="text-[11px] text-slate-400">all four values and a stop loss</span></div> : null}
@@ -66,11 +69,11 @@ function Leg({ l, i, count, patch, remove }) {
   );
 }
 
-export default function LegsEditor({ legs, onChange }) {
+export default function LegsEditor({ legs, onChange, qty }) {
   const at = (i) => (p) => onChange(legs.map((l, j) => (j === i ? { ...l, ...p } : l)));
   return (
     <div className="space-y-2">
-      {legs.map((l, i) => <Leg key={i} l={l} i={i} count={legs.length} patch={at(i)} remove={() => onChange(legs.filter((_, j) => j !== i))} />)}
+      {legs.map((l, i) => <Leg key={i} l={l} i={i} count={legs.length} qty={qty} patch={at(i)} remove={() => onChange(legs.filter((_, j) => j !== i))} />)}
       <button type="button" disabled={legs.length >= 50} onClick={() => onChange(legs.concat([{ ...NEW_LEG, ty: legs.length && legs[legs.length - 1].ty === 'CE' ? 'PE' : 'CE' }]))}
         className="rounded-md border border-slate-300 bg-white px-4 py-1.5 text-[12px] font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-50">+ Add leg</button>
     </div>

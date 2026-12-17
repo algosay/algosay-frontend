@@ -8,6 +8,7 @@ import LegsEditor from './TimeLegs'; // TIMEBASKET_V7B
 import * as store from './tbStore';
 
 const STEP = { Nifty: 50, Sensex: 100 };
+const LOT = { Nifty: 65, Sensex: 20 }; // TIMEBASKET_V14 current lot sizes
 const pad = (n) => String(n).padStart(2, '0');
 const TIMES = Array.from({ length: 374 }, (_, i) => { const m = 556 + i; return pad(Math.floor(m / 60)) + ':' + pad(m % 60); });
 const ampm = (t) => { const [h, m] = t.split(':').map(Number); return (h % 12 || 12) + ':' + pad(m) + ' ' + (h >= 12 ? 'PM' : 'AM'); };
@@ -39,9 +40,16 @@ function buildText(f, legs) {
       const off = Number(l.strike) * STEP[f.asset] * (l.ty === 'CE' ? 1 : -1);
       strike = 'ATM' + (off ? (off > 0 ? '+' : '') + off : '') + ' ' + word + ' (' + l.ty + ')';
     }
-    const sl = N(l.sl); const tp = N(l.tp);
+    const qty = (Number(f.lots) || 1) * LOT[f.asset];
+    const pts = (v) => Math.round((N(v) / qty) * 20) / 20;
+    if (l.slU === 'mtm' || l.tpU === 'mtm') return bad('choose % or Points, then use the MTM chip.');
+    if (N(l.mtmSl) && N(l.sl)) return bad('use either SL or MTM SL, not both.');
+    if (N(l.mtmTp) && N(l.tp)) return bad('use either Target or MTM Target, not both.');
+    if ((N(l.mtmSl) && !pts(l.mtmSl)) || (N(l.mtmTp) && !pts(l.mtmTp))) return bad('MTM amount is too small for ' + qty + ' qty.');
+    const sl = N(l.mtmSl) ? pts(l.mtmSl) : N(l.sl); const tp = N(l.mtmTp) ? pts(l.mtmTp) : N(l.tp);
+    const slU = N(l.mtmSl) ? 'pts' : l.slU; const tpU = N(l.mtmTp) ? 'pts' : l.tpU;
     out.push('Leg ' + (i + 1) + ' (' + l.ty + '): Sell ' + strike + ', ' + lot + '.');
-    out.push('   - ' + (tp ? 'Target: ' + tp + u(l.tpU) : 'Target: No target') + ' | ' + (sl ? 'Stop Loss: ' + sl + u(l.slU) : 'Stop Loss: No stop loss'));
+    out.push('   - ' + (tp ? 'Target: ' + tp + u(tpU) : 'Target: No target') + ' | ' + (sl ? 'Stop Loss: ' + sl + u(slU) : 'Stop Loss: No stop loss'));
     if (N(l.trX) || N(l.trY)) {
       if (!sl || !N(l.trX) || !N(l.trY)) return bad('trailing needs a stop loss and both values.');
       out.push('   - Trailing SL: every ' + N(l.trX) + u(l.trU) + ', SL moves ' + N(l.trY) + u(l.trU));
@@ -262,7 +270,7 @@ export default function TimeBasedPanel({ user, isSubscribed, userCredits }) {
       <F label="Overall MTM Stop Loss (Rs)">{inp('osl', { type: 'number', min: 0, placeholder: 'Off' })}</F>
       <F label="Overall MTM Target (Rs)">{inp('otp', { type: 'number', min: 0, placeholder: 'Off' })}</F>
     </div>);
-  const legsBlock = <LegsEditor legs={legs} onChange={setLegs} />;
+  const legsBlock = <LegsEditor legs={legs} onChange={setLegs} qty={f.lots * LOT[f.asset]} />;
 
   const svList = idx.baskets.filter((b) => (b.folder || '') === sv.folder || (!sv.folder && !idx.folders.some((x) => x.id === b.folder)));
   const active = idx.baskets.find((b) => b.id === openId) || null;
@@ -312,7 +320,7 @@ export default function TimeBasedPanel({ user, isSubscribed, userCredits }) {
           <div className={card}>{head('1', 'Setup', 'Index, dates, entry and exit time, overall risk')}<div className="space-y-4">{indexBlock}{periodBlock}{timeBlock}</div></div>
           <div className={card}>{head('2', 'Legs', 'Strike, SL, Target, re-entry, trail')}{legsBlock}</div>
           
-          <div className="sticky bottom-2 z-10 flex flex-wrap gap-2 rounded-xl border border-slate-200 bg-white/95 p-3 shadow-lg">
+          <div className="sticky bottom-2 z-10 flex flex-wrap justify-center gap-2 rounded-xl border border-slate-200 bg-white/95 p-3 shadow-lg">
             <button type="button" disabled={!!busy} onClick={run} className="rounded-lg bg-slate-900 px-5 py-2 text-[12px] font-semibold text-white disabled:opacity-50">{busy || (isSubscribed ? 'Run Fast lane backtest (Free)' : 'Run Fast lane backtest (1 Credit)')}</button>
           </div>
           {err ? <div role="alert" className="rounded-lg border border-red-300 bg-red-50 p-3 text-[13px] font-semibold text-red-700">{err}</div> : null}
