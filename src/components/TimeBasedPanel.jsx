@@ -318,6 +318,7 @@ export default function TimeBasedPanel({ user, isSubscribed, userCredits, onClos
   return (
     <div className="tb-root fixed inset-0 overflow-auto bg-slate-100" style={{ zIndex: 9000 }}>
       <style>{TB_CSS}</style>
+      <style>{'/* TBUI_V5 */ .tb-body .sticky:not(aside):not(thead),.tb-body [style*="sticky"]:not(thead){position:static!important}'}</style>
       <style>{'@keyframes tbSlide{from{transform:translateX(-100%)}to{transform:none}}'}</style>
       <div style={{ display: side ? 'block' : 'none', position: 'fixed', inset: 0, zIndex: 10000 }}>
         <div onClick={() => setSide(false)} style={{ position: 'absolute', inset: 0, background: 'rgba(15,23,42,0.45)' }} />
@@ -343,7 +344,7 @@ export default function TimeBasedPanel({ user, isSubscribed, userCredits, onClos
         <button type="button" onClick={closeTb} className="ml-auto cursor-pointer rounded-xl border border-white/40 px-4 py-2 text-[13px] font-bold text-white hover:bg-white/15">&#10005; Close</button>
       </div>
 
-      <div className="mx-auto max-w-[1400px] space-y-3 p-4">
+      <div className="tb-body w-full space-y-2 px-3 py-2">
         {idxLoaded && !idx.folders.length && !idx.baskets.length && !openId ? (
           <div className="rounded-xl border border-indigo-200 bg-indigo-50 p-5">
             <div className="text-[15px] font-bold text-slate-900">Welcome. Set up your first basket</div>

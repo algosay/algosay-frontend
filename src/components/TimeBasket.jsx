@@ -129,6 +129,7 @@ export default function TimeBasket({ f, legs, days, dtes, buildText, user, isSub
     if (t.why) throw new Error('#' + r.no + ': ' + t.why);
     return t.text;
   };
+  const cfg = (r) => ({ slippage: Number(r.slip ?? f.slip) || 0, dtes: r.dtes ?? dtes }); // TBUI_V5
   const touch = (r, patch) => ({ ...r, ...patch, before: r.before || r.res, res: null, why: '' });
   const upd = (no, patch) => setRows((p) => p.map((r) => (r.no === no ? touch(r, patch) : r)));
   const chosen = rows.filter((r) => sel[r.no]);
@@ -175,11 +176,16 @@ export default function TimeBasket({ f, legs, days, dtes, buildText, user, isSub
     if (!isSubscribed && userCredits <= 0) { setMsg('Insufficient credits. Please recharge first.'); return; }
     setMsg(''); let paid = isSubscribed; let done = 0; cancelRun.current = false; setProg({ done: 0, total: items.length });
     try {
-      const prep = items.map((r) => ({ no: r.no, raw: raw(r) }));
-      for (let i = 0; i < prep.length; i += CHUNK) {
-        const part = prep.slice(i, i + CHUNK);
+      const key = (r) => JSON.stringify(cfg(r));
+      const sorted = items.slice().sort((x, y) => key(x).localeCompare(key(y)));
+      const prep = sorted.map((r) => ({ no: r.no, raw: raw(r) }));
+      for (let i = 0, n = 0; i < prep.length; i += n) {
+        const same = sorted.slice(i, i + CHUNK);
+        const end = same.findIndex((x) => key(x) !== key(sorted[i]));
+        n = end < 0 ? same.length : end;
+        const part = prep.slice(i, i + n);
         if (cancelRun.current) { setMsg('Stopped. ' + done + ' of ' + prep.length + ' were run.'); break; }
-        const out = await job({ prompts: part, fromDate: f.from, toDate: f.to, dateMode: 'prompt', slippage: Number(f.slip) || 0, weekdays: days, dtes }, (p) => { setBusy(done + ' of ' + prep.length + ' done, batch ' + p + '%'); setProg({ done: done + Math.round((part.length * p) / 100), total: prep.length }); });
+        const out = await job({ prompts: part, fromDate: f.from, toDate: f.to, dateMode: 'prompt', weekdays: days, ...cfg(sorted[i]) }, (p) => { setBusy(done + ' of ' + prep.length + ' done, batch ' + p + '%'); setProg({ done: done + Math.round((part.length * p) / 100), total: prep.length }); });
         if (!paid && out.some((x) => x.status === 'done')) {
           if (!(await deductUserCredit(user.uid))) throw new Error('Could not deduct the credit.');
           paid = true;
@@ -198,11 +204,11 @@ export default function TimeBasket({ f, legs, days, dtes, buildText, user, isSub
     const my = tok.current + 1; tok.current = my;
     const title = '#' + r.no + '  ' + r.asset + '  ' + r.entry + ' - ' + r.exit + (r.sl ? '  SL ' + r.sl : '') + (r.tp ? '  TP ' + r.tp : '');
     let sig;
-    try { sig = r.no + '|' + raw(r) + '|' + [f.from, f.to, f.slip, days.join(), dtes.join()].join('|'); } catch (e) { setMsg(e.message); return; }
+    try { sig = r.no + '|' + JSON.stringify(cfg(r)) + raw(r) + '|' + [f.from, f.to, f.slip, days.join(), dtes.join()].join('|'); } catch (e) { setMsg(e.message); return; }
     if (cache.current.has(sig)) { setRep({ no: r.no, title, A: cache.current.get(sig) }); return; }
     setRep({ no: r.no, title, loading: true });
     try {
-      const body = { prompts: [{ no: r.no, raw: raw(r) }], fromDate: f.from, toDate: f.to, dateMode: 'prompt', slippage: Number(f.slip) || 0, weekdays: days, dtes, portfolio: true, rebuildOnly: true };
+      const body = { prompts: [{ no: r.no, raw: raw(r) }], fromDate: f.from, toDate: f.to, dateMode: 'prompt', slippage: Number(f.slip) || 0, weekdays: days, ...cfg(r), portfolio: true, rebuildOnly: true };
       const x = (await job(body, () => {}))[0];
       if (!x.run) throw new Error(x.reason || 'No trades for this strategy.');
       const A = analyze([{ name: x.run.name, color: '#1d4ed8', margin: x.run.summary.margin, trades: x.run.payload.trades || [], mtm: x.run.payload.mtm || {} }], false, 0);
@@ -248,7 +254,7 @@ export default function TimeBasket({ f, legs, days, dtes, buildText, user, isSub
     if (!f.from || !f.to) throw new Error('Select From and To date in Period and filters.');
     if (!isSubscribed && userCredits <= 0) throw new Error('Insufficient credits. Please recharge first.');
     const text = raw(d);
-    const out = await job({ prompts: [{ no: d.no, raw: text }], fromDate: f.from, toDate: f.to, dateMode: 'prompt', slippage: Number(f.slip) || 0, weekdays: days, dtes }, () => {});
+    const out = await job({ prompts: [{ no: d.no, raw: text }], fromDate: f.from, toDate: f.to, dateMode: 'prompt', weekdays: days, ...cfg(d) }, () => {});
     const x = out[0];
     if (!x || x.status !== 'done') throw new Error((x && x.reason) || 'Could not run this strategy.');
     if (!isSubscribed && !(await deductUserCredit(user.uid))) throw new Error('Could not deduct the credit.');
@@ -271,16 +277,20 @@ export default function TimeBasket({ f, legs, days, dtes, buildText, user, isSub
   const PF_MAX = 50;
   const PALETTE = ['#1d4ed8', '#059669', '#d97706', '#7c3aed', '#dc2626', '#0891b2', '#be185d', '#4d7c0f', '#9333ea', '#ea580c', '#0f766e', '#475569'];
   const pfName = (r) => ((basket ? basket.name + ' ' : '') + '#' + r.no + ' ' + r.asset + ' ' + r.entry + '-' + r.exit + (r.sl ? ' SL' + r.sl : '') + (r.tp ? ' TP' + r.tp : '')).slice(0, 80);
-  const pfSig = (r) => r.no + '|' + raw(r) + '|' + [f.from, f.to, f.slip, days.join(), dtes.join()].join('|');
+  const pfSig = (r) => r.no + '|' + JSON.stringify(cfg(r)) + raw(r) + '|' + [f.from, f.to, f.slip, days.join(), dtes.join()].join('|');
   // rebuilds the full trade data (free, no credit); kept in memory so Open and Save do not rebuild twice
   const pfRuns = async (items, onStep) => {
     const sigs = items.map((r) => pfSig(r));
     const need = [];
     items.forEach((r, i) => { if (!runCache.current.has(sigs[i])) need.push({ r, sig: sigs[i] }); });
-    for (let i = 0; i < need.length; i += 50) { // TBPF_V1
-      const part = need.slice(i, i + 50);
+    need.sort((x, y) => JSON.stringify(cfg(x.r)).localeCompare(JSON.stringify(cfg(y.r))));
+    for (let i = 0, n = 0; i < need.length; i += n) { // TBPF_V1
+      const same = need.slice(i, i + 50);
+      const end = same.findIndex((x) => JSON.stringify(cfg(x.r)) !== JSON.stringify(cfg(need[i].r)));
+      n = end < 0 ? same.length : end;
+      const part = need.slice(i, i + n);
       onStep(i, need.length);
-      const out = await job({ prompts: part.map((x) => ({ no: x.r.no, raw: raw(x.r) })), fromDate: f.from, toDate: f.to, dateMode: 'prompt', slippage: Number(f.slip) || 0, weekdays: days, dtes, portfolio: true, rebuildOnly: true }, () => {});
+      const out = await job({ prompts: part.map((x) => ({ no: x.r.no, raw: raw(x.r) })), fromDate: f.from, toDate: f.to, dateMode: 'prompt', weekdays: days, ...cfg(need[i].r), portfolio: true, rebuildOnly: true }, () => {});
       const by = {}; out.forEach((x) => { by[x.no] = x; });
       part.forEach((x) => { const o = by[x.r.no]; if (o && o.run) runCache.current.set(x.sig, o.run); });
     }
@@ -444,13 +454,7 @@ export default function TimeBasket({ f, legs, days, dtes, buildText, user, isSub
     setRows((p) => p.map((r) => ({ ...r, res: null, before: null, why: '' })));
     say('Results cleared', () => setRows(snap));
   };
-  const th = (h, i) => <th key={i} className="whitespace-nowrap px-2 py-2 text-right">{h}</th>;
   const stop = (e) => e.stopPropagation();
-  const num = (r, k, color) => (
-    <td className="px-2 py-1.5 text-right" style={color && r.res ? { color: r.res[k] >= 0 ? GREEN : RED, fontWeight: 600 } : undefined}>
-      {r.res ? fmt(r.res[k]) : '-'}{r.before && !r.res ? <div className="text-[10px] text-slate-400">was {fmt(r.before[k])}</div> : null}
-    </td>
-  );
   const field = (label, el) => <label className="block"><span className="mb-1 block text-[11px] font-semibold text-slate-500">{label}</span>{el}</label>;
   const gi = (k, props) => <input className={box} value={g[k]} onChange={(e) => setG({ ...g, [k]: e.target.value })} {...props} />;
   const bi = (k, ph) => <input className={box + ' !w-24'} type="number" min="0" placeholder={ph} value={bulk[k]} onChange={(e) => setBulk({ ...bulk, [k]: e.target.value })} />;
@@ -542,32 +546,48 @@ export default function TimeBasket({ f, legs, days, dtes, buildText, user, isSub
                 {pfNote ? <span className="font-semibold text-emerald-700">{pfNote}</span> : null}
               </div>
             ) : null}
-            <div className="max-h-[560px] overflow-auto">
-              <table className="w-full text-[12px]">
-                <thead className="sticky top-0 z-10 bg-slate-100 text-[11px] uppercase tracking-wide text-slate-500"><tr><th className="px-2 py-2"><input type="checkbox" checked={allOn} onChange={toggleAll} /></th>{['#', 'Name', 'Index', 'Time', 'Lots', 'Net P&L', 'After charges', 'Trade win %', 'Day win %', 'Max DD', 'Expect/day', 'Exp. ratio', 'R/MDD', 'PF (days)', 'Trend', ''].map(th)}</tr></thead>
-                <tbody>{visible.map((r) => (
-                  <tr key={r.no} onClick={() => openRow(r)} className={'h-11 border-b border-slate-100 text-right ' + (r.res ? 'cursor-pointer hover:bg-sky-50 ' : '') + (sel[r.no] ? 'bg-sky-100/60' : '')}>
-                    <td className="px-2" onClick={stop}><input type="checkbox" checked={!!sel[r.no]} onChange={() => setSel({ ...sel, [r.no]: !sel[r.no] })} /></td>
-                    <td className="px-2"><span className="rounded bg-slate-100 px-1.5 py-0.5 text-[11px] font-bold text-slate-600">#{r.no}</span></td><td className="whitespace-nowrap px-2 text-left font-semibold">{r.name || 'Strategy ' + r.no}</td><td className="px-2"><span className={'rounded px-1.5 py-0.5 text-[11px] font-semibold ' + (r.asset === 'Nifty' ? 'bg-indigo-50 text-indigo-700' : 'bg-amber-50 text-amber-700')}>{r.asset}</span></td>
-                    {editRows ? (
-                      <td className="px-1" onClick={stop}><div className="flex gap-1"><input type="time" className={mini} value={r.entry} onChange={(e) => e.target.value && upd(r.no, { entry: e.target.value })} /><input type="time" className={mini} value={r.exit} onChange={(e) => e.target.value && upd(r.no, { exit: e.target.value })} /></div></td>
-                    ) : <td className="whitespace-nowrap px-2">{r.entry} - {r.exit}</td>}
-                    {editRows ? (
-                      <>
-                        <td className="w-14 px-1" onClick={stop}><input type="number" min="1" className={mini} value={r.lots} onChange={(e) => Number(e.target.value) > 0 && upd(r.no, { lots: Number(e.target.value) })} /></td>
-                      </>
-                    ) : <><td className="px-2">{r.lots}</td></>}
-                    {r.why ? <td colSpan="10" className="px-2 text-left text-amber-700">{r.why}</td> : <>{num(r, 'pnl', true)}{num(r, 'afterCharges', true)}{num(r, 'tradeWin')}{num(r, 'dayWin')}{num(r, 'maxDD')}{num(r, 'expDay', true)}{num(r, 'expRatio')}{num(r, 'rmdd')}{num(r, 'pf')}<td className="px-2"><Spark m={r.res && r.res.monthly} /></td></>}
-                    <td className="whitespace-nowrap px-2" onClick={stop}>
-                      <button type="button" className="rounded-md bg-emerald-600 px-2.5 py-1 text-[12px] font-semibold text-white disabled:opacity-50" disabled={!!busy} onClick={() => run([r])}>&#9654; Run</button>{' '}
-                      <button type="button" title="Open full report" className={ibtn} disabled={!r.res} onClick={() => openRow(r)}><Ic d={IC_REP} /></button>{' '}
-                      <button type="button" title="Update strategy" className={ibtn} disabled={!!busy} onClick={() => setEd(r)}><Ic d={IC_EDIT} /></button>{' '}
-                      <button type="button" title="Duplicate" className={ibtn} onClick={() => dup(r)}><Ic d={IC_COPY} /></button>{' '}
-                      <button type="button" title="Delete" className={ibtn + ' hover:!text-red-600'} onClick={() => removeRows([r.no])}><Ic d={IC_DEL} /></button>
-                    </td>
-                  </tr>))}
-                </tbody>
-              </table>
+            <div className="overflow-x-auto">
+              <div className="min-w-[980px] space-y-1">
+                <div className="flex items-center gap-2 rounded-md bg-slate-100 px-2 py-1 text-[11px] font-bold text-slate-500">
+                  <input type="checkbox" checked={allOn} onChange={toggleAll} /><span>All ({rows.length})</span>
+                  <span className="ml-auto">{chosen.length ? 'Set for ' + chosen.length + ' selected' : 'Set for all'}</span>
+                  <label>Lots <input type="number" min="1" className={mini + ' !w-14'} onChange={(e) => { const v = Number(e.target.value); if (v > 0) setRows((p) => p.map((r) => (!chosen.length || sel[r.no] ? touch(r, { lots: v }) : r))); }} /></label>
+                  <label>Slip % <input type="number" min="0" step="0.1" className={mini + ' !w-14'} onChange={(e) => { const v = e.target.value; if (v !== '') setRows((p) => p.map((r) => (!chosen.length || sel[r.no] ? touch(r, { slip: v }) : r))); }} /></label>
+                  <span>DTE</span>{[4, 3, 2, 1, 0].map((d) => <button type="button" key={d} className="rounded border border-slate-300 bg-white px-1.5 py-0.5" onClick={() => setRows((p) => p.map((r) => (!chosen.length || sel[r.no] ? touch(r, { dtes: [d] }) : r)))}>{d}</button>)}
+                  <button type="button" className="rounded border border-slate-300 bg-white px-1.5 py-0.5" onClick={() => setRows((p) => p.map((r) => (!chosen.length || sel[r.no] ? touch(r, { dtes: [] }) : r)))}>All</button>
+                </div>
+                {visible.map((r) => {
+                  const on = (r.dtes ?? dtes).map(Number);
+                  const x = r.res;
+                  return (
+                    <div key={r.no} onClick={() => openRow(r)} className={'rounded-md border px-2 py-1 text-[12px] ' + (sel[r.no] ? 'border-indigo-300 bg-indigo-50 ' : 'border-slate-200 bg-white ') + (x ? 'cursor-pointer hover:border-indigo-400' : '')}>
+                      <div className="flex items-center gap-2" onClick={x ? undefined : stop}>
+                        <span onClick={stop} className="flex items-center gap-2">
+                          <input type="checkbox" checked={!!sel[r.no]} onChange={() => setSel({ ...sel, [r.no]: !sel[r.no] })} />
+                          <button type="button" className="w-16 rounded border border-emerald-600 py-1 font-bold text-emerald-700 hover:bg-emerald-50 disabled:opacity-50" disabled={!!busy} onClick={() => run([r])}>{x ? '\u2713 RUN' : 'RUN'}</button>
+                        </span>
+                        <span className="rounded bg-indigo-600 px-2 py-1 text-[11px] font-bold text-white">#S-{r.no}</span>
+                        <span className="min-w-0 flex-1 truncate font-semibold">{r.name || 'Strategy ' + r.no} <span className="font-normal text-slate-400">{r.asset}</span></span>
+                        <span className="flex items-center gap-2" onClick={stop}>
+                          {editRows ? <><input type="time" className={mini} value={r.entry} onChange={(e) => e.target.value && upd(r.no, { entry: e.target.value })} /><input type="time" className={mini} value={r.exit} onChange={(e) => e.target.value && upd(r.no, { exit: e.target.value })} /></> : <span className="rounded bg-slate-100 px-2 py-1 text-slate-600">{r.entry} - {r.exit}</span>}
+                          <label className="flex items-center gap-1 text-slate-400"><input type="number" min="1" className={mini + ' !w-12'} value={r.lots} onChange={(e) => Number(e.target.value) > 0 && upd(r.no, { lots: Number(e.target.value) })} />x</label>
+                          <label className="flex items-center gap-1 text-slate-400">Slip %<input type="number" min="0" step="0.1" className={mini + ' !w-14'} value={r.slip ?? f.slip ?? 0} onChange={(e) => upd(r.no, { slip: e.target.value })} /></label>
+                          <span className="flex gap-1">{[4, 3, 2, 1, 0].map((d) => <button type="button" key={d} className={'rounded border px-1.5 py-1 text-[11px] font-semibold ' + (on.includes(d) ? 'border-indigo-600 bg-indigo-600 text-white' : 'border-slate-300 bg-white text-slate-500')} onClick={() => upd(r.no, { dtes: on.includes(d) ? on.filter((v) => v !== d) : on.concat(d).sort() })}>{d} DTE</button>)}</span>
+                          <button type="button" title="Update strategy" className={ibtn} disabled={!!busy} onClick={() => setEd(r)}><Ic d={IC_EDIT} /></button>
+                          <button type="button" title="Open full report" className={ibtn} disabled={!x} onClick={() => openRow(r)}><Ic d={IC_REP} /></button>
+                          <button type="button" title="Duplicate" className={ibtn} onClick={() => dup(r)}><Ic d={IC_COPY} /></button>
+                          <button type="button" title="Delete" className={ibtn + ' hover:!text-red-600'} onClick={() => removeRows([r.no])}><Ic d={IC_DEL} /></button>
+                        </span>
+                      </div>
+                      {r.why ? <div className="pl-24 text-amber-700">{r.why}</div> : x ? (
+                        <div className="flex flex-wrap items-center gap-x-4 pl-24 pt-1 text-[11px] text-slate-500">
+                          {[['P&L', 'pnl'], ['After charges', 'afterCharges'], ['Trade win %', 'tradeWin'], ['Day win %', 'dayWin'], ['Max DD', 'maxDD'], ['Expect/day', 'expDay'], ['Exp. ratio', 'expRatio'], ['R/MDD', 'rmdd'], ['PF', 'pf']].map(([l, k]) => <span key={k}>{l} <b style={k === 'pnl' || k === 'afterCharges' ? { color: x[k] >= 0 ? GREEN : RED } : { color: '#1e293b' }}>{fmt(x[k])}</b></span>)}
+                          <Spark m={x.monthly} />
+                        </div>
+                      ) : null}
+                    </div>);
+                })}
+              </div>
             </div>
             <div className="mt-2 flex items-center gap-2 text-[12px] text-slate-600">
               <button type="button" className={btn} disabled={pg <= 0} onClick={() => setPage(pg - 1)}>Prev</button>
