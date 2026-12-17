@@ -84,7 +84,7 @@ const post = async (path, body) => {
   if (!r.ok) throw new Error('Server error ' + r.status);
   return r.json();
 };
-const card = 'rounded-xl border border-slate-200 bg-white p-4 shadow-sm';
+const card = 'rounded-xl border border-slate-200 bg-white p-3 shadow-sm';
 // TIMEBASKET_V10 - shared polish for the Time Based screen
 const TB_CSS = `
 .tb-root button { transition: background-color .15s, border-color .15s, box-shadow .15s, opacity .15s; }
@@ -92,6 +92,10 @@ const TB_CSS = `
 .tb-root input:focus, .tb-root select:focus { outline: none; border-color: #6366F1; box-shadow: 0 0 0 3px rgba(99,102,241,.25); }
 .tb-root table { font-variant-numeric: tabular-nums; }
 .tb-root tbody tr { transition: background-color .12s; }
+/* TBUI_V6 compact */
+.tb-body select, .tb-body input:not([type=checkbox]) { padding-top: 4px !important; padding-bottom: 4px !important; min-height: 30px; font-size: 12px; }
+.tb-body .space-y-4 > * + * { margin-top: 8px !important; }
+.tb-body label > span:first-child { margin-bottom: 2px; }
 `;
 const head = (n, t, h) => (
   <div className="mb-3 flex flex-wrap items-center gap-2">
@@ -362,7 +366,27 @@ export default function TimeBasedPanel({ user, isSubscribed, userCredits, onClos
 
         <div style={{ display: tab === 'single' ? undefined : 'none' }}>
           <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_340px]">
-            <div className="min-w-0 space-y-3">
+            <div className="min-w-0 space-y-2">
+              {(() => {
+                const m = (t) => { const [h, n] = String(t).split(':').map(Number); return h * 60 + n; };
+                const pos = (t) => Math.max(0, Math.min(100, ((m(t) - 555) / 375) * 100));
+                const held = Math.max(0, m(f.exit) - m(f.entry));
+                const make = (list) => setLegs(list.map(([ty, strike]) => ({ ...NEW_LEG, ty, strike })));
+                return (
+                  <div className={card}>
+                    <div className="flex flex-wrap items-center gap-2 text-[12px]">
+                      <b className="text-slate-700">Quick start</b>
+                      {[['Short Straddle', [['CE', 0], ['PE', 0]]], ['Short Strangle (OTM2)', [['CE', 2], ['PE', 2]]], ['CE Sell', [['CE', 0]]], ['PE Sell', [['PE', 0]]]].map(([name, list]) => (
+                        <button type="button" key={name} className="rounded-full border border-indigo-200 bg-indigo-50 px-3 py-1 font-semibold text-indigo-700 hover:bg-indigo-100" onClick={() => make(list)}>{name}</button>
+                      ))}
+                      <span className="ml-auto font-semibold text-slate-500">In market: {Math.floor(held / 60)}h {held % 60}m</span>
+                    </div>
+                    <div className="relative mt-2 h-2 rounded-full bg-slate-100">
+                      <div className="absolute h-2 rounded-full bg-gradient-to-r from-indigo-600 to-emerald-500" style={{ left: pos(f.entry) + '%', width: Math.max(0, pos(f.exit) - pos(f.entry)) + '%' }} />
+                    </div>
+                    <div className="mt-1 flex justify-between text-[10px] text-slate-400"><span>09:15</span><span className="font-bold text-slate-600">{f.entry} to {f.exit}</span><span>15:30</span></div>
+                  </div>);
+              })()}
               <div className={card}>{head('1', 'Setup', 'Index, dates, entry and exit time, overall risk')}<div className="space-y-4">{indexBlock}{periodBlock}{timeBlock}</div></div>
               <div className={card}>{head('2', 'Legs', 'Strike, SL, Target, re-entry, trail')}{legsBlock}</div>
               <div className={card}>
