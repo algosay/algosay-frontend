@@ -152,14 +152,14 @@ const ProtectedDashboard = ({ logic }) => {
             <Header />
 
             {/* TIMEBASKET_V7 mode switch */}
-            <div className="mt-3 grid w-full max-w-md grid-cols-2 gap-1 rounded-xl bg-slate-200 p-1">
+            <div className="mt-3 flex w-full items-center justify-between gap-2">
               {[['ai', 'AI Prompt'], ['time', 'Time Based']].map(([k, label]) => (
                 <button key={k} type="button" onClick={() => setTradeMode(k)}
-                  className={'rounded-lg px-4 py-2 text-[14px] font-bold transition ' + (tradeMode === k ? 'bg-sky-600 text-white shadow' : 'text-slate-600 hover:bg-white/70')}>{label}</button>
+                  className={'rounded-lg px-5 py-2 text-[14px] font-bold transition ' + (k === 'time' ? 'text-white shadow-md hover:opacity-90' : (tradeMode === k ? 'bg-indigo-600 text-white shadow' : 'bg-slate-200 text-slate-600 hover:bg-slate-300'))} style={k === 'time' ? { background: 'linear-gradient(90deg,#312E81,#5B21B6)' } : undefined}>{k === 'time' ? '\u26A1 ' + label : label}</button>
               ))}
             </div>
             <div style={{ display: tradeMode === 'time' ? undefined : 'none' }}>
-              <TimeBasedPanel user={logic.user} isSubscribed={logic.isSubscribed} userCredits={logic.userCredits} />
+              <TimeBasedPanel user={logic.user} isSubscribed={logic.isSubscribed} userCredits={logic.userCredits} onClose={() => setTradeMode('ai')} />
             </div>
 
             <div style={{ display: tradeMode === 'ai' ? undefined : 'none' }}>
