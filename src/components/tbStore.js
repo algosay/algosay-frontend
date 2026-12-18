@@ -56,7 +56,7 @@ export const saveBasket = async (uid, id, rows, ctx) => {
   const out = rows.map((r) => {
     const k = JSON.stringify(r.legs);
     if (!at.has(k)) { at.set(k, sets.length); sets.push(r.legs); }
-    return [r.no, r.asset, r.entry, r.exit, r.sl, r.tp, r.lots, r.osl, r.otp, at.get(k), r.res || null];
+    return [r.no, r.asset, r.entry, r.exit, r.sl, r.tp, r.lots, r.osl, r.otp, at.get(k), null]; // TBNORES_V1 - save strategies only, results are not saved (user runs again)
   });
   const packed = await gzip(JSON.stringify({ v: 1, sets, rows: out, ctx: ctx || null }));
   const chunks = [];
