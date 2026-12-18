@@ -1,5 +1,5 @@
 /* TBWOW_V2 TIMEBASKET_V3 - Generator + basket list. Save / load in a basket. Click a run strategy: full Portfolio report with Prev / Next. */
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useState, useRef, useEffect, useMemo } from 'react';
 import { createPortal } from 'react-dom';
 import { API } from './bulkPipeline';
 import { collection, doc, writeBatch, serverTimestamp } from 'firebase/firestore';
@@ -78,6 +78,27 @@ const Stat = ({ label, value, sub, color }) => (
 );
 // mini equity line from the month-wise P&L that Fast lane already returns
 
+/* TBDTE_V1 - view filter: recompute one strategy's numbers from its day-wise data, no re-run */
+const r2n = (x) => Math.round(x * 100) / 100;
+const refilter = (res, wd, dt) => {
+  if (!res || !Array.isArray(res.daily) || !res.dailyDte || !res.dailyTr) return res;
+  if (!wd.length && !dt.length) return res;
+  const keep = res.daily.filter(([d]) => {
+    if (wd.length && !wd.includes((new Date(d + 'T00:00:00').getDay() + 6) % 7)) return false;
+    if (dt.length && !dt.includes(Number(res.dailyDte[d]))) return false;
+    return true;
+  });
+  if (!keep.length) return { ...res, trades: 0, pnl: 0, afterCharges: null, tradeWin: null, dayWin: null, maxDD: 0, rmdd: null, expDay: null, expRatio: null, pf: null, daily: [], filtered: true };
+  let trades = 0; let tw = 0;
+  keep.forEach(([d]) => { const t = res.dailyTr[d]; if (t) { trades += t[0]; tw += t[1]; } });
+  const vals = keep.map((x) => x[1]);
+  const total = vals.reduce((a, b) => a + b, 0);
+  let cum = 0; let peak = 0; let dd = 0; let w = 0; let l = 0; let ln = 0; let wn = 0;
+  vals.forEach((v) => { cum += v; if (cum > peak) peak = cum; if (cum - peak < dd) dd = cum - peak; if (v > 0) { w += v; wn += 1; } else if (v < 0) { l += v; ln += 1; } });
+  const mean = total / vals.length;
+  return { ...res, trades, pnl: Math.round(total), afterCharges: null, tradeWin: trades ? Math.round((tw / trades) * 100) : null, dayWin: Math.round((wn / vals.length) * 100), maxDD: Math.round(dd), rmdd: dd ? r2n(total / Math.abs(dd)) : null, expDay: Math.round(mean), expRatio: ln > 0 && l < 0 ? r2n(mean / (Math.abs(l) / ln)) : null, pf: l < 0 ? r2n(w / Math.abs(l)) : null, daily: keep, filtered: true };
+};
+
 export default function TimeBasket({ f, legs, days, dtes, buildText, user, isSubscribed, userCredits, basket, folders, initialRows, onDirty, onSave, onSaveNew, onRename, onRemove, addRef, onAdd, baskets, onMove }) { // TBUI_V2
   const [g, setG] = useState({ from: '13:15', to: '13:59', every: 2, hold: 31, sl: '', tp: '', idx: 'Nifty' });
   const [rows, setRows] = useState(initialRows || []);
@@ -117,7 +138,31 @@ export default function TimeBasket({ f, legs, days, dtes, buildText, user, isSub
   const tok = useRef(0);
   const cache = useRef(new Map());
   const goRef = useRef(null);
+  /* TBDRAG_V1 - drag rows up / down; results (res) are not touched */
+  const [dragNo, setDragNo] = useState(null);
+  const [overNo, setOverNo] = useState(null);
+  const dropRow = (targetNo) => {
+    const from0 = dragNo;
+    setDragNo(null); setOverNo(null);
+    if (from0 === null || from0 === targetNo) return;
+    setRows((p) => {
+      const a = p.findIndex((r) => r.no === from0);
+      const b = p.findIndex((r) => r.no === targetNo);
+      if (a < 0 || b < 0) return p;
+      const out = p.slice();
+      const m = out.splice(a, 1)[0];
+      out.splice(b, 0, m);
+      return out;
+    });
+    setSort('manual');
+  };
   const isRep = !!rep;
+  /* TBDTE_V1 - DTE / weekday buttons are a VIEW filter: results (res) are never cleared, run always covers all days */
+  const [wdF, setWdF] = useState([]);
+  const dayNums = (arr) => (arr || []).map((v) => { const s = String(v).trim().toLowerCase(); return /^\d$/.test(s) ? Number(s) : ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'].indexOf(s.slice(0, 3)); }).filter((i) => i >= 0);
+  const wdEff = wdF.length ? wdF : dayNums(days);
+  const vw = (no, patch) => setRows((p) => p.map((r) => (r.no === no ? { ...r, ...patch } : r)));
+  const cfgRun = (r) => ({ slippage: Number(r.slip ?? f.slip) || 0, dtes: [] });
 
   const raw = (r, dates) => { // TBUI_V3
     const ls = r.legs.map((l) => ({ ...l, sl: r.sl || l.sl, tp: r.tp || l.tp }));
@@ -172,7 +217,7 @@ export default function TimeBasket({ f, legs, days, dtes, buildText, user, isSub
     if (!isSubscribed && userCredits <= 0) { setMsg('Insufficient credits. Please recharge first.'); return; }
     setMsg(''); let paid = isSubscribed; let done = 0; cancelRun.current = false; setProg({ done: 0, total: items.length });
     try {
-      const key = (r) => JSON.stringify(cfg(r));
+      const key = (r) => JSON.stringify(cfgRun(r));
       const sorted = items.slice().sort((x, y) => key(x).localeCompare(key(y)));
       const prep = sorted.map((r) => ({ no: r.no, raw: raw(r) }));
       for (let i = 0, n = 0; i < prep.length; i += n) {
@@ -182,7 +227,7 @@ export default function TimeBasket({ f, legs, days, dtes, buildText, user, isSub
         const part = prep.slice(i, i + n);
         setLive(part.map((x) => x.no));
         if (cancelRun.current) { setMsg('Stopped. ' + done + ' of ' + prep.length + ' were run.'); break; }
-        const out = await job({ prompts: part, fromDate: f.from, toDate: f.to, dateMode: 'prompt', weekdays: days, ...cfg(sorted[i]) }, (p) => { setBusy(done + ' of ' + prep.length + ' done, batch ' + p + '%'); setProg({ done: done + Math.round((part.length * p) / 100), total: prep.length }); });
+        const out = await job({ prompts: part, fromDate: f.from, toDate: f.to, dateMode: 'prompt', weekdays: [], ...cfgRun(sorted[i]) }, (p) => { setBusy(done + ' of ' + prep.length + ' done, batch ' + p + '%'); setProg({ done: done + Math.round((part.length * p) / 100), total: prep.length }); });
         if (!paid && out.some((x) => x.status === 'done')) {
           if (!(await deductUserCredit(user.uid))) throw new Error('Could not deduct the credit.');
           paid = true;
@@ -201,11 +246,11 @@ export default function TimeBasket({ f, legs, days, dtes, buildText, user, isSub
     const my = tok.current + 1; tok.current = my;
     const title = '#' + r.no + '  ' + r.asset + '  ' + r.entry + ' - ' + r.exit + (r.sl ? '  SL ' + r.sl : '') + (r.tp ? '  TP ' + r.tp : '');
     let sig;
-    try { sig = r.no + '|' + JSON.stringify(cfg(r)) + raw(r) + '|' + [f.from, f.to, f.slip, days.join(), dtes.join()].join('|'); } catch (e) { setMsg(e.message); return; }
+    try { sig = r.no + '|' + JSON.stringify(cfg(r)) + raw(r) + '|' + [f.from, f.to, f.slip, wdEff.join(), dtes.join()].join('|'); } catch (e) { setMsg(e.message); return; }
     if (cache.current.has(sig)) { setRep({ no: r.no, title, A: cache.current.get(sig) }); return; }
     setRep({ no: r.no, title, loading: true });
     try {
-      const body = { prompts: [{ no: r.no, raw: raw(r) }], fromDate: f.from, toDate: f.to, dateMode: 'prompt', slippage: Number(f.slip) || 0, weekdays: days, ...cfg(r), portfolio: true, rebuildOnly: true };
+      const body = { prompts: [{ no: r.no, raw: raw(r) }], fromDate: f.from, toDate: f.to, dateMode: 'prompt', slippage: Number(f.slip) || 0, weekdays: wdEff, ...cfg(r), portfolio: true, rebuildOnly: true };
       const x = (await job(body, () => {}))[0];
       if (!x.run) throw new Error(x.reason || 'No trades for this strategy.');
       const A = analyze([{ name: x.run.name, color: '#1d4ed8', margin: x.run.summary.margin, trades: x.run.payload.trades || [], mtm: x.run.payload.mtm || {} }], false, 0);
@@ -219,12 +264,13 @@ export default function TimeBasket({ f, legs, days, dtes, buildText, user, isSub
     setMsg(''); openRep(r);
   };
 
-  const val = (r) => (sort === 'no' ? -r.no : sort === 'time' ? -mins(r.entry) : r.res && r.res[sort] !== null && r.res[sort] !== undefined ? r.res[sort] : -Infinity);
+  const val = (r) => (sort === 'manual' ? 0 : sort === 'no' ? -r.no : sort === 'time' ? -mins(r.entry) : r.res && r.res[sort] !== null && r.res[sort] !== undefined ? r.res[sort] : -Infinity);
   const pass = (r) => (flt === 'all' ? true : flt === 'unrun' ? !r.res : flt === 'profit' ? !!r.res && r.res.pnl > 0 : !!r.res && r.res.pnl <= 0);
   const textOf = (r) => { try { return raw(r).toLowerCase(); } catch (e) { return ''; } };
+  const vrows = useMemo(() => rows.map((r) => (r.res ? { ...r, res: refilter(r.res, wdEff, (r.dtes ?? dtes).map(Number)) } : r)), [rows, wdEff.join(), dtes.join()]); // eslint-disable-line
   const find = q.trim().toLowerCase();
   const hit = (r) => !find || (/^#?\d+$/.test(find) ? r.no === Number(find.replace('#', '')) : (String(r.name || '').toLowerCase().includes(find) || textOf(r).includes(find)));
-  const shown = rows.filter((r) => pass(r) && (idxF === 'all' || r.asset === idxF) && hit(r)).sort((a, b) => ((b.pin ? 1 : 0) - (a.pin ? 1 : 0)) || (sort === 'name' ? String(a.name || 'Strategy ' + a.no).localeCompare(String(b.name || 'Strategy ' + b.no)) : (val(b) - val(a)) || 0));
+  const shown = vrows.filter((r) => pass(r) && (idxF === 'all' || r.asset === idxF) && hit(r)).sort((a, b) => ((b.pin ? 1 : 0) - (a.pin ? 1 : 0)) || (sort === 'name' ? String(a.name || 'Strategy ' + a.no).localeCompare(String(b.name || 'Strategy ' + b.no)) : (val(b) - val(a)) || 0));
   const PER = 50;
   const pages = Math.max(1, Math.ceil(shown.length / PER));
   const pg = Math.min(page, pages - 1);
@@ -251,7 +297,7 @@ export default function TimeBasket({ f, legs, days, dtes, buildText, user, isSub
     if (!f.from || !f.to) throw new Error('Select From and To date in Period and filters.');
     if (!isSubscribed && userCredits <= 0) throw new Error('Insufficient credits. Please recharge first.');
     const text = raw(d);
-    const out = await job({ prompts: [{ no: d.no, raw: text }], fromDate: f.from, toDate: f.to, dateMode: 'prompt', weekdays: days, ...cfg(d) }, () => {});
+    const out = await job({ prompts: [{ no: d.no, raw: text }], fromDate: f.from, toDate: f.to, dateMode: 'prompt', weekdays: [], ...cfgRun(d) }, () => {});
     const x = out[0];
     if (!x || x.status !== 'done') throw new Error((x && x.reason) || 'Could not run this strategy.');
     if (!isSubscribed && !(await deductUserCredit(user.uid))) throw new Error('Could not deduct the credit.');
@@ -279,7 +325,7 @@ export default function TimeBasket({ f, legs, days, dtes, buildText, user, isSub
   const PF_MAX = 50;
   const PALETTE = ['#1d4ed8', '#059669', '#d97706', '#7c3aed', '#dc2626', '#0891b2', '#be185d', '#4d7c0f', '#9333ea', '#ea580c', '#0f766e', '#475569'];
   const pfName = (r) => ((basket ? basket.name + ' ' : '') + '#' + r.no + ' ' + r.asset + ' ' + r.entry + '-' + r.exit + (r.sl ? ' SL' + r.sl : '') + (r.tp ? ' TP' + r.tp : '')).slice(0, 80);
-  const pfSig = (r) => r.no + '|' + JSON.stringify(cfg(r)) + raw(r) + '|' + [f.from, f.to, f.slip, days.join(), dtes.join()].join('|');
+  const pfSig = (r) => r.no + '|' + JSON.stringify(cfg(r)) + raw(r) + '|' + [f.from, f.to, f.slip, wdEff.join(), dtes.join()].join('|');
   // rebuilds the full trade data (free, no credit); kept in memory so Open and Save do not rebuild twice
   const pfRuns = async (items, onStep) => {
     const sigs = items.map((r) => pfSig(r));
@@ -292,7 +338,7 @@ export default function TimeBasket({ f, legs, days, dtes, buildText, user, isSub
       n = end < 0 ? same.length : end;
       const part = need.slice(i, i + n);
       onStep(i, need.length);
-      const out = await job({ prompts: part.map((x) => ({ no: x.r.no, raw: raw(x.r) })), fromDate: f.from, toDate: f.to, dateMode: 'prompt', weekdays: days, ...cfg(need[i].r), portfolio: true, rebuildOnly: true }, () => {});
+      const out = await job({ prompts: part.map((x) => ({ no: x.r.no, raw: raw(x.r) })), fromDate: f.from, toDate: f.to, dateMode: 'prompt', weekdays: wdEff, ...cfg(need[i].r), portfolio: true, rebuildOnly: true }, () => {});
       const by = {}; out.forEach((x) => { by[x.no] = x; });
       part.forEach((x) => { const o = by[x.r.no]; if (o && o.run) runCache.current.set(x.sig, o.run); });
     }
@@ -451,7 +497,7 @@ export default function TimeBasket({ f, legs, days, dtes, buildText, user, isSub
   };
   const shift = () => { const d = Number(bulk.shift); if (!d) return; applySel((r) => touch(r, { entry: hm(clamp(mins(r.entry) + d)), exit: hm(clamp(mins(r.exit) + d)) })); };
 
-  const ran = rows.filter((r) => r.res);
+  const ran = vrows.filter((r) => r.res);
   const prof = ran.filter((r) => r.res.pnl > 0).length;
   const best = ran.reduce((a, r) => (!a || r.res.pnl > a.res.pnl ? r : a), null);
   const bestR = ran.filter((r) => r.res.rmdd !== null && r.res.rmdd !== undefined).reduce((a, r) => (!a || r.res.rmdd > a.res.rmdd ? r : a), null);
@@ -464,7 +510,7 @@ export default function TimeBasket({ f, legs, days, dtes, buildText, user, isSub
   const failed = rows.filter((r) => !r.res && r.why).length;
   const combined = ran.map((r) => ({ status: 'done', res: r.res }));
   const byIdx = [...new Set(rows.map((r) => r.asset))].map((name) => {
-    const all = rows.filter((r) => r.asset === name);
+    const all = vrows.filter((r) => r.asset === name);
     const done = all.filter((r) => r.res);
     const t = done.filter((r) => r.res.trades > 0);
     return { name, n: all.length, done: done.length, none: done.length - t.length, failed: all.filter((r) => !r.res && r.why).length, profit: t.filter((r) => r.res.pnl > 0).length, traded: t.length, pnl: t.reduce((a, r) => a + r.res.pnl, 0) };
@@ -574,7 +620,7 @@ export default function TimeBasket({ f, legs, days, dtes, buildText, user, isSub
                 {[['all', 'Any'], ['profit', 'Profit'], ['loss', 'Loss'], ['unrun', 'Not run']].map(([k, label]) => <button key={k} type="button" onClick={() => { setFlt(k); setPage(0); }} className={'rounded-full border px-3 py-1 text-[11px] font-bold ' + (flt === k ? 'border-emerald-600 bg-emerald-600 text-white' : 'border-slate-300 bg-white text-slate-600')}>{label}</button>)}
                 <input ref={searchRef} className={box + ' !w-44'} placeholder="Search name or #  ( / )" value={q} onChange={(e) => { setQ(e.target.value); setPage(0); }} />
                 <select className={box + ' !w-auto'} value={sort} onChange={(e) => setSort(e.target.value)}>
-                  <option value="no">Order added</option><option value="pnl">P&amp;L high to low</option><option value="time">Entry time</option><option value="name">Name A-Z</option>
+                  <option value="no">Order added</option><option value="manual">Manual order (drag)</option><option value="pnl">P&amp;L high to low</option><option value="time">Entry time</option><option value="name">Name A-Z</option>
                 </select>
               </span>
             </div>
@@ -604,16 +650,18 @@ export default function TimeBasket({ f, legs, days, dtes, buildText, user, isSub
                   <span className="ml-auto">{chosen.length ? 'Set for ' + chosen.length + ' selected' : 'Set for all'}</span>
                   <label>Lots <input type="number" min="1" className={mini + ' !w-14'} onChange={(e) => { const v = Number(e.target.value); if (v > 0) setRows((p) => p.map((r) => (!chosen.length || sel[r.no] ? touch(r, { lots: v }) : r))); }} /></label>
                   <label>Slip % <input type="number" min="0" step="0.1" className={mini + ' !w-14'} onChange={(e) => { const v = e.target.value; if (v !== '') setRows((p) => p.map((r) => (!chosen.length || sel[r.no] ? touch(r, { slip: v }) : r))); }} /></label>
-                  <span>DTE</span>{[4, 3, 2, 1, 0].map((d) => <button type="button" key={d} className="rounded border border-slate-300 bg-white px-1.5 py-0.5" onClick={() => setRows((p) => p.map((r) => (!chosen.length || sel[r.no] ? touch(r, { dtes: [d] }) : r)))}>{d}</button>)}
-                  <button type="button" className="rounded border border-slate-300 bg-white px-1.5 py-0.5" onClick={() => setRows((p) => p.map((r) => (!chosen.length || sel[r.no] ? touch(r, { dtes: [] }) : r)))}>All</button>
+                  <span>Day</span>{['Mon', 'Tue', 'Wed', 'Thu', 'Fri'].map((n, i) => <button type="button" key={n} className={'rounded border px-1.5 py-0.5 ' + (wdF.includes(i) ? 'border-indigo-600 bg-indigo-600 text-white' : 'border-slate-300 bg-white')} onClick={() => setWdF((p) => (p.includes(i) ? p.filter((v) => v !== i) : p.concat(i)))}>{n}</button>)}<button type="button" className="rounded border border-slate-300 bg-white px-1.5 py-0.5" onClick={() => setWdF([])}>All days</button>
+                  <span className="mx-1 h-4 w-px bg-slate-300" /><span>DTE</span>{[4, 3, 2, 1, 0].map((d) => <button type="button" key={d} className="rounded border border-slate-300 bg-white px-1.5 py-0.5" onClick={() => setRows((p) => p.map((r) => (!chosen.length || sel[r.no] ? { ...r, dtes: [d] } : r)))}>{d}</button>)}
+                  <button type="button" className="rounded border border-slate-300 bg-white px-1.5 py-0.5" onClick={() => setRows((p) => p.map((r) => (!chosen.length || sel[r.no] ? { ...r, dtes: [] } : r)))}>All</button>
                 </div>
                 {visible.map((r) => {
                   const on = (r.dtes ?? dtes).map(Number);
                   const x = r.res;
                   return (
-                    <div key={r.no} onClick={() => openRow(r)} className={'rounded-md border px-2 py-1 text-[12px] ' + (sel[r.no] ? 'border-indigo-300 bg-indigo-50 ' : 'border-slate-200 bg-white ') + (x ? 'cursor-pointer hover:border-indigo-400' : '')}>
+                    <div key={r.no} data-tbrow="1" onClick={() => openRow(r)} onDragOver={(e) => { if (dragNo !== null) { e.preventDefault(); if (overNo !== r.no) setOverNo(r.no); } }} onDrop={(e) => { e.preventDefault(); dropRow(r.no); }} style={overNo === r.no && dragNo !== null && dragNo !== r.no ? { boxShadow: '0 -3px 0 0 #4f46e5' } : undefined} className={'rounded-md border px-2 py-1 text-[12px] ' + (sel[r.no] ? 'border-indigo-300 bg-indigo-50 ' : 'border-slate-200 bg-white ') + (x ? 'cursor-pointer hover:border-indigo-400' : '')}>
                       <div className="flex items-center gap-2" onClick={x ? undefined : stop}>
                         <span onClick={stop} className="flex items-center gap-2">
+                          <span draggable onDragStart={(e) => { setDragNo(r.no); e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', String(r.no)); const el = e.currentTarget.closest('[data-tbrow]'); if (el && e.dataTransfer.setDragImage) e.dataTransfer.setDragImage(el, 10, 10); }} onDragEnd={() => { setDragNo(null); setOverNo(null); }} title="Drag to reorder" className="cursor-grab select-none px-0.5 text-[14px] leading-none text-slate-400 hover:text-slate-700">{'\u22EE\u22EE'}</span>
                           <input type="checkbox" checked={!!sel[r.no]} onChange={() => setSel({ ...sel, [r.no]: !sel[r.no] })} />
                           <button type="button" className="w-16 rounded border border-emerald-600 py-1 font-bold text-emerald-700 hover:bg-emerald-50 disabled:opacity-50" disabled={!!busy} onClick={() => run([r])}>{live.includes(r.no) ? <span className="inline-block h-3 w-3 animate-spin rounded-full border-2 border-emerald-600 border-t-transparent align-middle" /> : x ? '\u2713 RUN' : 'RUN'}</button>
                         </span>
@@ -629,7 +677,7 @@ export default function TimeBasket({ f, legs, days, dtes, buildText, user, isSub
                           <span className="w-20 text-right text-[13px] font-bold" style={{ color: x ? (x.pnl >= 0 ? GREEN : RED) : '#94A3B8' }}>{x ? (x.trades ? fmt(Math.round(x.pnl)) : 'No trades') : '-'}</span>
                           <label className="flex items-center gap-1 text-slate-400"><input type="number" min="1" className={mini + ' !w-12'} value={r.lots} onChange={(e) => Number(e.target.value) > 0 && upd(r.no, { lots: Number(e.target.value) })} />x</label>
                           <label className="flex items-center gap-1 text-slate-400">Slip %<input type="number" min="0" step="0.1" className={mini + ' !w-14'} value={r.slip ?? f.slip ?? 0} onChange={(e) => upd(r.no, { slip: e.target.value })} /></label>
-                          <span className="flex gap-1">{[4, 3, 2, 1, 0].map((d) => <button type="button" key={d} className={'rounded border px-1.5 py-1 text-[11px] font-semibold ' + (on.includes(d) ? 'border-indigo-600 bg-indigo-600 text-white' : 'border-slate-300 bg-white text-slate-500')} onClick={() => upd(r.no, { dtes: on.includes(d) ? on.filter((v) => v !== d) : on.concat(d).sort() })}>{d} DTE</button>)}</span>
+                          <span className="flex gap-1">{[4, 3, 2, 1, 0].map((d) => <button type="button" key={d} className={'rounded border px-1.5 py-1 text-[11px] font-semibold ' + (on.includes(d) ? 'border-indigo-600 bg-indigo-600 text-white' : 'border-slate-300 bg-white text-slate-500')} onClick={() => vw(r.no, { dtes: on.includes(d) ? on.filter((v) => v !== d) : on.concat(d).sort() })}>{d} DTE</button>)}</span>
                           <button type="button" title="Update strategy" className={ibtn} disabled={!!busy} onClick={() => setEd(r)}><Ic d={IC_EDIT} /></button>
                           <button type="button" title="Open full report" className={ibtn} disabled={!x} onClick={() => openRow(r)}><Ic d={IC_REP} /></button>
                           <button type="button" title="Duplicate" className={ibtn} onClick={() => dup(r)}><Ic d={IC_COPY} /></button>
