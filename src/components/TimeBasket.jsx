@@ -8,6 +8,7 @@ import { deductUserCredit } from '../firebase';
 import { analyze, ReportBody } from './PortfolioView';
 import { CombinedMatrix } from './BulkStrategyRunner'; // TIMEREPORT_V11
 import EditModal from './TimeEditModal'; // TIMEBASKET_V4
+import LegsEditor from './TimeLegs'; // TBBULK_V1
 import { savePfRun, pfFolders, pfCount } from './tbPortfolio'; // TIMEBASKET_V6
 
 const MAX = 1000;
@@ -106,7 +107,7 @@ export default function TimeBasket({ f, legs, days, dtes, buildText, user, isSub
   const [g, setG] = useState({ from: '13:15', to: '13:59', every: 2, hold: 31, sl: '', tp: '', idx: 'Nifty' });
   const [rows, setRows] = useState(initialRows || []);
   const base = useRef(initialRows || []);
-  const [build, setBuild] = useState(!(initialRows && initialRows.length));
+  const [build, setBuild] = useState(false);
   const [saving, setSaving] = useState(false);
   const [note, setNote] = useState('');
   const [sv, setSv] = useState({ name: '', folder: '' });
@@ -160,6 +161,9 @@ export default function TimeBasket({ f, legs, days, dtes, buildText, user, isSub
     setSort('manual');
   };
   const isRep = !!rep;
+  /* TBBULK_V1 */
+  const [bl, setBl] = useState(() => legs.map((l) => ({ ...l })));
+  const openBulk = () => { setBl(legs.map((l) => ({ ...l }))); setG((p) => ({ ...p, lots: f.lots, osl: f.osl || '', otp: f.otp || '' })); setMsg(''); setBuild(true); };
   /* TBDTE_V1 - DTE / weekday buttons are a VIEW filter: results (res) are never cleared, run always covers all days */
   const [wdF, setWdF] = useState([]);
   const dayNums = (arr) => (arr || []).map((v) => { const s = String(v).trim().toLowerCase(); return /^\d$/.test(s) ? Number(s) : ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'].indexOf(s.slice(0, 3)); }).filter((i) => i >= 0);
@@ -199,11 +203,12 @@ export default function TimeBasket({ f, legs, days, dtes, buildText, user, isSub
       assets.forEach((a) => times().forEach((m) => sls.forEach((sl) => tps.forEach((tp) => {
         const exit = Number(g.hold) ? hm(Math.min(m + Number(g.hold), HI)) : f.exit;
         seq.current += 1;
-        const r = { no: seq.current, asset: a, entry: hm(m), exit, sl, tp, lots: f.lots, osl: f.osl, otp: f.otp, legs: legs.map((l) => ({ ...l })), res: null, before: null, why: '' };
+        const r = { no: seq.current, asset: a, entry: hm(m), exit, sl, tp, lots: Number(g.lots) || 1, osl: g.osl, otp: g.otp, legs: bl.map((l) => ({ ...l })), res: null, before: null, why: '' };
         raw(r, { from: f.from || '2026-01-01', to: f.to || '2026-01-31' });
         out.push(r);
       }))));
       setRows((p) => p.concat(out));
+      setBuild(false);
     } catch (e) { setMsg(e.message); }
   };
 
@@ -556,27 +561,46 @@ export default function TimeBasket({ f, legs, days, dtes, buildText, user, isSub
 
   return (
     <div style={{ display: 'contents' }}>
-      <Step ord={11} n="2" title="Bulk generate" hint="Many entry times at once. Uses the legs and lots from the Add Strategy form.">
-        <button type="button" className={btn} onClick={() => setBuild(!build)}>{build ? 'Hide generator' : '+ Bulk generate'}</button>
-        {build ? (<div className="mt-3">
-        <div className="mb-3 flex flex-wrap items-center gap-2">
-          <span className="text-[11px] font-semibold text-slate-500">Quick presets:</span>
-          {PRESETS.map(([label, v]) => <button key={label} type="button" className="rounded-full border border-indigo-200 bg-indigo-50 px-3 py-1 text-[11px] font-semibold text-indigo-700 hover:bg-indigo-100" onClick={() => setG({ ...g, ...v })}>{label}</button>)}
-        </div>
-        <div className="grid grid-cols-2 gap-3 md:grid-cols-7">
-          {field('Index', <select className={box} value={g.idx} onChange={(e) => setG({ ...g, idx: e.target.value })}><option value="Nifty">Nifty</option><option value="Sensex">Sensex</option><option value="both">Nifty + Sensex</option></select>)}
-          {field('Entry from', gi('from', { type: 'time' }))}
-          {field('Entry to', gi('to', { type: 'time' }))}
-          {field('Every (min)', <select className={box} value={g.every} onChange={(e) => setG({ ...g, every: e.target.value })}>{[1, 2, 3, 5, 10, 15, 30].map((x) => <option key={x}>{x}</option>)}</select>)}
-          {field('Hold (min, 0 = exit above)', gi('hold', { type: 'number', min: 0 }))}
-          {field('SL values', gi('sl', { placeholder: '25,50,75' }))}
-          {field('Target values', gi('tp', { placeholder: '33,45' }))}
-        </div>
-        <div className="mt-3 flex flex-wrap items-center gap-2">
-          <button type="button" className="rounded-md bg-slate-900 px-4 py-1.5 text-[12px] font-semibold text-white disabled:opacity-50" disabled={!!busy || !count} onClick={add}>Add {count} to workspace</button>
-          <span className="text-[12px] text-slate-600">{g.from}-{g.to}, every {g.every} min, {sls.length} SL, {tps.length} Target, {assets.length} index = {count} strategies</span>{!count ? <span className="text-[12px] font-semibold text-red-700">Entry from must be earlier than Entry to. Check AM / PM.</span> : null}
-        </div></div>) : null}
-      </Step>
+      {/* TBBULK_V1 - Bulk generate popup */}
+      {build ? createPortal(
+        <div style={{ position: 'fixed', inset: 0, zIndex: 10001, background: 'rgba(15,23,42,0.55)', overflowY: 'auto' }} onClick={() => setBuild(false)}>
+          <div className="mx-auto my-6 w-[min(96vw,1000px)] overflow-hidden rounded-2xl bg-white shadow-2xl" onClick={(e) => e.stopPropagation()}>
+            <div className="flex items-center justify-between px-5 py-3 text-white" style={{ background: 'linear-gradient(90deg,#312E81,#5B21B6)' }}>
+              <div className="text-[15px] font-bold">Bulk generate <span className="ml-2 text-[11px] font-normal opacity-90">Many entry times at once, same legs for all</span></div>
+              <button type="button" onClick={() => setBuild(false)} className="cursor-pointer rounded px-2 text-[20px] leading-none hover:bg-white/20">&times;</button>
+            </div>
+            <div className="space-y-3 bg-slate-50 p-4">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-[11px] font-semibold text-slate-500">Quick presets:</span>
+                {PRESETS.map(([label, v]) => <button key={label} type="button" className="rounded-full border border-indigo-200 bg-indigo-50 px-3 py-1 text-[11px] font-semibold text-indigo-700 hover:bg-indigo-100" onClick={() => setG({ ...g, ...v })}>{label}</button>)}
+              </div>
+              <div className="grid grid-cols-2 gap-3 rounded-xl border border-slate-200 bg-white p-3 md:grid-cols-5">
+                {field('Index', <select className={box} value={g.idx} onChange={(e) => setG({ ...g, idx: e.target.value })}><option value="Nifty">Nifty</option><option value="Sensex">Sensex</option><option value="both">Nifty + Sensex</option></select>)}
+                {field('Entry from', gi('from', { type: 'time' }))}
+                {field('Entry to', gi('to', { type: 'time' }))}
+                {field('Every (min)', <select className={box} value={g.every} onChange={(e) => setG({ ...g, every: e.target.value })}>{[1, 2, 3, 5, 10, 15, 30].map((x) => <option key={x}>{x}</option>)}</select>)}
+                {field('Hold (min, 0 = exit above)', gi('hold', { type: 'number', min: 0 }))}
+                {field('Lots', gi('lots', { type: 'number', min: 1 }))}
+                {field('Overall MTM SL (Rs)', gi('osl', { type: 'number', min: 0, placeholder: 'Off' }))}
+                {field('Overall MTM Target (Rs)', gi('otp', { type: 'number', min: 0, placeholder: 'Off' }))}
+                {field('SL values (sweep, optional)', gi('sl', { placeholder: '25,50,75' }))}
+                {field('Target values (sweep, optional)', gi('tp', { placeholder: '33,45' }))}
+              </div>
+              <div className="rounded-xl border border-slate-200 bg-white p-3">
+                <div className="mb-2 text-[12px] font-bold text-slate-700">Legs <span className="font-normal text-slate-500">(SL, Target, Re-entry, Trail... apply to every generated strategy)</span></div>
+                <LegsEditor legs={bl} onChange={setBl} qty={(Number(g.lots) || 1) * (g.idx === 'Sensex' ? 20 : 65)} />
+              </div>
+            </div>
+            <div className="flex flex-wrap items-center gap-2 border-t border-slate-200 p-3">
+              <span className="text-[12px] text-slate-600">{g.from}-{g.to}, every {g.every} min, {sls.length} SL, {tps.length} Target, {assets.length} index = <b>{count}</b> strategies</span>
+              {!count ? <span className="text-[12px] font-semibold text-red-700">Entry from must be earlier than Entry to. Check AM / PM.</span> : null}
+              {msg ? <span role="alert" className="text-[12px] font-semibold text-red-700">{msg}</span> : null}
+              <span className="ml-auto" />
+              <button type="button" onClick={() => setBuild(false)} className="rounded-lg border border-slate-300 px-4 py-2 text-[12px] font-bold text-slate-700">Cancel</button>
+              <button type="button" className="rounded-lg bg-slate-900 px-5 py-2 text-[12px] font-bold text-white disabled:opacity-50" disabled={!!busy || !count} onClick={add}>Add {count} to workspace</button>
+            </div>
+          </div>
+        </div>, document.body) : null}
 
       <Step flat ord={1} n="3" title={'Strategies: ' + (basket ? basket.name : 'unsaved') + ' (' + rows.length + ')'} hint="Run, sort, then click a strategy to open its full report.">
         <div className="mb-3 flex flex-wrap items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 p-2" style={{ order: 1 }}>
@@ -598,7 +622,7 @@ export default function TimeBasket({ f, legs, days, dtes, buildText, user, isSub
         {!rows.length ? <div style={{ order: 2 }} className="rounded-lg border border-dashed border-slate-300 bg-slate-50 p-5 text-center">
           <div className="text-[13px] font-semibold text-slate-700">This basket is empty</div>
           <div className="mt-1 text-[12px] text-slate-500">Add one strategy, or bulk generate many at once. Then type a basket name and save.</div>
-          <button type="button" className="mt-3 rounded-md bg-indigo-600 px-4 py-1.5 text-[12px] font-bold text-white" onClick={() => onAdd && onAdd()}>+ Add Strategy</button> <button type="button" className="mt-3 ml-2 rounded-md border border-indigo-600 px-4 py-1.5 text-[12px] font-bold text-indigo-700" onClick={() => setBuild(true)}>Bulk generate</button>
+          <button type="button" className="mt-3 rounded-md bg-indigo-600 px-4 py-1.5 text-[12px] font-bold text-white" onClick={() => onAdd && onAdd()}>+ Add Strategy</button> <button type="button" className="mt-3 ml-2 rounded-md border border-indigo-600 px-4 py-1.5 text-[12px] font-bold text-indigo-700" onClick={openBulk}>Bulk generate</button>
         </div> : (
           <>
             <div className="mb-3 flex flex-wrap items-center gap-2" style={{ order: 17 }}>
@@ -704,6 +728,7 @@ export default function TimeBasket({ f, legs, days, dtes, buildText, user, isSub
             {/* TIMEBASKET_V7C bottom action bar */}
             <div className="sticky bottom-2 z-10 mt-3 flex flex-wrap items-center gap-2 rounded-xl border border-slate-200 bg-white/95 p-3 shadow-lg" style={{ order: 6 }}>
               <button type="button" className={btn} onClick={() => onAdd && onAdd()}>+ Add Strategy</button>
+              <button type="button" className={btn} onClick={openBulk}>Bulk generate</button>
               {basket ? (
                 <>
                   <button type="button" className={btn} onClick={() => { const nm = window.prompt('Rename basket', basket.name); if (nm && nm.trim() && onRename) onRename(basket.id, nm.trim().slice(0, 40)); }}>Rename Basket</button>
