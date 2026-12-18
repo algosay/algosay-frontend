@@ -11,6 +11,13 @@ import EditModal from './TimeEditModal'; // TIMEBASKET_V4
 import LegsEditor from './TimeLegs'; // TBBULK_V1
 import { savePfRun, pfFolders, pfCount } from './tbPortfolio'; // TIMEBASKET_V6
 
+// TBSLOT_V1 - renders children inside the Backtest period row (#tb-results-slot); falls back to the original place
+const TbSlot = ({ children }) => {
+  const [el, setEl] = useState(null);
+  useEffect(() => { setEl(document.getElementById('tb-results-slot')); });
+  return el ? createPortal(children, el) : <>{children}</>;
+};
+
 // TBPROG_V1 - time-based animated progress bar for the "Open as Portfolio" report build
 const PfProgress = ({ n }) => {
   const [t, setT] = useState(0);
@@ -659,9 +666,9 @@ export default function TimeBasket({ f, legs, days, dtes, buildText, user, isSub
           <>
             <div className="mb-3 flex flex-wrap items-center gap-2" style={{ order: 17 }}>
               <b className="text-[13px]">Results</b>
-              <span className="ml-auto" /><button type="button" className={btn} disabled={!!busy || !!pfBusy || !chosen.length} onClick={openPf}>Open as Portfolio</button><button type="button" className={btn} disabled={!!busy || !!pfBusy || !chosen.length} onClick={() => setAsk({ folder: '', name: '' })}>{pfBusy || 'Save to Portfolio'}</button><button type="button" className={btn + ' !border-red-200 !bg-red-50 !text-red-600'} disabled={!chosen.length || !!busy} onClick={delChosen}>Delete selected</button>
+              <span className="ml-auto" /><TbSlot><button type="button" className={btn} disabled={!!busy || !!pfBusy || !chosen.length} onClick={openPf}>Open as Portfolio</button><button type="button" className={btn} disabled={!!busy || !!pfBusy || !chosen.length} onClick={() => setAsk({ folder: '', name: '' })}>{pfBusy || 'Save to Portfolio'}</button><button type="button" className={btn + ' !border-red-200 !bg-red-50 !text-red-600'} disabled={!chosen.length || !!busy} onClick={delChosen}>Delete selected</button>
               <button type="button" className={btn} onClick={csv}>Download CSV</button>
-              <button type="button" className={btn + ' !text-red-600'} disabled={!ran.length || !!busy} onClick={clearRes}>Clear results</button>
+              <button type="button" className={btn + ' !text-red-600'} disabled={!ran.length || !!busy} onClick={clearRes}>Clear results</button></TbSlot>
             </div>
             <div style={{ order: 18 }}>{/* TBLAYOUT_V1 */}{(() => { const fOn = wdEff.length > 0 || rows.some((r) => (r.dtes ?? dtes).length > 0); if (!fOn || !ran.length) return null; const hasT = ran.some((r) => r.res.trades > 0); return (<div className={'mb-2 rounded-md border px-2 py-1 text-[11px] font-semibold ' + (hasT ? 'border-amber-300 bg-amber-50 text-amber-800' : 'border-rose-300 bg-rose-50 text-rose-700')}>{hasT ? 'View filter ON: only matching days are counted. Results are not cleared.' : 'No days match this Day / DTE filter. Your results are safe, change or clear the filter.'}{' '}<button type="button" className="underline" onClick={() => { setWdF([]); setRows((p) => p.map((r) => ({ ...r, dtes: [] }))); }}>Clear filter</button></div>); })()}<CombinedMatrix rows={combined} /></div>
             <div className="mb-3 overflow-auto rounded-lg border border-slate-200" style={{ order: 19 }}>
