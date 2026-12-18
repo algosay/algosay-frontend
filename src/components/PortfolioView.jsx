@@ -2248,7 +2248,7 @@ export const ReportBody = ({ A, strats }) => {
           }>Every trade in entry-time order</Title>
           <div className="overflow-auto max-h-[640px]">
             <table className="w-full text-[12px]">
-              <thead className="sticky top-0 bg-slate-50 text-slate-500 border-y border-slate-200"><tr><Th>#</Th><Th>Date</Th><Th>Strategy</Th><Th>Instrument</Th><Th right>Qty</Th><Th>Entry</Th><Th right>Entry price</Th><Th>Exit</Th><Th right>Exit price</Th><Th>Exit reason</Th><Th right>Gross</Th><Th right>Charges</Th><Th right>Net</Th><Th right>Cumulative</Th></tr></thead>
+              <thead className="sticky top-0 bg-slate-50 text-slate-500 border-y border-slate-200"><tr><Th>#</Th><Th>Date</Th><Th>Strategy</Th><Th>Side</Th><Th>Instrument</Th><Th right>Qty</Th><Th>Entry</Th><Th right>Entry price</Th><Th>Exit</Th><Th right>Exit price</Th><Th>Exit reason</Th><Th right>Gross</Th><Th right>Charges</Th><Th right>Net</Th><Th right>Cumulative</Th></tr></thead>
               <tbody>
                 {shownRows.map((r, i) => {
                   const nxt = shownRows[i + 1];
@@ -2258,13 +2258,14 @@ export const ReportBody = ({ A, strats }) => {
                     <React.Fragment key={r.n}>
                       <tr className="border-b border-slate-100 hover:bg-slate-50">
                         <Td>{r.n}</Td><Td>{fmtDate(r.t[T_DATE])}</Td>
-                        <td className="px-3 py-2 whitespace-nowrap"><span className="inline-block w-2 h-2 rounded-full mr-1.5" style={{ background: strats[r.si].color }} />{String(strats[r.si].name).slice(0, 24)}</td>
+                        <td className="px-3 py-2 whitespace-nowrap" title={String(strats[r.si].name)}><span className="inline-block w-2 h-2 rounded-full mr-1.5" style={{ background: strats[r.si].color }} />{String(strats[r.si].name).slice(0, 24)}</td>
+                        <td className="px-3 py-2 whitespace-nowrap"><span className={'inline-block px-1.5 py-0.5 rounded text-[10px] font-bold ' + (r.t[T_DIR] === 'B' ? 'bg-emerald-50 text-emerald-700' : 'bg-red-50 text-red-600')}>{r.t[T_DIR] === 'B' ? 'BUY' : 'SELL'}</span></td> {/* SIDECOL_V1 */}
                         <Td>{r.t[T_TICK]}</Td><Td right>{r.t[T_QTY]}</Td><Td>{r.t[T_ET]}</Td><Td right>{r.t[T_EP].toFixed(2)}</Td><Td>{r.t[T_XT]}</Td><Td right>{r.t[T_XP].toFixed(2)}</Td><Td>{r.t[T_REASON]}</Td>
                         <Td right>{inr(r.t[T_GROSS])}</Td><Td right>{inr(r.t[T_CHG])}</Td><Td right t={tone(r.t[T_NET])} bold>{inr(r.t[T_NET])}</Td><Td right>{inr(r.cum)}</Td>
                       </tr>
                       {last && dt ? (
                         <tr className="bg-slate-100 border-b border-slate-200">
-                          <td colSpan={10} className="px-3 py-2 text-[12px] font-bold whitespace-nowrap" style={{ color: NAVY }}>{'Day total | ' + fmtDate(r.t[T_DATE]) + ' | ' + dt.n + ' trades'}</td>
+                          <td colSpan={11} className="px-3 py-2 text-[12px] font-bold whitespace-nowrap" style={{ color: NAVY }}>{'Day total | ' + fmtDate(r.t[T_DATE]) + ' | ' + dt.n + ' trades'}</td>
                           <Td right bold>{inr(dt.gross)}</Td><Td right bold>{inr(dt.chg)}</Td><Td right bold t={tone(dt.net)}>{inr(dt.net)}</Td><Td right bold>{inr(r.cum)}</Td>
                         </tr>
                       ) : null}
