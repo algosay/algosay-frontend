@@ -138,7 +138,8 @@ export function parseStrategies(text) {
       const endIdx = j + 1 < marks.length ? marks[j + 1].i : (rmIdx >= 0 ? rmIdx : chunk.length);
       const seg = chunk.slice(mk.i, endIdx);
 
-      const sm = seg.match(/(?:Sell|Short)\s+ATM\s*(?:([+-])\s*(\d+))?/i);
+      const sm = seg.match(/(?:Sell|Short|Buy|Long)\s+ATM\s*(?:([+-])\s*(\d+))?/i);
+      const legSide = /\b(?:Buy|Long)\b/i.test(seg.split(/\r?\n/)[0]) ? 'BUY' : 'SELL'; // LABELBUY_V1
       const pcm = sm ? null : /premium\s+(?:closest\s+to|near|around|of)\s*~?\s*(?:rs\.?\s*)?(\d+(?:\.\d+)?)/i.exec(seg);
       if (!sm && !pcm) warn.push('leg ' + (j + 1) + ': strike not found');
       const points = sm && sm[1] ? (sm[1] === '-' ? -1 : 1) * Number(sm[2]) : 0;
@@ -188,7 +189,7 @@ export function parseStrategies(text) {
         stopLoss: sl && sl[1] ? Number(sl[1]) : 0,
         slReentry: re1 ? Number(re1[1]) : 0,
         tgtReexecute: re2 ? Number(re2[1]) : 0,
-        label: pcm ? 'SELL PREM~' + pcm[1] + ' ' + mk.type : 'SELL ' + off + ' ' + mk.type,
+        label: pcm ? legSide + ' PREM~' + pcm[1] + ' ' + mk.type : legSide + ' ' + off + ' ' + mk.type,
       };
     });
     if (!legs.length && /ATM/i.test(chunk) && /\bCE\b/.test(chunk) && /\bPE\b/.test(chunk)) {
