@@ -59,13 +59,16 @@ const job = async (body, onPct) => {
     onPct(Math.round(p.percent || 0));
   }
 };
-const Step = ({ n, title, hint, children }) => (
-  <div className={card}>
-    <div className="mb-3 flex flex-wrap items-center gap-2">
-      <span className="flex h-6 w-6 items-center justify-center rounded-full bg-indigo-600 text-[12px] font-bold text-white">{n}</span>
-      <b className="text-[14px]">{title}</b>
-      <span className="text-[11px] text-slate-500">{hint}</span>
-    </div>
+/* TBLAYOUT_V2 */
+const Step = ({ n, title, hint, children, ord, flat }) => (
+  <div className={flat ? '' : card + ' flex flex-col'} style={flat ? { display: 'contents' } : { order: ord }}>
+    {flat ? null : (
+      <div className="mb-3 flex flex-wrap items-center gap-2">
+        <span className="flex h-6 w-6 items-center justify-center rounded-full bg-indigo-600 text-[12px] font-bold text-white">{n}</span>
+        <b className="text-[14px]">{title}</b>
+        <span className="text-[11px] text-slate-500">{hint}</span>
+      </div>
+    )}
     {children}
   </div>
 );
@@ -163,6 +166,11 @@ export default function TimeBasket({ f, legs, days, dtes, buildText, user, isSub
   const wdEff = wdF.length ? wdF : dayNums(days);
   const vw = (no, patch) => setRows((p) => p.map((r) => (r.no === no ? { ...r, ...patch } : r)));
   const cfgRun = (r) => ({ slippage: Number(r.slip ?? f.slip) || 0, dtes: [] });
+  /* TBTOG_V1 - Set-for-all DTE buttons: toggle + color */
+  const tgt = () => rows.filter((r) => !chosen.length || sel[r.no]);
+  const tgtHas = (d) => { const t = tgt(); return t.length > 0 && t.every((r) => (r.dtes ?? dtes).map(Number).includes(d)); };
+  const tgtAll = () => [0, 1, 2, 3, 4].every(tgtHas);
+  const setTgt = (fn) => setRows((p) => p.map((r) => (!chosen.length || sel[r.no] ? { ...r, dtes: fn((r.dtes ?? dtes).map(Number)) } : r)));
 
   const raw = (r, dates) => { // TBUI_V3
     const ls = r.legs.map((l) => ({ ...l, sl: r.sl || l.sl, tp: r.tp || l.tp }));
@@ -545,8 +553,8 @@ export default function TimeBasket({ f, legs, days, dtes, buildText, user, isSub
   const bi = (k, ph) => <input className={box + ' !w-24'} type="number" min="0" placeholder={ph} value={bulk[k]} onChange={(e) => setBulk({ ...bulk, [k]: e.target.value })} />;
 
   return (
-    <div className="space-y-3">
-      <Step n="2" title="Bulk generate" hint="Many entry times at once. Uses the legs and lots from the Add Strategy form.">
+    <div style={{ display: 'contents' }}>
+      <Step ord={11} n="2" title="Bulk generate" hint="Many entry times at once. Uses the legs and lots from the Add Strategy form.">
         <button type="button" className={btn} onClick={() => setBuild(!build)}>{build ? 'Hide generator' : '+ Bulk generate'}</button>
         {build ? (<div className="mt-3">
         <div className="mb-3 flex flex-wrap items-center gap-2">
@@ -568,12 +576,12 @@ export default function TimeBasket({ f, legs, days, dtes, buildText, user, isSub
         </div></div>) : null}
       </Step>
 
-      <Step n="3" title={'Strategies: ' + (basket ? basket.name : 'unsaved') + ' (' + rows.length + ')'} hint="Run, sort, then click a strategy to open its full report.">
-        <div className="mb-3 flex flex-wrap items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 p-2">
+      <Step flat ord={1} n="3" title={'Strategies: ' + (basket ? basket.name : 'unsaved') + ' (' + rows.length + ')'} hint="Run, sort, then click a strategy to open its full report.">
+        <div className="mb-3 flex flex-wrap items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 p-2" style={{ order: 1 }}>
           {basket ? (
             <>
-              <button type="button" className="rounded-md bg-slate-900 px-4 py-1.5 text-[12px] font-semibold text-white disabled:opacity-50" disabled={saving || !!busy} onClick={doSave}>{saving ? 'Saving...' : 'Save to basket'}</button>
-              <span className="text-[12px] font-semibold" style={{ color: dirty ? '#B45309' : '#047857' }}>{dirty ? 'Unsaved changes' : 'All changes saved'}</span>
+              <b className="text-[14px] text-indigo-900">{basket.name}</b><span className="text-[11px] text-slate-500">{rows.length} strategies</span><span className="flex-1" /><span className="text-[12px] font-semibold" style={{ color: dirty ? '#B45309' : '#047857' }}>{dirty ? 'Unsaved changes' : 'All changes saved'}</span><button type="button" className="rounded-md bg-slate-900 px-4 py-1.5 text-[12px] font-semibold text-white disabled:opacity-50" disabled={saving || !!busy} onClick={doSave}>{saving ? 'Saving...' : 'Save to basket'}</button>
+              
             </>
           ) : (
             <>
@@ -591,14 +599,14 @@ export default function TimeBasket({ f, legs, days, dtes, buildText, user, isSub
           <button type="button" className="mt-3 rounded-md bg-indigo-600 px-4 py-1.5 text-[12px] font-bold text-white" onClick={() => setBuild(true)}>Open generator</button>
         </div> : (
           <>
-            <div className="mb-3 flex flex-wrap items-center gap-2">
+            <div className="mb-3 flex flex-wrap items-center gap-2" style={{ order: 17 }}>
               <b className="text-[13px]">Results</b>
               <button type="button" className={btn + ' ml-auto'} disabled={!ran.length || !!busy || !!pfBusy} onClick={() => pick4('all')}>Select all for Portfolio</button>
               <button type="button" className={btn} onClick={csv}>Download CSV</button>
               <button type="button" className={btn + ' !text-red-600'} disabled={!ran.length || !!busy} onClick={clearRes}>Clear results</button>
             </div>
-            <CombinedMatrix rows={combined} />
-            <div className="mb-3 overflow-auto rounded-lg border border-slate-200">
+            <div style={{ order: 18 }}>{/* TBLAYOUT_V1 */}{(() => { const fOn = wdEff.length > 0 || rows.some((r) => (r.dtes ?? dtes).length > 0); if (!fOn || !ran.length) return null; const hasT = ran.some((r) => r.res.trades > 0); return (<div className={'mb-2 rounded-md border px-2 py-1 text-[11px] font-semibold ' + (hasT ? 'border-amber-300 bg-amber-50 text-amber-800' : 'border-rose-300 bg-rose-50 text-rose-700')}>{hasT ? 'View filter ON: only matching days are counted. Results are not cleared.' : 'No days match this Day / DTE filter. Your results are safe, change or clear the filter.'}{' '}<button type="button" className="underline" onClick={() => { setWdF([]); setRows((p) => p.map((r) => ({ ...r, dtes: [] }))); }}>Clear filter</button></div>); })()}<CombinedMatrix rows={combined} /></div>
+            <div className="mb-3 overflow-auto rounded-lg border border-slate-200" style={{ order: 19 }}>
               <div className="bg-slate-50 px-3 py-2 text-[12px] font-semibold text-slate-700">Index-wise summary (click a row to filter the table)</div>
               <table className="w-full text-left text-[11px]">
                 <thead className="text-slate-500"><tr>{['Index', 'Strategies', 'Done', 'No trades', 'Failed', 'Profitable', 'P&L'].map((h) => <th key={h} className="px-2 py-1.5">{h}</th>)}</tr></thead>
@@ -611,7 +619,7 @@ export default function TimeBasket({ f, legs, days, dtes, buildText, user, isSub
                 </tbody>
               </table>
             </div>
-            <div className="mb-2 flex flex-wrap items-center gap-2">
+            <div className="mb-2 flex flex-wrap items-center gap-2" style={{ order: 2 }}>
               <label className="flex items-center gap-1 text-[12px] text-slate-600"><input type="checkbox" checked={editRows} onChange={(e) => setEditRows(e.target.checked)} />Edit rows</label>
               <span className="text-[12px] text-slate-600">{busy}</span>
               <span className="ml-auto flex flex-wrap items-center gap-1">
@@ -625,7 +633,7 @@ export default function TimeBasket({ f, legs, days, dtes, buildText, user, isSub
               </span>
             </div>
             {rows.length ? (
-              <div className="mb-2 flex flex-wrap items-center gap-2 rounded-lg border border-indigo-200 bg-indigo-50 p-2 text-[12px]">
+              <div className="mb-2 flex flex-wrap items-center gap-2 rounded-lg border border-indigo-200 bg-indigo-50 p-2 text-[12px]" style={{ order: 3 }}>
                 <b>{chosen.length} selected</b>
                 <button type="button" className={btn} disabled={!!busy || !!pfBusy || !chosen.length} onClick={openPf}>Open as Portfolio</button>
                 {basket && (baskets || []).filter((b) => b.id !== basket.id).length ? (
@@ -643,16 +651,16 @@ export default function TimeBasket({ f, legs, days, dtes, buildText, user, isSub
                 {pfNote ? <span className="font-semibold text-emerald-700">{pfNote}</span> : null}
               </div>
             ) : null}
-            <div className="overflow-x-auto">
+            <div className="overflow-x-auto" style={{ order: 4 }}>
               <div className="min-w-[980px] space-y-1">
                 <div className="flex items-center gap-2 rounded-md bg-slate-100 px-2 py-1 text-[11px] font-bold text-slate-500">
                   <input type="checkbox" checked={allOn} onChange={toggleAll} /><span>All ({rows.length})</span>
                   <span className="ml-auto">{chosen.length ? 'Set for ' + chosen.length + ' selected' : 'Set for all'}</span>
                   <label>Lots <input type="number" min="1" className={mini + ' !w-14'} onChange={(e) => { const v = Number(e.target.value); if (v > 0) setRows((p) => p.map((r) => (!chosen.length || sel[r.no] ? touch(r, { lots: v }) : r))); }} /></label>
                   <label>Slip % <input type="number" min="0" step="0.1" className={mini + ' !w-14'} onChange={(e) => { const v = e.target.value; if (v !== '') setRows((p) => p.map((r) => (!chosen.length || sel[r.no] ? touch(r, { slip: v }) : r))); }} /></label>
-                  <span>Day</span>{['Mon', 'Tue', 'Wed', 'Thu', 'Fri'].map((n, i) => <button type="button" key={n} className={'rounded border px-1.5 py-0.5 ' + (wdF.includes(i) ? 'border-indigo-600 bg-indigo-600 text-white' : 'border-slate-300 bg-white')} onClick={() => setWdF((p) => (p.includes(i) ? p.filter((v) => v !== i) : p.concat(i)))}>{n}</button>)}<button type="button" className="rounded border border-slate-300 bg-white px-1.5 py-0.5" onClick={() => setWdF([])}>All days</button>
-                  <span className="mx-1 h-4 w-px bg-slate-300" /><span>DTE</span>{[4, 3, 2, 1, 0].map((d) => <button type="button" key={d} className="rounded border border-slate-300 bg-white px-1.5 py-0.5" onClick={() => setRows((p) => p.map((r) => (!chosen.length || sel[r.no] ? { ...r, dtes: [d] } : r)))}>{d}</button>)}
-                  <button type="button" className="rounded border border-slate-300 bg-white px-1.5 py-0.5" onClick={() => setRows((p) => p.map((r) => (!chosen.length || sel[r.no] ? { ...r, dtes: [] } : r)))}>All</button>
+                  <span>Day</span>{['Mon', 'Tue', 'Wed', 'Thu', 'Fri'].map((n, i) => <button type="button" key={n} className={'rounded border px-1.5 py-0.5 ' + (wdF.includes(i) ? 'border-indigo-600 bg-indigo-600 text-white' : 'border-slate-300 bg-white')} onClick={() => setWdF((p) => (p.includes(i) ? p.filter((v) => v !== i) : p.concat(i)))}>{n}</button>)}<button type="button" className={'rounded border px-1.5 py-0.5 font-semibold ' + (wdF.length === 5 ? 'border-indigo-600 bg-indigo-600 text-white' : 'border-slate-300 bg-white')} onClick={() => setWdF(wdF.length === 5 ? [] : [0, 1, 2, 3, 4])}>All days</button>
+                  <span className="mx-1 h-4 w-px bg-slate-300" /><span>DTE</span>{[4, 3, 2, 1, 0].map((d) => <button type="button" key={d} className={'rounded border px-1.5 py-0.5 font-semibold ' + (tgtHas(d) ? 'border-indigo-600 bg-indigo-600 text-white' : 'border-slate-300 bg-white')} onClick={() => { const on = tgtHas(d); setTgt((a) => (on ? a.filter((v) => v !== d) : a.includes(d) ? a : a.concat(d).sort())); }}>{d}</button>)}
+                  <button type="button" className={'rounded border px-1.5 py-0.5 font-semibold ' + (tgtAll() ? 'border-indigo-600 bg-indigo-600 text-white' : 'border-slate-300 bg-white')} onClick={() => setTgt(() => (tgtAll() ? [] : [0, 1, 2, 3, 4]))}>All</button>
                 </div>
                 {visible.map((r) => {
                   const on = (r.dtes ?? dtes).map(Number);
@@ -689,13 +697,13 @@ export default function TimeBasket({ f, legs, days, dtes, buildText, user, isSub
                 })}
               </div>
             </div>
-            <div className="mt-2 flex items-center gap-2 text-[12px] text-slate-600">
+            <div className="mt-2 flex items-center gap-2 text-[12px] text-slate-600" style={{ order: 5 }}>
               <button type="button" className={btn} disabled={pg <= 0} onClick={() => setPage(pg - 1)}>Prev</button>
               <span>Page {pg + 1} of {pages}</span>
               <button type="button" className={btn} disabled={pg >= pages - 1} onClick={() => setPage(pg + 1)}>Next</button>
             </div>
             {/* TIMEBASKET_V7C bottom action bar */}
-            <div className="sticky bottom-2 z-10 mt-3 flex flex-wrap items-center gap-2 rounded-xl border border-slate-200 bg-white/95 p-3 shadow-lg">
+            <div className="sticky bottom-2 z-10 mt-3 flex flex-wrap items-center gap-2 rounded-xl border border-slate-200 bg-white/95 p-3 shadow-lg" style={{ order: 6 }}>
               <button type="button" className={btn} onClick={() => onAdd && onAdd()}>+ Add Strategy</button>
               {basket ? (
                 <>
@@ -711,10 +719,10 @@ export default function TimeBasket({ f, legs, days, dtes, buildText, user, isSub
                 <span className="relative">{prog ? 'Running ' + prog.done + ' / ' + prog.total + '...' : 'Run all ' + rows.length + ' strategies'}</span>
               </button>
             </div>
-            <div className="mt-2 text-right text-[11px] text-slate-500">{isSubscribed ? 'Run all is free with your plan.' : 'Run all uses 1 credit per run (not per strategy). Reports are free.'}</div>
+            <div style={{ order: 6 }} className="mt-2 text-right text-[11px] text-slate-500">{isSubscribed ? 'Run all is free with your plan.' : 'Run all uses 1 credit per run (not per strategy). Reports are free.'}</div>
           </>
         )}
-        {msg ? <div role="alert" className="mt-2 text-[12px] font-semibold text-red-700">{msg}</div> : null}
+        {msg ? <div role="alert" style={{ order: 1 }} className="mt-2 text-[12px] font-semibold text-red-700">{msg}</div> : null}
       </Step>
 
       {ask ? createPortal(

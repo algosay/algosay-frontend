@@ -439,13 +439,14 @@ export default function TimeBasedPanel({ user, isSubscribed, userCredits, onClos
           ) : null}
         </div>
 
-        <div className="space-y-3" style={{ display: tab === 'basket' ? undefined : 'none' }}>
-          <div className={card + ' flex flex-wrap items-center gap-3'}>
+        <div className="flex flex-col gap-3" style={{ display: tab === 'basket' ? 'flex' : 'none' }}>
+          {/* TBLAYOUT_V1 */}{/* TBLAYOUT_V2 */}
+          <div className={card + ' flex flex-wrap items-center gap-3'} style={{ order: 10 }}>
             <b className="text-[13px] text-slate-800">Backtest period</b>
             {['from', 'to'].map((k) => <label key={k} className="flex items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-1 text-[11px] font-bold uppercase text-slate-500">{k}<input type="date" className="bg-transparent text-[13px] font-semibold text-slate-800" value={f[k]} onChange={(e) => { const v = e.target.value; setF((p) => ({ ...p, [k]: v })); }} /></label>)}
             {[['1M', 1], ['3M', 3], ['6M', 6], ['1Y', 12]].map(([label, n]) => <button type="button" key={label} className="rounded-full border border-indigo-200 px-3 py-1 text-[12px] font-bold text-indigo-700 hover:bg-indigo-50" onClick={() => { const end = f.to ? new Date(f.to) : new Date(); const start = new Date(end); start.setMonth(start.getMonth() - n); const iso = (d) => d.toISOString().slice(0, 10); setF((p) => ({ ...p, from: iso(start), to: iso(end) })); }}>{label}</button>)}
           </div>
-          <div className={card + ' flex flex-wrap items-center gap-3'}>
+          <div className={card + ' flex flex-wrap items-center gap-3'} style={{ order: 4, display: 'none' }}>
             <button type="button" onClick={() => { setAddErr(''); setAddOpen(true); }} className="cursor-pointer rounded-lg px-5 py-2 text-[13px] font-bold text-white shadow" style={hdr}>+ Add Strategy</button>
             <span className="text-[12px] text-slate-500">Opens the same form as Single Strategy. Add as many strategies as you want to this basket.</span>
           </div>

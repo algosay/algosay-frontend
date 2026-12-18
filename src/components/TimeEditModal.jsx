@@ -1,4 +1,4 @@
-/* TBMOD_V4 - Update Strategy modal, compact: one-row form, all metrics as small chips, month strip, slim footer. */
+/* TBMOD_V5 month grid. TBMOD_V4 - Update Strategy modal, compact: one-row form, all metrics as small chips, month strip, slim footer. */
 import React, { useState, useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import LegsEditor from './TimeLegs';
@@ -113,19 +113,30 @@ export default function EditModal({ row, isSubscribed, onClose, onTest, onReplac
                     </div>);
                 })}
               </div>
-              {keys.length ? (
-                <div className="flex flex-wrap items-center gap-1">
-                  <span className="text-[10px] font-bold uppercase text-slate-500">Month P&amp;L</span>
-                  {keys.map((k) => {
-                    const v = mSrc[k]; const w = mWas[k];
+              {keys.length ? (() => {
+            const yrs = [...new Set(keys.map((k) => k.slice(0, 4)))];
+            return (
+              <div className="rounded-lg border border-slate-300 bg-white p-1.5">
+                <div className="mb-1 flex items-center text-[10px] font-bold uppercase text-slate-500"><span>Month-wise P&amp;L</span><span className="ml-auto text-[11px]" style={{ color: mTotal >= 0 ? GREEN : RED }}>Total {fmt(Math.round(mTotal))}</span></div>
+                <div className="grid items-center gap-0.5" style={{ gridTemplateColumns: '34px repeat(12, minmax(0, 1fr)) 52px' }}>
+                  <span className="text-[9px] font-semibold text-slate-500">Year</span>
+                  {MON.map((m) => <span key={m} className="text-center text-[9px] font-semibold text-slate-500">{m}</span>)}
+                  <span className="text-right text-[9px] font-semibold text-slate-500">Total</span>
+                  {yrs.map((y) => {
+                    const tot = keys.filter((k) => k.startsWith(y)).reduce((a, k) => a + (Number(mSrc[k]) || 0), 0);
                     return (
-                      <span key={k} className="rounded px-1.5 py-0.5 text-center text-[10px] font-bold text-slate-800" style={{ background: tint(v) }} title={k + (res && has(w) ? ' | was ' + short(w) : '')}>
-                        {MON[Number(k.slice(5, 7)) - 1]} {k.slice(2, 4)}: {has(v) ? short(v) : '-'}
-                      </span>);
+                      <React.Fragment key={y}>
+                        <span className="text-[11px] font-bold text-slate-700">{y}</span>
+                        {MON.map((m, i) => {
+                          const k = y + '-' + String(i + 1).padStart(2, '0'); const v = mSrc[k]; const w = mWas[k];
+                          return <div key={k} className="rounded border border-slate-200 py-0.5 text-center text-[10px] font-bold leading-tight text-slate-800" style={{ background: tint(v) }} title={k + (res && has(w) ? ' | was ' + short(w) : '')}>{has(v) ? short(v) : '\u00A0'}{res && has(w) ? <div className="text-[8px] font-normal text-slate-500">was {short(w)}</div> : null}</div>;
+                        })}
+                        <span className="text-right text-[11px] font-bold" style={{ color: tot >= 0 ? GREEN : RED }}>{short(tot)}</span>
+                      </React.Fragment>);
                   })}
-                  <span className="ml-auto text-[11px] font-bold" style={{ color: mTotal >= 0 ? GREEN : RED }}>Total {short(mTotal)}</span>
                 </div>
-              ) : null}
+              </div>);
+          })() : null}
             </div>
           ) : null}
         </div>
