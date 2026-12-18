@@ -11,6 +11,33 @@ import EditModal from './TimeEditModal'; // TIMEBASKET_V4
 import LegsEditor from './TimeLegs'; // TBBULK_V1
 import { savePfRun, pfFolders, pfCount } from './tbPortfolio'; // TIMEBASKET_V6
 
+// TBPROG_V1 - time-based animated progress bar for the "Open as Portfolio" report build
+const PfProgress = ({ n }) => {
+  const [t, setT] = useState(0);
+  useEffect(() => {
+    const t0 = Date.now();
+    const id = setInterval(() => setT((Date.now() - t0) / 1000), 100);
+    return () => clearInterval(id);
+  }, []);
+  const tau = Math.max(3, (n || 1) * 0.6);
+  const pct = Math.min(95, 95 * (1 - Math.exp(-t / tau)));
+  const stages = ['Loading basket data', 'Building trades for ' + (n || 0) + ' strategies', 'Combining into portfolio', 'Generating report'];
+  const si = pct < 12 ? 0 : pct < 55 ? 1 : pct < 80 ? 2 : 3;
+  return (
+    <div className="mx-auto max-w-md py-20 text-center">
+      <style>{'@keyframes tbprogShine{0%{background-position:0 0}100%{background-position:40px 0}}'}</style>
+      <div className="mb-1 text-[14px] font-semibold text-slate-800">{stages[si]}...</div>
+      <div className="mb-3 text-[12px] text-slate-500">Step {si + 1} of {stages.length} | {Math.floor(t)}s</div>
+      <div className="h-3 w-full overflow-hidden rounded-full bg-slate-200">
+        <div style={{ width: pct + '%', height: '100%', borderRadius: 999, transition: 'width 0.2s linear', backgroundColor: '#1d4ed8', backgroundImage: 'linear-gradient(45deg, rgba(255,255,255,.25) 25%, transparent 25%, transparent 50%, rgba(255,255,255,.25) 50%, rgba(255,255,255,.25) 75%, transparent 75%)', backgroundSize: '40px 40px', animation: 'tbprogShine 1s linear infinite' }} />
+      </div>
+      <div className="mt-2 text-[12px] font-semibold text-slate-700">{Math.floor(pct)}%</div>
+      {t > 20 ? <div className="mt-2 text-[11px] text-slate-400">Large basket, almost there. Please keep this window open.</div> : null}
+    </div>
+  );
+};
+
+
 const MAX = 1000;
 const CHUNK = 50;
 const LO = 556;
@@ -372,7 +399,7 @@ export default function TimeBasket({ f, legs, days, dtes, buildText, user, isSub
     if (!items) return;
     const my = tok.current + 1; tok.current = my;
     const title = 'Portfolio: ' + items.length + ' strategies' + (basket ? ' (' + basket.name + ')' : '');
-    setRep({ no: -1, title, loading: true });
+    setRep({ no: -1, title, loading: true, n: items.length });
     try {
       const _t0 = performance.now();
       const got = await pfRuns(items, () => {});
@@ -785,7 +812,7 @@ export default function TimeBasket({ f, legs, days, dtes, buildText, user, isSub
             <button type="button" className={btn + ' ml-auto'} onClick={() => setRep(null)}>Close (Esc)</button>
           </div>
           <div style={{ flex: 1, overflow: 'auto', padding: 16 }}>
-            {rep.loading ? <div className="py-24 text-center text-[13px] text-slate-600">Building report...</div>
+            {rep.loading ? <PfProgress n={rep.n} />
               : rep.err ? <div role="alert" className="rounded-lg border border-red-300 bg-red-50 p-3 text-[13px] font-semibold text-red-700">{rep.err}</div>
                 : rep.A.empty ? <div className="text-slate-600">No trades.</div>
                   : <ReportBody key={rep.no} A={rep.A} strats={rep.A.strats} />}
