@@ -39,7 +39,7 @@ const PfProgress = ({ n }) => {
 
 
 const MAX = 1000;
-const CHUNK = 50;
+const CHUNK = 500; // TBFAST_V1 - bigger batches for Run all (was 50): fewer jobs, less startup/poll/re-render overhead
 const LO = 556;
 const HI = 929;
 const GREEN = '#1F9D6B';
@@ -451,6 +451,11 @@ export default function TimeBasket({ f, legs, days, dtes, buildText, user, isSub
     setPfF((p) => ({ ...p, loaded: true }));
     pfFolders(user.uid).then((list) => setPfF((p) => ({ ...p, list }))).catch(() => {});
   }, [chosen.length]); // eslint-disable-line
+  // TBSEQ_V1 - numbering restarts from 1 when the basket becomes empty; otherwise never goes below the highest number in use
+  useEffect(() => {
+    if (!rows.length) seq.current = 0;
+    else seq.current = Math.max(seq.current, rows.reduce((m, r) => Math.max(m, r.no || 0), 0));
+  }, [rows]);
   const say = (text, undo) => {
     const id = Date.now();
     setToast({ id, text, undo });
