@@ -529,8 +529,8 @@ export default function TimeBasket({ f, legs, days, dtes, buildText, user, isSub
     window.addEventListener('keydown', h);
     return () => window.removeEventListener('keydown', h);
   }, []);
-  const allOn = visible.length > 0 && visible.every((r) => sel[r.no]);
-  const toggleAll = () => { const n = { ...sel }; visible.forEach((r) => { if (allOn) delete n[r.no]; else n[r.no] = true; }); setSel(n); };
+  const allOn = shown.length > 0 && shown.every((r) => sel[r.no]); // TBSELALL_V1 - All selects every filtered row, not only the current page
+  const toggleAll = () => { const n = { ...sel }; shown.forEach((r) => { if (allOn) delete n[r.no]; else n[r.no] = true; }); setSel(n); };
   const pickRange = () => {
     const a = Math.max(1, Number(rng.a) || 1); const b = Number(rng.b) || rows.length;
     const n = {}; rows.slice(a - 1, b).forEach((r) => { n[r.no] = true; }); setSel(n);
@@ -709,7 +709,7 @@ export default function TimeBasket({ f, legs, days, dtes, buildText, user, isSub
             <div className="overflow-x-auto" style={{ order: 4 }}>
               <div className="min-w-[980px] space-y-1">
                 <div className="flex items-center gap-2 rounded-md bg-slate-100 px-2 py-1 text-[11px] font-bold text-slate-500">
-                  <input type="checkbox" checked={allOn} onChange={toggleAll} /><span>All ({rows.length})</span>
+                  <input type="checkbox" checked={allOn} onChange={toggleAll} /><span>All ({shown.length === rows.length ? rows.length : shown.length + ' of ' + rows.length})</span>
                   <span className="ml-auto">{chosen.length ? 'Set for ' + chosen.length + ' selected' : 'Set for all'}</span>
                   <label>Lots <input type="number" min="1" className={mini + ' !w-14'} onChange={(e) => { const v = Number(e.target.value); if (v > 0) setRows((p) => p.map((r) => (!chosen.length || sel[r.no] ? touch(r, { lots: v }) : r))); }} /></label>
                   <label>Slip % <input type="number" min="0" step="0.1" className={mini + ' !w-14'} onChange={(e) => { const v = e.target.value; if (v !== '') setRows((p) => p.map((r) => (!chosen.length || sel[r.no] ? touch(r, { slip: v }) : r))); }} /></label>
