@@ -523,6 +523,8 @@ export default function TimeBasket({ f, legs, days, dtes, buildText, user, isSub
     const t = done.filter((r) => r.res.trades > 0);
     return { name, n: all.length, done: done.length, none: done.length - t.length, failed: all.filter((r) => !r.res && r.why).length, profit: t.filter((r) => r.res.pnl > 0).length, traded: t.length, pnl: t.reduce((a, r) => a + r.res.pnl, 0) };
   });
+  /* TBUX_V1 */
+  // eslint-disable-next-line no-unused-vars
   const pick4 = (kind, n) => {
     let list2 = shown.filter((r) => r.res && r.res.trades > 0);
     if (kind === 'all') list2 = shown;
@@ -572,7 +574,7 @@ export default function TimeBasket({ f, legs, days, dtes, buildText, user, isSub
         </div>
         <div className="mt-3 flex flex-wrap items-center gap-2">
           <button type="button" className="rounded-md bg-slate-900 px-4 py-1.5 text-[12px] font-semibold text-white disabled:opacity-50" disabled={!!busy || !count} onClick={add}>Add {count} to workspace</button>
-          <span className="text-[12px] text-slate-600">{g.from}-{g.to}, every {g.every} min, {sls.length} SL, {tps.length} Target, {assets.length} index = {count} strategies</span>
+          <span className="text-[12px] text-slate-600">{g.from}-{g.to}, every {g.every} min, {sls.length} SL, {tps.length} Target, {assets.length} index = {count} strategies</span>{!count ? <span className="text-[12px] font-semibold text-red-700">Entry from must be earlier than Entry to. Check AM / PM.</span> : null}
         </div></div>) : null}
       </Step>
 
@@ -585,23 +587,23 @@ export default function TimeBasket({ f, legs, days, dtes, buildText, user, isSub
             </>
           ) : (
             <>
-              <input className={box + ' !w-44'} maxLength={40} placeholder="New basket name" value={sv.name} onChange={(e) => setSv({ ...sv, name: e.target.value })} />
+              <input className={box + ' !w-44'} maxLength={40} placeholder="Basket name (required)" value={sv.name} onChange={(e) => setSv({ ...sv, name: e.target.value })} />
               <select className={box + ' !w-auto'} value={sv.folder} onChange={(e) => setSv({ ...sv, folder: e.target.value })}><option value="">Unfiled</option>{(folders || []).map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</select>
-              <button type="button" className="rounded-md bg-slate-900 px-4 py-1.5 text-[12px] font-semibold text-white disabled:opacity-50" disabled={saving || !!busy || !rows.length} onClick={doSaveNew}>{saving ? 'Saving...' : 'Save as new basket'}</button>
-              <span className="text-[12px] text-slate-500">Not saved yet. Open a basket on the left, or save this as a new one.</span>
+              <button type="button" className="rounded-md bg-slate-900 px-4 py-1.5 text-[12px] font-semibold text-white disabled:opacity-50" disabled={saving || !!busy || !rows.length || !sv.name.trim()} onClick={doSaveNew}>{saving ? 'Saving...' : 'Save as new basket'}</button>
+              <span className="text-[12px] text-slate-500">Not saved yet. Type a basket name, then save.</span>
             </>
           )}
           {note ? <span className="text-[12px] font-semibold text-emerald-700">{note}</span> : null}
         </div>
-        {!rows.length ? <div className="rounded-lg border border-dashed border-slate-300 bg-slate-50 p-5 text-center">
+        {!rows.length ? <div style={{ order: 2 }} className="rounded-lg border border-dashed border-slate-300 bg-slate-50 p-5 text-center">
           <div className="text-[13px] font-semibold text-slate-700">This basket is empty</div>
-          <div className="mt-1 text-[12px] text-slate-500">Generate many strategies at once, or save one from the Single Strategy tab.</div>
-          <button type="button" className="mt-3 rounded-md bg-indigo-600 px-4 py-1.5 text-[12px] font-bold text-white" onClick={() => setBuild(true)}>Open generator</button>
+          <div className="mt-1 text-[12px] text-slate-500">Add one strategy, or bulk generate many at once. Then type a basket name and save.</div>
+          <button type="button" className="mt-3 rounded-md bg-indigo-600 px-4 py-1.5 text-[12px] font-bold text-white" onClick={() => onAdd && onAdd()}>+ Add Strategy</button> <button type="button" className="mt-3 ml-2 rounded-md border border-indigo-600 px-4 py-1.5 text-[12px] font-bold text-indigo-700" onClick={() => setBuild(true)}>Bulk generate</button>
         </div> : (
           <>
             <div className="mb-3 flex flex-wrap items-center gap-2" style={{ order: 17 }}>
               <b className="text-[13px]">Results</b>
-              <button type="button" className={btn + ' ml-auto'} disabled={!ran.length || !!busy || !!pfBusy} onClick={() => pick4('all')}>Select all for Portfolio</button>
+              <span className="ml-auto" /><button type="button" className={btn} disabled={!!busy || !!pfBusy || !chosen.length} onClick={openPf}>Open as Portfolio</button><button type="button" className={btn} disabled={!!busy || !!pfBusy || !chosen.length} onClick={() => setAsk({ folder: '', name: '' })}>{pfBusy || 'Save to Portfolio'}</button><button type="button" className={btn + ' !border-red-200 !bg-red-50 !text-red-600'} disabled={!chosen.length || !!busy} onClick={delChosen}>Delete selected</button>
               <button type="button" className={btn} onClick={csv}>Download CSV</button>
               <button type="button" className={btn + ' !text-red-600'} disabled={!ran.length || !!busy} onClick={clearRes}>Clear results</button>
             </div>
@@ -635,7 +637,6 @@ export default function TimeBasket({ f, legs, days, dtes, buildText, user, isSub
             {rows.length ? (
               <div className="mb-2 flex flex-wrap items-center gap-2 rounded-lg border border-indigo-200 bg-indigo-50 p-2 text-[12px]" style={{ order: 3 }}>
                 <b>{chosen.length} selected</b>
-                <button type="button" className={btn} disabled={!!busy || !!pfBusy || !chosen.length} onClick={openPf}>Open as Portfolio</button>
                 {basket && (baskets || []).filter((b) => b.id !== basket.id).length ? (
                   <>
                     <select className={box + ' !w-auto'} value={mv} onChange={(e) => setMv(e.target.value)}>
@@ -645,9 +646,7 @@ export default function TimeBasket({ f, legs, days, dtes, buildText, user, isSub
                     <button type="button" className={btn} disabled={!mv || !chosen.length || !!busy} onClick={moveChosen}>Move</button>
                   </>
                 ) : null}
-                <button type="button" className={btn + ' !border-red-200 !bg-red-50 !text-red-600'} disabled={!chosen.length || !!busy} onClick={delChosen}>Delete selected</button>
                 
-                <button type="button" className={btn} disabled={!!busy || !!pfBusy || !chosen.length} onClick={() => setAsk({ folder: '', name: '' })}>{pfBusy || 'Save to Portfolio'}</button>
                 {pfNote ? <span className="font-semibold text-emerald-700">{pfNote}</span> : null}
               </div>
             ) : null}
