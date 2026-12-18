@@ -71,7 +71,7 @@ function buildText(f, legs) {
     if (l.afterTp) { if (!tp) return bad('re-entry after TP needs a target.'); re.push(l.afterTp + ' ' + l.tpN + 'x after TP'); }
     if (re.length) out.push('   - ' + re.join('; '));
   }
-  if (legs.some((l) => l.side === 'Buy') && (N(f.osl) || N(f.otp))) return { why: 'Overall MTM SL / Target cannot be used with a Buy leg in Fast lane. Use the leg SL / Target.' };
+  /* BUYLEG_V3: Overall MTM SL / Target now works with Buy legs in Fast lane */
   out.push('Risk Management: ' + (N(f.osl) ? 'Overall MTM Stop Loss Rs ' + N(f.osl) : 'no overall MTM stop loss') + '; ' + (N(f.otp) ? 'Overall MTM Target Rs ' + N(f.otp) + '.' : 'no overall MTM target.'));
   out.push('Exit Rule: Square-off all open positions at ' + f.exit + ' (' + ampm(f.exit) + ').');
   out.push('Period: ' + dmy(f.from) + ' to ' + dmy(f.to));
