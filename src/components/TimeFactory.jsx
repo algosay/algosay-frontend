@@ -5,7 +5,7 @@ import { API } from './bulkPipeline';
 import { deductUserCredit } from '../firebase';
 import { analyze, ReportBody } from './PortfolioView';
 
-const MAX = 1000;
+const MAX = 2000; // TBBIG_V1
 const CHUNK = 50;
 const mins = (t) => { const [h, m] = t.split(':').map(Number); return h * 60 + m; };
 const hm = (m) => String(Math.floor(m / 60)).padStart(2, '0') + ':' + String(m % 60).padStart(2, '0');

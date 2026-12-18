@@ -4,8 +4,8 @@ import { db } from '../firebase';
 import { gzip } from './PortfolioView';
 
 const CH = 700000;
-const MAXCH = 12;
-const MAXROWS = 1000;
+const MAXCH = 60; // TBBIG_V1
+const MAXROWS = 2000;
 const col = (uid, k) => collection(db, 'users', uid, k);
 const bdoc = (uid, id) => doc(db, 'users', uid, 'tb_baskets', id);
 const fromB64 = (b64) => { const s = atob(b64); const out = new Uint8Array(s.length); for (let i = 0; i < s.length; i += 1) out[i] = s.charCodeAt(i); return out; };
@@ -64,10 +64,15 @@ export const saveBasket = async (uid, id, rows, ctx) => {
   if (chunks.length > MAXCH) throw new Error('This basket is too large to save. Split it into two baskets.');
   const ids = chunks.map((_, i) => String(i).padStart(3, '0'));
   const old = await getDocs(collection(db, 'users', uid, 'tb_baskets', id, 'parts'));
+  // TBBIG_V1: one Firestore commit is limited to about 10 MB, so parts go in batches of 6; count and stale-part cleanup are done last
+  for (let i = 0; i < chunks.length; i += 6) {
+    const bp = writeBatch(db);
+    chunks.slice(i, i + 6).forEach((c, k) => bp.set(doc(db, 'users', uid, 'tb_baskets', id, 'parts', ids[i + k]), { i: i + k, data: c }));
+    await bp.commit();
+  }
   const b = writeBatch(db);
   old.forEach((d) => { if (!ids.includes(d.id)) b.delete(d.ref); });
   b.update(bdoc(uid, id), { count: rows.length, chunks: chunks.length, updatedAt: serverTimestamp() });
-  chunks.forEach((c, i) => b.set(doc(db, 'users', uid, 'tb_baskets', id, 'parts', ids[i]), { i, data: c }));
   await b.commit();
 };
 export const loadBasket = async (uid, id) => {

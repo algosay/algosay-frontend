@@ -38,7 +38,7 @@ const PfProgress = ({ n }) => {
 };
 
 
-const MAX = 1000;
+const MAX = 2000; // TBBIG_V1
 const CHUNK = 500; // TBFAST_V1 - bigger batches for Run all (was 50): fewer jobs, less startup/poll/re-render overhead
 const LO = 556;
 const HI = 929;
