@@ -211,7 +211,7 @@ export default function TimeBasket({ f, legs, days, dtes, buildText, user, isSub
   const setTgt = (fn) => setRows((p) => p.map((r) => (!chosen.length || sel[r.no] ? { ...r, dtes: fn((r.dtes ?? dtes).map(Number)) } : r)));
 
   const raw = (r, dates) => { // TBUI_V3
-    const ls = r.legs.map((l) => ({ ...l, sl: r.sl || l.sl, tp: r.tp || l.tp }));
+    const ls = r.legs.map((l) => (l.side === 'Buy' ? l : { ...l, sl: r.sl || l.sl, tp: r.tp || l.tp })); // BUYLEG_V2
     const t = buildText({ ...f, ...dates, asset: r.asset, entry: r.entry, exit: r.exit, lots: r.lots, osl: r.osl, otp: r.otp }, ls);
     if (t.why) throw new Error('#' + r.no + ': ' + t.why);
     return t.text;

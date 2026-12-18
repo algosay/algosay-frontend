@@ -16,7 +16,7 @@ const ampm = (t) => { const [h, m] = t.split(':').map(Number); return (h % 12 ||
 const dmy = (d) => d.split('-').reverse().join('.');
 const N = (v) => (Number(v) > 0 ? Number(v) : 0);
 const NEW_LEG = { ty: 'CE', mode: 'strike', strike: 0, prem: 100, lo: 50, hi: 100, sl: '', slU: '%', tp: '', tpU: '%',
-  afterSl: '', slN: 1, afterTp: '', tpN: 1, trX: '', trY: '', trU: '%', cost: '', costU: '%', lkA: '', lkB: '', lkC: '', lkD: '', lkU: '%' };
+  afterSl: '', slN: 1, afterTp: '', tpN: 1, trX: '', trY: '', trU: '%', cost: '', costU: '%', lkA: '', lkB: '', lkC: '', lkD: '', lkU: '%', side: 'Sell' }; // BUYLEG_V2
 const u = (x) => (x === '%' ? '% of premium' : ' points');
 
 function buildText(f, legs) {
@@ -24,7 +24,7 @@ function buildText(f, legs) {
   if (!f.from || !f.to || f.from > f.to) return { why: 'Select a valid From and To date.' };
   const lot = f.lots + (f.lots > 1 ? ' Lots' : ' Lot');
   const out = [
-    'Asset & Timeframe: ' + f.asset + ' | Weekly expiry | Intraday | ' + lot + ' (' + legs.map((l) => l.ty + ' Short').join(' + ') + ') | All days (4 DTE to 0 DTE)',
+    'Asset & Timeframe: ' + f.asset + ' | Weekly expiry | Intraday | ' + lot + ' (' + legs.map((l) => l.ty + (l.side === 'Buy' ? ' Long' : ' Short')).join(' + ') + ') | All days (4 DTE to 0 DTE)',
     'Entry Rule: Exact Time Entry. Enter at ' + f.entry + ' (' + ampm(f.entry) + ') on every trading day, at current price, ATM from Spot.',
   ];
   for (let i = 0; i < legs.length; i += 1) {
@@ -49,7 +49,8 @@ function buildText(f, legs) {
     if ((N(l.mtmSl) && !pts(l.mtmSl)) || (N(l.mtmTp) && !pts(l.mtmTp))) return bad('MTM amount is too small for ' + qty + ' qty.');
     const sl = N(l.mtmSl) ? pts(l.mtmSl) : N(l.sl); const tp = N(l.mtmTp) ? pts(l.mtmTp) : N(l.tp);
     const slU = N(l.mtmSl) ? 'pts' : l.slU; const tpU = N(l.mtmTp) ? 'pts' : l.tpU;
-    out.push('Leg ' + (i + 1) + ' (' + l.ty + '): Sell ' + strike + ', ' + lot + '.');
+    if (l.side === 'Buy' && (N(l.trX) || N(l.trY) || N(l.cost) || [l.lkA, l.lkB, l.lkC, l.lkD].some((x) => N(x)) || l.afterSl || l.afterTp)) return bad('a Buy leg supports only SL and Target (no trail, SL to cost, lock or re-entry).');
+    out.push('Leg ' + (i + 1) + ' (' + l.ty + '): ' + (l.side === 'Buy' ? 'Buy ' : 'Sell ') + strike + ', ' + lot + '.');
     out.push('   - ' + (tp ? 'Target: ' + tp + u(tpU) : 'Target: No target') + ' | ' + (sl ? 'Stop Loss: ' + sl + u(slU) : 'Stop Loss: No stop loss'));
     if (N(l.trX) || N(l.trY)) {
       if (!sl || !N(l.trX) || !N(l.trY)) return bad('trailing needs a stop loss and both values.');
@@ -70,6 +71,7 @@ function buildText(f, legs) {
     if (l.afterTp) { if (!tp) return bad('re-entry after TP needs a target.'); re.push(l.afterTp + ' ' + l.tpN + 'x after TP'); }
     if (re.length) out.push('   - ' + re.join('; '));
   }
+  if (legs.some((l) => l.side === 'Buy') && (N(f.osl) || N(f.otp))) return { why: 'Overall MTM SL / Target cannot be used with a Buy leg in Fast lane. Use the leg SL / Target.' };
   out.push('Risk Management: ' + (N(f.osl) ? 'Overall MTM Stop Loss Rs ' + N(f.osl) : 'no overall MTM stop loss') + '; ' + (N(f.otp) ? 'Overall MTM Target Rs ' + N(f.otp) + '.' : 'no overall MTM target.'));
   out.push('Exit Rule: Square-off all open positions at ' + f.exit + ' (' + ampm(f.exit) + ').');
   out.push('Period: ' + dmy(f.from) + ' to ' + dmy(f.to));
@@ -262,7 +264,7 @@ export default function TimeBasedPanel({ user, isSubscribed, userCredits, onClos
     <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
       <F label="Index">{sel('asset', ['Nifty', 'Sensex'])}</F>
       <F label="Lots (all legs)">{sel('lots', [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 15, 20, 25, 50], true)}</F>
-      <F label="Expiry / type"><div className={box + ' bg-slate-50'}>Weekly, Intraday, Sell</div></F>
+      <F label="Expiry / type"><div className={box + ' bg-slate-50'}>Weekly, Intraday, Sell / Buy</div></F>
     </div>);
   const periodBlock = (
     <div className="space-y-3">
@@ -308,7 +310,7 @@ export default function TimeBasedPanel({ user, isSubscribed, userCredits, onClos
     if (l.lkA) risk.push('Lock and trail');
     if (l.afterSl) risk.push(l.afterSl + ' x' + l.slN + ' after SL');
     if (l.afterTp) risk.push(l.afterTp + ' x' + l.tpN + ' after Target');
-    return { head: 'Sell ' + l.ty + ' ' + k, risk };
+    return { head: (l.side === 'Buy' ? 'Buy ' : 'Sell ') + l.ty + ' ' + k, risk };
   };
   const sumLegs = legs.map(sLeg);
   const lotTxt = f.lots + (Number(f.lots) > 1 ? ' lots' : ' lot');
@@ -374,12 +376,12 @@ export default function TimeBasedPanel({ user, isSubscribed, userCredits, onClos
                 const m = (t) => { const [h, n] = String(t).split(':').map(Number); return h * 60 + n; };
                 const pos = (t) => Math.max(0, Math.min(100, ((m(t) - 555) / 375) * 100));
                 const held = Math.max(0, m(f.exit) - m(f.entry));
-                const make = (list) => setLegs(list.map(([ty, strike]) => ({ ...NEW_LEG, ty, strike })));
+                const make = (list) => setLegs(list.map(([ty, strike, side]) => ({ ...NEW_LEG, ty, strike, side: side || 'Sell' })));
                 return (
                   <div className={card}>
                     <div className="flex flex-wrap items-center gap-2 text-[12px]">
                       <b className="text-slate-700">Quick start</b>
-                      {[['Short Straddle', [['CE', 0], ['PE', 0]]], ['Short Strangle (OTM2)', [['CE', 2], ['PE', 2]]], ['CE Sell', [['CE', 0]]], ['PE Sell', [['PE', 0]]]].map(([name, list]) => (
+                      {[['Short Straddle', [['CE', 0], ['PE', 0]]], ['Short Strangle (OTM2)', [['CE', 2], ['PE', 2]]], ['CE Sell', [['CE', 0]]], ['PE Sell', [['PE', 0]]], ['Iron Fly (OTM6 wings)', [['CE', 0], ['PE', 0], ['CE', 6, 'Buy'], ['PE', 6, 'Buy']]], ['CE Buy', [['CE', 0, 'Buy']]], ['PE Buy', [['PE', 0, 'Buy']]]].map(([name, list]) => (
                         <button type="button" key={name} className="rounded-full border border-indigo-200 bg-indigo-50 px-3 py-1 font-semibold text-indigo-700 hover:bg-indigo-100" onClick={() => make(list)}>{name}</button>
                       ))}
                       <span className="ml-auto font-semibold text-slate-500">In market: {Math.floor(held / 60)}h {held % 60}m</span>
@@ -407,7 +409,7 @@ export default function TimeBasedPanel({ user, isSubscribed, userCredits, onClos
               <div className="overflow-hidden rounded-xl border border-indigo-100 bg-white shadow-sm">
                 <div className="px-4 py-2 text-[12px] font-bold tracking-wider text-white" style={hdr}>YOUR STRATEGY</div>
                 <div className="space-y-2 p-4 text-[13px] text-slate-700">
-                  <div className="font-bold text-slate-900">{f.asset} | Weekly | Sell | {lotTxt}</div>
+                  <div className="font-bold text-slate-900">{f.asset} | Weekly | {legs.every((l) => l.side === 'Buy') ? 'Buy' : legs.some((l) => l.side === 'Buy') ? 'Sell + Buy' : 'Sell'} | {lotTxt}</div>
                   <div>Enter <b>{f.entry}</b>, exit <b>{f.exit}</b></div>
                   <div className="text-[12px] text-slate-500">{f.from && f.to ? f.from + ' to ' + f.to : 'Select From and To date'}</div>
                   {sumLegs.map((s, i) => (

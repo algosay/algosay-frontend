@@ -2,7 +2,7 @@
 import React, { useState } from 'react';
 
 const NEW_LEG = { ty: 'CE', mode: 'strike', strike: 0, prem: 100, lo: 50, hi: 100, sl: '', slU: '%', tp: '', tpU: '%',
-  afterSl: '', slN: 1, afterTp: '', tpN: 1, trX: '', trY: '', trU: '%', cost: '', costU: '%', lkA: '', lkB: '', lkC: '', lkD: '', lkU: '%' };
+  afterSl: '', slN: 1, afterTp: '', tpN: 1, trX: '', trY: '', trU: '%', cost: '', costU: '%', lkA: '', lkB: '', lkC: '', lkD: '', lkU: '%', side: 'Sell' }; // BUYLEG_V2
 const STRIKES = Array.from({ length: 21 }, (_, k) => [k - 10, k === 10 ? 'ATM' : (k < 10 ? 'ITM' : 'OTM') + Math.abs(k - 10)]);
 const MODES = [['strike', 'ATM / ITM / OTM'], ['closest', 'Closest premium'], ['range', 'Premium range']];
 const UNITS = [['%', '%'], ['pts', 'Points']];
@@ -23,7 +23,8 @@ const Lbl = ({ t, children }) => <span className="flex items-center gap-1 text-[
 function Leg({ l, i, count, patch, remove, qty }) { // TIMEBASKET_V14
   const [op, setOp] = useState({});
   const has = { tr: !!(l.trX || l.trY), cost: !!l.cost, lk: !!(l.lkA || l.lkB || l.lkC || l.lkD), rs: !!l.afterSl, rt: !!l.afterTp, mtm: !!(l.mtmSl || l.mtmTp) };
-  const show = (k) => has[k] || op[k];
+  const isBuy = l.side === 'Buy'; // BUYLEG_V2
+  const show = (k) => (isBuy && k !== 'mtm' ? false : (has[k] || op[k]));
   const click = (k) => {
     if (has[k]) { patch(CLEAR[k]); setOp({ ...op, [k]: false }); } else setOp({ ...op, [k]: !op[k] });
   };
@@ -40,7 +41,7 @@ function Leg({ l, i, count, patch, remove, qty }) { // TIMEBASKET_V14
     <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2">
       <div className="flex flex-wrap items-center gap-2">
         <span className="rounded bg-indigo-600 px-1.5 py-0.5 text-[11px] font-bold text-white">L{i + 1}</span>
-        <span className="rounded border border-red-300 bg-white px-2 py-1 text-[11px] font-bold text-red-600">SELL</span>
+        <button type="button" title="Click to switch Sell / Buy" onClick={() => patch(isBuy ? { side: 'Sell' } : { side: 'Buy', ...CLEAR.tr, ...CLEAR.cost, ...CLEAR.lk, ...CLEAR.rs, ...CLEAR.rt })} className={'rounded border px-2 py-1 text-[11px] font-bold ' + (isBuy ? 'border-emerald-400 bg-emerald-50 text-emerald-700' : 'border-red-300 bg-white text-red-600')}>{isBuy ? 'BUY' : 'SELL'}</button>
         <div className="inline-flex overflow-hidden rounded-md border border-slate-300">
           {['CE', 'PE'].map((t) => (
             <button key={t} type="button" onClick={() => patch({ ty: t })} className={'px-3 py-1.5 text-[12px] font-bold ' + (l.ty === t ? (t === 'CE' ? 'bg-emerald-600 text-white' : 'bg-red-600 text-white') : 'bg-white text-slate-500')}>{t}</button>
@@ -56,7 +57,7 @@ function Leg({ l, i, count, patch, remove, qty }) { // TIMEBASKET_V14
         {count > 1 ? <button type="button" onClick={remove} title="Remove leg" className="ml-auto rounded-md border border-slate-200 bg-white px-2 py-1 text-[12px] font-semibold text-red-600 hover:bg-red-50">Remove</button> : null}
       </div>
       <div className="mt-2 flex flex-wrap items-center gap-2">
-        {chip('mtm', 'MTM SL / Target')}{chip('tr', 'Trail Stop Loss')}{chip('cost', 'SL to Cost')}{chip('lk', 'Lock and Trail')}{chip('rs', 'Re-Entry (SL)')}{chip('rt', 'Re-Entry (Target)')}
+        {chip('mtm', 'MTM SL / Target')}{isBuy ? <span className="text-[11px] text-slate-400">Buy leg: SL / Target only</span> : <>{chip('tr', 'Trail Stop Loss')}{chip('cost', 'SL to Cost')}{chip('lk', 'Lock and Trail')}{chip('rs', 'Re-Entry (SL)')}{chip('rt', 'Re-Entry (Target)')}</>}
       </div>
       {show('mtm') ? <div className={panel}><Lbl t="MTM Stop Loss (Rs)">{num('mtmSl', 'w-24')}</Lbl><Lbl t="MTM Target (Rs)">{num('mtmTp', 'w-24')}</Lbl>
         {qty && has.mtm ? <span className="text-[11px] text-slate-500">{[['SL', l.mtmSl], ['Target', l.mtmTp]].filter((x) => x[1]).map((x) => x[0] + ' = ' + Math.round((Number(x[1]) / qty) * 20) / 20 + ' pts').join(', ') + ' (' + qty + ' qty)'}</span> : null}</div> : null}
