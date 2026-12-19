@@ -24,9 +24,13 @@ const Delta = ({ a, b, low }) => {
   return <span className="rounded px-1 text-[9px] font-bold" style={{ background: good ? '#E3F5EC' : '#FBE6E6', color: good ? GREEN : RED }}>{d > 0 ? '\u25B2 +' : '\u25BC '}{fmt(d)}</span>;
 };
 
-export default function EditModal({ row, isSubscribed, onClose, onTest, onReplace, onCopy, viewFilter }) { // TBNOTE_V1
+export default function EditModal({ row, isSubscribed, onClose, onTest, onReplace, onCopy, refilter, fWd, fDt, viewFilter }) { // TBNOTE_V1
   const [d, setD] = useState(() => ({ ...row, legs: row.legs.map((l) => ({ ...l })) }));
-  const [res, setRes] = useState(null);
+  const [res0, setRes] = useState(null); // TBMODF_V1
+  const [wf, setWf] = useState(() => (fWd || []).map(Number));
+  const [df, setDf] = useState(() => (fDt || []).map(Number));
+  const fv = (x) => (x && refilter ? refilter(x, wf, df) : x);
+  const res = fv(res0);
   const [busy, setBusy] = useState(false);
   const [pct, setPct] = useState(0); // TBPCT_V1
   const [err, setErr] = useState('');
@@ -48,7 +52,7 @@ export default function EditModal({ row, isSubscribed, onClose, onTest, onReplac
   };
   const finish = (fn) => { setErr(''); try { fn(); } catch (e) { setErr(String(e.message || e)); } };
 
-  const was = row.res;
+  const was = fv(row.res);
   const src = res || was;
   const newName = !!String(d.name || '').trim() && String(d.name || '').trim() !== String(row.name || '').trim();
   const title = '#' + row.no + '  ' + row.asset + '  ' + row.entry + ' - ' + row.exit;
@@ -98,7 +102,7 @@ export default function EditModal({ row, isSubscribed, onClose, onTest, onReplac
             <div className="space-y-2 rounded-lg border border-slate-200 bg-slate-50 p-2">
               <div className="flex flex-wrap items-center gap-2">
                 <b className="text-[12px] text-slate-800">{res ? 'Re-test result' : 'Saved result'}</b>
-                {!res ? <span className="text-[10px] text-slate-500">Change anything above, then Re-test to compare.</span> : null}{viewFilter ? <span className="rounded bg-amber-50 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800">This shows ALL days. The list row is filtered by Day / DTE, so its number can differ.</span> : null}
+                {!res ? <span className="text-[10px] text-slate-500">Change anything above, then Re-test to compare.</span> : null}{refilter ? <span className="flex flex-wrap items-center gap-1 text-[10px]"><b className="text-slate-500">Day</b>{['M', 'T', 'W', 'T', 'F'].map((n, i) => <button type="button" key={'w' + i} onClick={() => setWf((p) => (p.includes(i) ? p.filter((x) => x !== i) : p.concat([i])))} className={'rounded border px-1.5 py-0.5 font-bold ' + (wf.includes(i) ? 'border-indigo-600 bg-indigo-600 text-white' : 'border-slate-300 bg-white text-slate-600')}>{n}</button>)}<b className="ml-1 text-slate-500">DTE</b>{[0, 1, 2, 3, 4].map((n) => <button type="button" key={'d' + n} onClick={() => setDf((p) => (p.includes(n) ? p.filter((x) => x !== n) : p.concat([n])))} className={'rounded border px-1.5 py-0.5 font-bold ' + (df.includes(n) ? 'border-indigo-600 bg-indigo-600 text-white' : 'border-slate-300 bg-white text-slate-600')}>{n}</button>)}<button type="button" onClick={() => { setWf([]); setDf([]); }} className="ml-1 rounded border border-slate-300 bg-white px-1.5 py-0.5 font-bold text-slate-600">All days</button></span> : null}{viewFilter ? <span className="rounded bg-amber-50 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800">Day / DTE filter is applied here too (same as the list). Update saves the full result.</span> : null}
                 {verdict ? <span className="ml-auto flex items-center gap-2 rounded px-2 py-0.5 text-[11px]" style={{ background: verdict.bg, border: '1px solid ' + verdict.c }}><b style={{ color: verdict.c }}>{verdict.t}</b><span className="text-slate-700">{verdict.s}</span></span> : null}
               </div>
               <div className="grid grid-cols-4 gap-1.5 md:grid-cols-7">
@@ -144,8 +148,8 @@ export default function EditModal({ row, isSubscribed, onClose, onTest, onReplac
 
         <div className="sticky bottom-0 flex flex-wrap items-center gap-2 border-t border-slate-200 bg-white px-3 py-2">
           <button type="button" disabled={busy} onClick={test} className="rounded-md bg-slate-900 px-3 py-1 text-[12px] font-semibold text-white disabled:opacity-50">{busy ? 'Running ' + pct + '%' : (isSubscribed ? 'Re-test (Free)' : 'Re-test (1 Credit)')}</button>
-          <button type="button" disabled={busy} onClick={() => finish(() => onReplace(row.no, d, res))} className="rounded-md bg-emerald-600 px-3 py-1 text-[12px] font-semibold text-white disabled:opacity-50">Update #{row.no}</button>
-          <button type="button" disabled={busy || !newName} title={newName ? 'Save as a new strategy' : 'Type a new name first'} onClick={() => finish(() => onCopy(d, res))} className={btn}>Save as new copy</button>
+          <button type="button" disabled={busy} onClick={() => finish(() => onReplace(row.no, d, res0))} className="rounded-md bg-emerald-600 px-3 py-1 text-[12px] font-semibold text-white disabled:opacity-50">Update #{row.no}</button>
+          <button type="button" disabled={busy || !newName} title={newName ? 'Save as a new strategy' : 'Type a new name first'} onClick={() => finish(() => onCopy(d, res0))} className={btn}>Save as new copy</button>
           {busy ? <span className="text-[10px] text-slate-500">Simulating all days, about 15 sec...</span> : null}{err ? <span role="alert" className="text-[11px] font-semibold text-red-700">{err}</span> : !newName ? <span className="text-[10px] font-semibold text-indigo-700">Copy needs a new name (box on top).</span> : <span className="text-[10px] text-slate-500">{res ? 'Tested with your edits.' : 'Not re-tested: saved result is cleared on Update.'}</span>}
         </div>
       </div>
