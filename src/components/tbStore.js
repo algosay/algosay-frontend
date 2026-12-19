@@ -56,7 +56,7 @@ export const saveBasket = async (uid, id, rows, ctx) => {
   const out = rows.map((r) => {
     const k = JSON.stringify(r.legs);
     if (!at.has(k)) { at.set(k, sets.length); sets.push(r.legs); }
-    return [r.no, r.asset, r.entry, r.exit, r.sl, r.tp, r.lots, r.osl, r.otp, at.get(k), null]; // TBNORES_V1 - save strategies only, results are not saved (user runs again)
+    return [r.no, r.asset, r.entry, r.exit, r.sl, r.tp, r.lots, r.osl, r.otp, at.get(k), null, r.oslu || 'Rs', r.otpu || 'Rs' /* UNITS_V2 */]; // TBNORES_V1 - save strategies only, results are not saved (user runs again)
   });
   const packed = await gzip(JSON.stringify({ v: 1, sets, rows: out, ctx: ctx || null }));
   const chunks = [];
@@ -84,7 +84,7 @@ export const loadBasket = async (uid, id) => {
   const data = JSON.parse(await gunzip(parts.map((p) => p.data).join('')));
   return {
     ctx: data.ctx || null,
-    rows: (data.rows || []).map((a) => ({ no: a[0], asset: a[1], entry: a[2], exit: a[3], sl: a[4], tp: a[5], lots: a[6], osl: a[7], otp: a[8], legs: data.sets[a[9]], res: a[10] || null, before: null, why: '' })),
+    rows: (data.rows || []).map((a) => ({ no: a[0], asset: a[1], entry: a[2], exit: a[3], sl: a[4], tp: a[5], lots: a[6], osl: a[7], otp: a[8], oslu: a[11] || 'Rs', otpu: a[12] || 'Rs', legs: data.sets[a[9]], res: a[10] || null, before: null, why: '' })),
   };
 };
 export const appendRows = async (uid, id, newRows, ctx) => {

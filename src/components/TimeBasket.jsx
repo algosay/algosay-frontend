@@ -197,7 +197,7 @@ export default function TimeBasket({ f, legs, days, dtes, buildText, user, isSub
   const isRep = !!rep;
   /* TBBULK_V1 */
   const [bl, setBl] = useState(() => legs.map((l) => ({ ...l })));
-  const openBulk = () => { setBl(legs.map((l) => ({ ...l }))); setG((p) => ({ ...p, lots: f.lots, osl: f.osl || '', otp: f.otp || '' })); setMsg(''); setBuild(true); };
+  const openBulk = () => { setBl(legs.map((l) => ({ ...l }))); setG((p) => ({ ...p, lots: f.lots, osl: f.osl || '', otp: f.otp || '', oslu: f.oslu || 'Rs', otpu: f.otpu || 'Rs' })); setMsg(''); setBuild(true); };
   /* TBDTE_V1 - DTE / weekday buttons are a VIEW filter: results (res) are never cleared, run always covers all days */
   const [wdF, setWdF] = useState([]);
   const dayNums = (arr) => (arr || []).map((v) => { const s = String(v).trim().toLowerCase(); return /^\d$/.test(s) ? Number(s) : ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'].indexOf(s.slice(0, 3)); }).filter((i) => i >= 0);
@@ -212,7 +212,7 @@ export default function TimeBasket({ f, legs, days, dtes, buildText, user, isSub
 
   const raw = (r, dates) => { // TBUI_V3
     const ls = r.legs.map((l) => (l.side === 'Buy' ? l : { ...l, sl: r.sl || l.sl, tp: r.tp || l.tp })); // BUYLEG_V2
-    const t = buildText({ ...f, ...dates, asset: r.asset, entry: r.entry, exit: r.exit, lots: r.lots, osl: r.osl, otp: r.otp }, ls);
+    const t = buildText({ ...f, ...dates, asset: r.asset, entry: r.entry, exit: r.exit, lots: r.lots, osl: r.osl, otp: r.otp, oslu: r.oslu, otpu: r.otpu }, ls);
     if (t.why) throw new Error('#' + r.no + ': ' + t.why);
     return t.text;
   };
@@ -237,7 +237,7 @@ export default function TimeBasket({ f, legs, days, dtes, buildText, user, isSub
       assets.forEach((a) => times().forEach((m) => sls.forEach((sl) => tps.forEach((tp) => {
         const exit = Number(g.hold) ? hm(Math.min(m + Number(g.hold), HI)) : f.exit;
         seq.current += 1;
-        const r = { no: seq.current, asset: a, entry: hm(m), exit, sl, tp, lots: Number(g.lots) || 1, osl: g.osl, otp: g.otp, legs: bl.map((l) => ({ ...l })), res: null, before: null, why: '' };
+        const r = { no: seq.current, asset: a, entry: hm(m), exit, sl, tp, lots: Number(g.lots) || 1, osl: g.osl, otp: g.otp, oslu: g.oslu || 'Rs', otpu: g.otpu || 'Rs', legs: bl.map((l) => ({ ...l })), res: null, before: null, why: '' };
         raw(r, { from: f.from || '2026-01-01', to: f.to || '2026-01-31' });
         out.push(r);
       }))));
@@ -249,7 +249,7 @@ export default function TimeBasket({ f, legs, days, dtes, buildText, user, isSub
   const addOne = (name) => { // TBUI_V1: add one strategy from the Add Strategy form
     try {
       if (rows.length + 1 > MAX) throw new Error('Workspace is full. Maximum is ' + MAX + ' strategies.');
-      const r = { no: seq.current + 1, name: String(name || '').trim(), asset: f.asset, entry: f.entry, exit: f.exit, sl: '', tp: '', lots: f.lots, osl: f.osl, otp: f.otp, legs: legs.map((l) => ({ ...l })), res: null, before: null, why: '' };
+      const r = { no: seq.current + 1, name: String(name || '').trim(), asset: f.asset, entry: f.entry, exit: f.exit, sl: '', tp: '', lots: f.lots, osl: f.osl, otp: f.otp, oslu: f.oslu || 'Rs', otpu: f.otpu || 'Rs', legs: legs.map((l) => ({ ...l })), res: null, before: null, why: '' };
       raw(r, { from: f.from || '2026-01-01', to: f.to || '2026-01-31' });
       seq.current += 1;
       setRows((p) => p.concat([r]));
@@ -350,7 +350,7 @@ export default function TimeBasket({ f, legs, days, dtes, buildText, user, isSub
     if (!isSubscribed && !(await deductUserCredit(user.uid))) throw new Error('Could not deduct the credit.');
     return x.res;
   };
-  const pick = (d) => ({ name: String(d.name || '').trim(), asset: d.asset, entry: d.entry, exit: d.exit, lots: d.lots, osl: d.osl, otp: d.otp, sl: d.sl, tp: d.tp, legs: d.legs });
+  const pick = (d) => ({ name: String(d.name || '').trim(), asset: d.asset, entry: d.entry, exit: d.exit, lots: d.lots, osl: d.osl, otp: d.otp, oslu: d.oslu || 'Rs', otpu: d.otpu || 'Rs', /* UNITS_V2 */ sl: d.sl, tp: d.tp, legs: d.legs });
   const editReplace = (no, d, res) => {
     raw(d);
     setRows((p) => p.map((r) => {
@@ -620,8 +620,8 @@ export default function TimeBasket({ f, legs, days, dtes, buildText, user, isSub
                 {field('Every (min)', <select className={box} value={g.every} onChange={(e) => setG({ ...g, every: e.target.value })}>{[1, 2, 3, 5, 10, 15, 30].map((x) => <option key={x}>{x}</option>)}</select>)}
                 {field('Hold (min, 0 = exit above)', gi('hold', { type: 'number', min: 0 }))}
                 {field('Lots', gi('lots', { type: 'number', min: 1 }))}
-                {field('Overall MTM SL (Rs)', gi('osl', { type: 'number', min: 0, placeholder: 'Off' }))}
-                {field('Overall MTM Target (Rs)', gi('otp', { type: 'number', min: 0, placeholder: 'Off' }))}
+                {field('Overall MTM SL', <div className="flex gap-1"><div className="min-w-0 flex-1">{gi('osl', { type: 'number', min: 0, placeholder: 'Off' })}</div><select className={box + ' !w-[68px] shrink-0'} value={g.oslu || 'Rs'} onChange={(e) => setG({ ...g, oslu: e.target.value })}><option>Rs</option><option>Pts</option><option>%</option></select></div>)}
+                {field('Overall MTM Target', <div className="flex gap-1"><div className="min-w-0 flex-1">{gi('otp', { type: 'number', min: 0, placeholder: 'Off' })}</div><select className={box + ' !w-[68px] shrink-0'} value={g.otpu || 'Rs'} onChange={(e) => setG({ ...g, otpu: e.target.value })}><option>Rs</option><option>Pts</option><option>%</option></select></div>)}
                 {field('SL values (sweep, optional)', gi('sl', { placeholder: '25,50,75' }))}
                 {field('Target values (sweep, optional)', gi('tp', { placeholder: '33,45' }))}
               </div>
