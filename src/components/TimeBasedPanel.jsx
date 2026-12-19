@@ -433,7 +433,7 @@ export default function TimeBasedPanel({ user, isSubscribed, userCredits, onClos
           </div>
           {err ? <div role="alert" className="mt-3 rounded-lg border border-red-300 bg-red-50 p-3 text-[13px] font-semibold text-red-700">{err}</div> : null}
           {rep ? (
-            <div className="mt-4"><ReportBody A={rep} strats={rep.strats} /></div>
+            <div className="mt-4"><ReportBody A={rep} strats={rep.strats} tight /></div>
           ) : res ? (
             <div className={card + ' mt-3'}>
               <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
