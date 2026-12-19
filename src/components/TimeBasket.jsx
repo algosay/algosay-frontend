@@ -126,15 +126,15 @@ const refilter = (res, wd, dt) => {
     if (dt.length && !dt.includes(Number(res.dailyDte[d]))) return false;
     return true;
   });
-  if (!keep.length) return { ...res, trades: 0, pnl: 0, afterCharges: null, tradeWin: null, dayWin: null, maxDD: 0, rmdd: null, expDay: null, expRatio: null, pf: null, daily: [], filtered: true };
+  if (!keep.length) return { ...res, trades: 0, pnl: 0, afterCharges: null, tradeWin: null, dayWin: null, maxDD: 0, rmdd: null, expDay: null, expRatio: null, pf: null, daily: [], monthly: {}, avgWinD: null, avgLossD: null, worstDay: null, filtered: true };
   let trades = 0; let tw = 0;
   keep.forEach(([d]) => { const t = res.dailyTr[d]; if (t) { trades += t[0]; tw += t[1]; } });
   const vals = keep.map((x) => x[1]);
   const total = vals.reduce((a, b) => a + b, 0);
   let cum = 0; let peak = 0; let dd = 0; let w = 0; let l = 0; let ln = 0; let wn = 0;
   vals.forEach((v) => { cum += v; if (cum > peak) peak = cum; if (cum - peak < dd) dd = cum - peak; if (v > 0) { w += v; wn += 1; } else if (v < 0) { l += v; ln += 1; } });
-  const mean = total / vals.length;
-  return { ...res, trades, pnl: Math.round(total), afterCharges: null, tradeWin: trades ? Math.round((tw / trades) * 100) : null, dayWin: Math.round((wn / vals.length) * 100), maxDD: Math.round(dd), rmdd: dd ? r2n(total / Math.abs(dd)) : null, expDay: Math.round(mean), expRatio: ln > 0 && l < 0 ? r2n(mean / (Math.abs(l) / ln)) : null, pf: l < 0 ? r2n(w / Math.abs(l)) : null, daily: keep, filtered: true };
+  const mean = total / vals.length; /* TBFIX8_V1 */ const mo = {}; keep.forEach(([d, v]) => { const k = String(d).slice(0, 7); mo[k] = (mo[k] || 0) + v; }); Object.keys(mo).forEach((k) => { mo[k] = Math.round(mo[k]); });
+  return { ...res, trades, pnl: Math.round(total), afterCharges: null, tradeWin: trades ? Math.round((tw / trades) * 100) : null, dayWin: Math.round((wn / vals.length) * 100), maxDD: Math.round(dd), rmdd: dd ? r2n(total / Math.abs(dd)) : null, expDay: Math.round(mean), expRatio: ln > 0 && l < 0 ? r2n(mean / (Math.abs(l) / ln)) : null, pf: l < 0 ? r2n(w / Math.abs(l)) : null, daily: keep, monthly: mo, avgWinD: wn ? Math.round(w / wn) : null, avgLossD: ln ? Math.round(l / ln) : null, worstDay: Math.round(Math.min(...vals)), filtered: true };
 };
 
 export default function TimeBasket({ f, legs, days, dtes, buildText, user, isSubscribed, userCredits, basket, folders, initialRows, onDirty, onSave, onSaveNew, onRename, onRemove, addRef, onAdd, baskets, onMove }) { // TBUI_V2
@@ -343,9 +343,9 @@ export default function TimeBasket({ f, legs, days, dtes, buildText, user, isSub
   const retest = async (d) => {
     if (!f.from || !f.to) throw new Error('Select From and To date in Period and filters.');
     if (!isSubscribed && userCredits <= 0) throw new Error('Insufficient credits. Please recharge first.');
-    const text = raw(d);
+    const text = raw(d); const _t0 = performance.now(); /* TBFIX8_V1 */
     const out = await job({ prompts: [{ no: d.no, raw: text }], fromDate: f.from, toDate: f.to, dateMode: 'prompt', weekdays: [], ...cfgRun(d) }, () => {});
-    const x = out[0];
+    console.log('TBFIX8_V1 retest ms', Math.round(performance.now() - _t0), 'status', out[0] && out[0].status); const x = out[0];
     if (!x || x.status !== 'done') throw new Error((x && x.reason) || 'Could not run this strategy.');
     if (!isSubscribed && !(await deductUserCredit(user.uid))) throw new Error('Could not deduct the credit.');
     return x.res;
@@ -748,7 +748,7 @@ export default function TimeBasket({ f, legs, days, dtes, buildText, user, isSub
                           <label className="flex items-center gap-1 text-slate-400"><input type="number" min="1" className={mini + ' !w-12'} value={r.lots} onChange={(e) => Number(e.target.value) > 0 && upd(r.no, { lots: Number(e.target.value) })} />x</label>
                           <label className="flex items-center gap-1 text-slate-400">Slip %<input type="number" min="0" step="0.1" className={mini + ' !w-14'} value={r.slip ?? f.slip ?? 0} onChange={(e) => upd(r.no, { slip: e.target.value })} /></label>
                           <span className="flex gap-1">{[4, 3, 2, 1, 0].map((d) => <button type="button" key={d} className={'rounded border px-1.5 py-1 text-[11px] font-semibold ' + (on.includes(d) ? 'border-indigo-600 bg-indigo-600 text-white' : 'border-slate-300 bg-white text-slate-500')} onClick={() => vw(r.no, { dtes: on.includes(d) ? on.filter((v) => v !== d) : on.concat(d).sort() })}>{d} DTE</button>)}</span>
-                          <button type="button" title="Update strategy" className={ibtn} disabled={!!busy} onClick={() => setEd(r)}><Ic d={IC_EDIT} /></button>
+                          <button type="button" title="Update strategy" className={ibtn} disabled={!!busy} onClick={() => setEd(rows.find((x) => x.no === r.no) || r)}><Ic d={IC_EDIT} /></button>
                           <button type="button" title="Open full report" className={ibtn} disabled={!x} onClick={() => openRow(r)}><Ic d={IC_REP} /></button>
                           <button type="button" title="Duplicate" className={ibtn} onClick={() => dup(r)}><Ic d={IC_COPY} /></button>
                           <button type="button" title="Delete" className={ibtn + ' hover:!text-red-600'} onClick={() => removeRows([r.no])}><Ic d={IC_DEL} /></button>
