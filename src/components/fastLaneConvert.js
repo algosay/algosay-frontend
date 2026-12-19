@@ -65,7 +65,8 @@ export function buildFastLaneText(data) {
     if (lt !== ticker) return skip('legs use different assets');
     if (hhmm(g.entry_time || g.entryTime) !== entry) return skip('legs have different entry times');
     if (hhmm(g.exit_time || g.exitTime) !== exit) return skip('legs have different exit times');
-    if (!/^sell$/i.test(String(g.position || ''))) return skip('leg ' + n + ' is not a sell leg');
+    if (!/^(?:sell|buy)$/i.test(String(g.position || ''))) return skip('leg ' + n + ' is not a sell / buy leg'); // BUYFEAT_FE2_V1
+    const fcBuy = /^buy$/i.test(String(g.position || ''));
     const ot = String(g.option_type || g.optionType || '').toUpperCase();
     if (ot !== 'CE' && ot !== 'PE') return skip('leg ' + n + ' is not CE or PE');
     if (g.segment && !/option/i.test(String(g.segment))) return skip('leg ' + n + ' is not an option');
@@ -93,7 +94,7 @@ export function buildFastLaneText(data) {
     const reSl = Math.max(NUM(g.sl_reentry_count), NUM(g.slReentry), NUM(g.sl_reentry));
     const reTp = Math.max(NUM(g.target_reexecute), NUM(g.targetReexecute));
 
-    legLines.push('Leg ' + n + ' (' + ot + '): Sell ATM ' + (ot === 'CE' ? 'CALL' : 'PUT') + ' (' + ot + '), 1 Lot.');
+    legLines.push('Leg ' + n + ' (' + ot + '): ' + (fcBuy ? 'Buy' : 'Sell') + ' ATM ' + (ot === 'CE' ? 'CALL' : 'PUT') + ' (' + ot + '), 1 Lot.');
     const p = [];
     if (tg > 0) p.push('Target: ' + tg + '% of premium');
     if (sl > 0) p.push('Stop Loss: ' + sl + '% of premium');
@@ -104,7 +105,7 @@ export function buildFastLaneText(data) {
     if (p.length) legLines.push('   - ' + p.join(' | '));
   }
 
-  const sides = legs.map((g) => String(g.option_type || g.optionType).toUpperCase() + ' Short').join(' + ');
+  const sides = legs.map((g) => String(g.option_type || g.optionType).toUpperCase() + (/^buy$/i.test(String(g.position || '')) ? ' Long' : ' Short')).join(' + ');
   lines.push('Asset & Timeframe: ' + name + ' | Weekly expiry | Intraday | 1 Lot (' + sides + ') | All days (4 DTE to 0 DTE)');
   lines.push('Entry Rule: Exact Time Entry. Enter at ' + entry + ' (' + ampm(entry) + ') on every trading day, at current price, ATM from Spot.');
   legLines.forEach((l) => lines.push(l));

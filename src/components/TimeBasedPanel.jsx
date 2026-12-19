@@ -49,7 +49,7 @@ function buildText(f, legs) {
     if ((N(l.mtmSl) && !pts(l.mtmSl)) || (N(l.mtmTp) && !pts(l.mtmTp))) return bad('MTM amount is too small for ' + qty + ' qty.');
     const sl = N(l.mtmSl) ? pts(l.mtmSl) : N(l.sl); const tp = N(l.mtmTp) ? pts(l.mtmTp) : N(l.tp);
     const slU = N(l.mtmSl) ? 'pts' : l.slU; const tpU = N(l.mtmTp) ? 'pts' : l.tpU;
-    if (l.side === 'Buy' && (N(l.trX) || N(l.trY) || N(l.cost) || [l.lkA, l.lkB, l.lkC, l.lkD].some((x) => N(x)) || l.afterSl || l.afterTp)) return bad('a Buy leg supports only SL and Target (no trail, SL to cost, lock or re-entry).');
+    /* BUYFEAT_FE_V1: Buy leg may carry trail / SL to cost / lock and trail / re-entry (backend BUYFEAT_V1) */
     out.push('Leg ' + (i + 1) + ' (' + l.ty + '): ' + (l.side === 'Buy' ? 'Buy ' : 'Sell ') + strike + ', ' + lot + '.');
     out.push('   - ' + (tp ? 'Target: ' + tp + u(tpU) : 'Target: No target') + ' | ' + (sl ? 'Stop Loss: ' + sl + u(slU) : 'Stop Loss: No stop loss'));
     if (N(l.trX) || N(l.trY)) {
