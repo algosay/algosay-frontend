@@ -72,12 +72,19 @@ function buildText(f, legs) {
     if (re.length) out.push('   - ' + re.join('; '));
   }
   /* BUYLEG_V3: Overall MTM SL / Target now works with Buy legs in Fast lane */
-  out.push('Risk Management: ' + (N(f.osl) ? 'Overall MTM Stop Loss Rs ' + N(f.osl) : 'no overall MTM stop loss') + '; ' + (N(f.otp) ? 'Overall MTM Target Rs ' + N(f.otp) + '.' : 'no overall MTM target.'));
+  out.push('Risk Management: ' + (N(f.osl) ? 'Overall MTM Stop Loss ' + ovWord(N(f.osl), f.oslu) : 'no overall MTM stop loss') + '; ' + (N(f.otp) ? 'Overall MTM Target ' + ovWord(N(f.otp), f.otpu) + '.' : 'no overall MTM target.'));
   out.push('Exit Rule: Square-off all open positions at ' + f.exit + ' (' + ampm(f.exit) + ').');
   out.push('Period: ' + dmy(f.from) + ' to ' + dmy(f.to));
   return { text: out.join('\n') };
 }
 
+/* UNITS_V1: overall MTM SL / Target unit (Rs / Pts / %) - exact wording the fast lane parser accepts */
+export function ovWord(v, unit) {
+  const x = Number(v);
+  if (unit === '%') return x + '%';
+  if (unit === 'Pts') return x + ' points';
+  return 'Rs ' + x;
+}
 const box = 'w-full rounded-md border border-slate-300 bg-white px-2 py-1.5 text-[12px] text-slate-800';
 const F = ({ label, children }) => (<label className="block"><span className="mb-1 block text-[11px] font-semibold text-slate-500">{label}</span>{children}</label>);
 const opts = (a) => a.map((o) => (Array.isArray(o) ? <option key={o[0]} value={o[0]}>{o[1]}</option> : <option key={o} value={o}>{o}</option>));
@@ -109,7 +116,7 @@ const show = (v, s = '') => (v === null || v === undefined ? '-' : Number(v).toL
 
 export default function TimeBasedPanel({ user, isSubscribed, userCredits, onClose }) { // TBUI_V1
   const uid = user && user.uid;
-  const [f, setF] = useState({ asset: 'Nifty', lots: 1, entry: '09:20', exit: '15:15', from: '', to: '', osl: '', otp: '', slip: 0 });
+  const [f, setF] = useState({ asset: 'Nifty', lots: 1, entry: '09:20', exit: '15:15', from: '', to: '', osl: '', otp: '', oslu: 'Rs', otpu: 'Rs', slip: 0 });
   const [legs, setLegs] = useState([{ ...NEW_LEG }]);
   const [days, setDays] = useState([]);
   const [dtes, setDtes] = useState([]);
@@ -249,7 +256,7 @@ export default function TimeBasedPanel({ user, isSubscribed, userCredits, onClos
         id = (await store.createBasket(uid, nm, sv.folder)).id;
       }
       if (id === openId && dirty.current && !window.confirm('The open basket has unsaved changes that will be lost when this strategy is added. Continue?')) { setSvBusy(false); return; }
-      const row = { no: 0, asset: f.asset, entry: f.entry, exit: f.exit, sl: '', tp: '', lots: f.lots, osl: f.osl, otp: f.otp, legs: legs.map((l) => ({ ...l })), res, before: null, why: '' };
+      const row = { no: 0, asset: f.asset, entry: f.entry, exit: f.exit, sl: '', tp: '', lots: f.lots, osl: f.osl, otp: f.otp, oslu: f.oslu, otpu: f.otpu, legs: legs.map((l) => ({ ...l })), res, before: null, why: '' };
       const out = await store.appendRows(uid, id, [row], ctx());
       await refresh();
       if (id === openId) await openBasket(id, true);
@@ -282,8 +289,8 @@ export default function TimeBasedPanel({ user, isSubscribed, userCredits, onClos
     <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
       <F label="Entry time">{sel('entry', TIMES)}</F>
       <F label="Exit time">{sel('exit', TIMES)}</F>
-      <F label="Overall MTM Stop Loss (Rs)">{inp('osl', { type: 'number', min: 0, placeholder: 'Off' })}</F>
-      <F label="Overall MTM Target (Rs)">{inp('otp', { type: 'number', min: 0, placeholder: 'Off' })}</F>
+      <F label="Overall MTM Stop Loss"><div className="flex gap-1"><div className="min-w-0 flex-1">{inp('osl', { type: 'number', min: 0, placeholder: 'Off' })}</div><div className="w-[68px] shrink-0">{sel('oslu', ['Rs', 'Pts', '%'])}</div></div></F>
+      <F label="Overall MTM Target"><div className="flex gap-1"><div className="min-w-0 flex-1">{inp('otp', { type: 'number', min: 0, placeholder: 'Off' })}</div><div className="w-[68px] shrink-0">{sel('otpu', ['Rs', 'Pts', '%'])}</div></div></F>
     </div>);
   const legsBlock = <LegsEditor legs={legs} onChange={setLegs} qty={f.lots * LOT[f.asset]} />;
 
@@ -418,7 +425,7 @@ export default function TimeBasedPanel({ user, isSubscribed, userCredits, onClos
                       <div className="text-[11px] text-slate-600">{s.risk.length ? s.risk.join(' | ') : 'No SL or Target'}</div>
                     </div>
                   ))}
-                  <div className="text-[12px] text-slate-600">Overall MTM: {(N(f.osl) ? 'SL Rs ' + N(f.osl) : 'SL off') + ' | ' + (N(f.otp) ? 'Target Rs ' + N(f.otp) : 'Target off')}</div>
+                  <div className="text-[12px] text-slate-600">Overall MTM: {(N(f.osl) ? 'SL ' + ovWord(N(f.osl), f.oslu) : 'SL off') + ' | ' + (N(f.otp) ? 'Target ' + ovWord(N(f.otp), f.otpu) : 'Target off')}</div>
                   <button type="button" disabled={!!busy} onClick={run} className="w-full rounded-lg px-5 py-3 text-[13px] font-bold text-white shadow disabled:opacity-50" style={{ background: 'linear-gradient(90deg,#059669,#10B981)' }}>{busy || (isSubscribed ? 'Run Fast lane backtest (Free)' : 'Run Fast lane backtest (1 Credit)')}</button>
                 </div>
               </div>

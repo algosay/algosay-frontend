@@ -111,10 +111,20 @@ export function buildFastLaneText(data) {
 
   const ovSL = NUM(rm.overallSL ?? rm.overall_sl ?? d.overallSL ?? d.overall_strategy_sl);
   const ovTP = NUM(rm.overallTarget ?? rm.overall_target ?? d.overallTarget ?? d.overall_strategy_target);
-  if (ovSL > 0 && unit(rm.overallSLUnit, 'Rs') !== 'Rs') return skip('overall MTM stop loss is not in Rs');
-  if (ovTP > 0 && unit(rm.overallTargetUnit, 'Rs') !== 'Rs') return skip('overall MTM target is not in Rs');
+  /* UNITS_V1: overall MTM unit Rs / Pts / % is supported by the fast lane */
+  const _uw = (x) => {
+    const s = String(x == null ? '' : x).trim().toUpperCase();
+    if (s === '%' || s === 'PERCENT' || s === 'PCT' || s === 'PERCENTAGE') return '%';
+    if (s === 'PTS' || s === 'POINTS' || s === 'POINT') return 'Pts';
+    if (s === '' || s === 'RS' || s === 'INR' || s === 'RUPEE' || s === 'RUPEES' || s === 'CURRENCY') return 'Rs';
+    return null;
+  };
+  const _ow = (v, u) => (u === '%' ? v + '%' : (u === 'Pts' ? v + ' points' : 'Rs ' + v));
+  const slU = _uw(rm.overallSLUnit), tpU = _uw(rm.overallTargetUnit);
+  if (ovSL > 0 && !slU) return skip('overall MTM stop loss unit not recognised');
+  if (ovTP > 0 && !tpU) return skip('overall MTM target unit not recognised');
   if (ovSL > 0 || ovTP > 0) {
-    lines.push('Risk Management: ' + (ovSL > 0 ? 'Overall MTM Stop Loss Rs ' + ovSL : 'no overall MTM stop loss') + '; ' + (ovTP > 0 ? 'Overall MTM Target Rs ' + ovTP + '.' : 'no overall MTM target.'));
+    lines.push('Risk Management: ' + (ovSL > 0 ? 'Overall MTM Stop Loss ' + _ow(ovSL, slU) : 'no overall MTM stop loss') + '; ' + (ovTP > 0 ? 'Overall MTM Target ' + _ow(ovTP, tpU) + '.' : 'no overall MTM target.'));
   }
 
   lines.push('Exit Rule: Square-off all open positions at ' + exit + ' (' + ampm(exit) + ').');
