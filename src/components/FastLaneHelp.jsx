@@ -21,12 +21,23 @@ const tplLines = (asset) => [
   'Exit Rule: Square-off all open positions at 09:50 (9:50 AM).',
   'Period: 01.11.2026 to 27.11.2026',
 ];
-const toText = (asset) => tplLines(asset).join('\n');
+const buyLines = (asset) => [ // HELPBUY_V1
+  'Asset & Timeframe: ' + asset + ' | Weekly expiry | Intraday | 1 Lot (CE Long) | All days (4 DTE to 0 DTE)',
+  'Entry Rule: Exact Time Entry. Enter at 09:20 (9:20 AM) on every trading day, at current price, ATM from Spot.',
+  'Leg 1 (CE): Buy ATM CALL (CE), 1 Lot.',
+  '   - Target: 60% of premium | Stop Loss: 25% of premium',
+  '   - Trailing SL: every 10% of premium, SL moves 5% of premium',
+  'Risk Management: no overall MTM stop loss; no overall MTM target.',
+  'Exit Rule: Square-off all open positions at 15:15 (3:15 PM).',
+  'Period: 01.11.2026 to 27.11.2026',
+];
+const toText = (asset, kind) => (kind === 'buy' ? buyLines(asset) : tplLines(asset)).join('\n');
 
 const CHANGE = [
   ['Entry and exit time', 'Any time like 09:20 and 15:15. Write it in both places (Entry Rule, Exit Rule).'],
   ['Asset', 'Nifty or Sensex.'],
   ['CE or PE', 'Leg 1 (CE): Sell ATM CALL (CE)  or  Leg 1 (PE): Sell ATM PUT (PE). Add a Leg 2 for the other side.'],
+  ['Buy or Sell', 'Short leg: Sell ATM CALL (CE) and write (CE Short) in the first line. Long leg: Buy ATM CALL (CE) and write (CE Long). Buy and Sell legs can be mixed in one strategy.'],
   ['Strike', 'ATM, ATM+100, ATM-50.'],
   ['Lots', '1 Lot, 2 Lots.'],
   ['Stop Loss and Target', 'A number with a unit: 20% of premium (or Pts, or Rs). Delete the item for no stop loss or no target.'],
@@ -41,12 +52,12 @@ const CHANGE = [
 const FAST_YES = [
   'Exact entry time and exact exit time',
   'Nifty or Sensex, weekly expiry, intraday',
-  '1 or 2 legs, sell (short) only',
+  'Sell (short) and buy (long) legs, both run in Fast lane',
   'Stop Loss, Target, Trailing SL, SL to cost, Lock and trail',
   'Re-entry and re-execute, Overall MTM',
 ];
 const FAST_NO = [
-  '3 or more legs, or any buy (long) leg',
+  'Dynamic entry and time loops',
   'Indicators (RSI, EMA and similar) or entry conditions',
   'No fixed entry time',
   'Anything outside this format',
@@ -105,6 +116,19 @@ export function GuidePanel({ onClose, onCopy, onInsert, running }) {
           </div>
 
           <div style={sec}>
+            <div style={h}>Buy (long) example prompt</div>
+            <pre style={{ margin: 0, background: C.soft, border: '1px solid ' + C.line, borderRadius: 8, padding: '10px 12px', fontSize: 11, lineHeight: 1.55, color: C.ink, whiteSpace: 'pre-wrap', fontFamily: 'ui-monospace, Menlo, Consolas, monospace' }}>{toText('Nifty', 'buy')}</pre>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 10 }}>
+              <button type="button" style={bLight} onClick={() => onCopy('Nifty', 'buy')}>Copy buy example</button>
+              <button type="button" style={bDark} disabled={running} onClick={() => onInsert('Nifty', 'buy')}>Insert Nifty buy example</button>
+              <button type="button" style={bDark} disabled={running} onClick={() => onInsert('Sensex', 'buy')}>Insert Sensex buy example</button>
+            </div>
+            <div style={{ fontSize: 11, color: C.mute, marginTop: 8 }}>
+              Same format as the sell example. Trailing SL, SL to cost, Lock and trail, Re-entry and Re-execute also work on a Buy leg.
+            </div>
+          </div>
+
+          <div style={sec}>
             <div style={h}>What you can change</div>
             {CHANGE.map((r, i) => (
               <div key={r[0]} style={{ display: 'flex', flexWrap: 'wrap', gap: '2px 12px', padding: '7px 0', borderTop: i ? '1px solid ' + C.line : 'none' }}>
@@ -144,13 +168,13 @@ export default function FastLaneHelp({ setText, flash, running, btnCls }) {
     return () => window.removeEventListener('keydown', onKey, true);
   }, [open]);
 
-  const copy = (asset) => {
-    try { navigator.clipboard.writeText(toText(asset)); note('ok', 'Example copied.'); } catch (e) { note('err', 'Could not copy.'); }
+  const copy = (asset, kind) => {
+    try { navigator.clipboard.writeText(toText(asset, kind)); note('ok', 'Example copied.'); } catch (e) { note('err', 'Could not copy.'); }
   };
-  const insert = (asset) => {
+  const insert = (asset, kind) => {
     if (running) return;
-    setText((t) => (t && t.trim() ? t.replace(/\s+$/, '') + '\n\n' : '') + toText(asset));
-    note('ok', asset + ' example added to the box. Press Read strategies.');
+    setText((t) => (t && t.trim() ? t.replace(/\s+$/, '') + '\n\n' : '') + toText(asset, kind));
+    note('ok', asset + (kind === 'buy' ? ' buy' : '') + ' example added to the box. Press Read strategies.');
     setOpen(false);
   };
 
