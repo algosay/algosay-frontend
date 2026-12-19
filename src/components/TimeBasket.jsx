@@ -340,11 +340,11 @@ export default function TimeBasket({ f, legs, days, dtes, buildText, user, isSub
     setSaving(false);
   };
   // TIMEBASKET_V4 - update strategy: re-test one strategy, then replace the row or save a copy
-  const retest = async (d) => {
+  const retest = async (d, onPct) => { // TBPCT_V1
     if (!f.from || !f.to) throw new Error('Select From and To date in Period and filters.');
     if (!isSubscribed && userCredits <= 0) throw new Error('Insufficient credits. Please recharge first.');
     const text = raw(d); const _t0 = performance.now(); /* TBFIX8_V1 */
-    const out = await job({ prompts: [{ no: d.no, raw: text }], fromDate: f.from, toDate: f.to, dateMode: 'prompt', weekdays: [], ...cfgRun(d) }, () => {});
+    const out = await job({ prompts: [{ no: d.no, raw: text }], fromDate: f.from, toDate: f.to, dateMode: 'prompt', weekdays: [], ...cfgRun(d) }, (p) => { if (onPct) onPct(p); });
     console.log('TBFIX8_V1 retest ms', Math.round(performance.now() - _t0), 'status', out[0] && out[0].status); const x = out[0];
     if (!x || x.status !== 'done') throw new Error((x && x.reason) || 'Could not run this strategy.');
     if (!isSubscribed && !(await deductUserCredit(user.uid))) throw new Error('Could not deduct the credit.');

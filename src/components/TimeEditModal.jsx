@@ -28,6 +28,7 @@ export default function EditModal({ row, isSubscribed, onClose, onTest, onReplac
   const [d, setD] = useState(() => ({ ...row, legs: row.legs.map((l) => ({ ...l })) }));
   const [res, setRes] = useState(null);
   const [busy, setBusy] = useState(false);
+  const [pct, setPct] = useState(0); // TBPCT_V1
   const [err, setErr] = useState('');
 
   const set = (patch) => { setD((p) => ({ ...p, ...patch })); setRes(null); setErr(''); };
@@ -42,7 +43,7 @@ export default function EditModal({ row, isSubscribed, onClose, onTest, onReplac
 
   const test = async () => {
     setErr(''); setBusy(true);
-    try { setRes(await onTest(d)); } catch (e) { setErr(String(e.message || e)); }
+    setPct(0); try { setRes(await onTest(d, (p) => setPct(p))); } catch (e) { setErr(String(e.message || e)); }
     setBusy(false);
   };
   const finish = (fn) => { setErr(''); try { fn(); } catch (e) { setErr(String(e.message || e)); } };
@@ -142,10 +143,10 @@ export default function EditModal({ row, isSubscribed, onClose, onTest, onReplac
         </div>
 
         <div className="sticky bottom-0 flex flex-wrap items-center gap-2 border-t border-slate-200 bg-white px-3 py-2">
-          <button type="button" disabled={busy} onClick={test} className="rounded-md bg-slate-900 px-3 py-1 text-[12px] font-semibold text-white disabled:opacity-50">{busy ? 'Running...' : (isSubscribed ? 'Re-test (Free)' : 'Re-test (1 Credit)')}</button>
+          <button type="button" disabled={busy} onClick={test} className="rounded-md bg-slate-900 px-3 py-1 text-[12px] font-semibold text-white disabled:opacity-50">{busy ? 'Running ' + pct + '%' : (isSubscribed ? 'Re-test (Free)' : 'Re-test (1 Credit)')}</button>
           <button type="button" disabled={busy} onClick={() => finish(() => onReplace(row.no, d, res))} className="rounded-md bg-emerald-600 px-3 py-1 text-[12px] font-semibold text-white disabled:opacity-50">Update #{row.no}</button>
           <button type="button" disabled={busy || !newName} title={newName ? 'Save as a new strategy' : 'Type a new name first'} onClick={() => finish(() => onCopy(d, res))} className={btn}>Save as new copy</button>
-          {err ? <span role="alert" className="text-[11px] font-semibold text-red-700">{err}</span> : !newName ? <span className="text-[10px] font-semibold text-indigo-700">Copy needs a new name (box on top).</span> : <span className="text-[10px] text-slate-500">{res ? 'Tested with your edits.' : 'Not re-tested: saved result is cleared on Update.'}</span>}
+          {busy ? <span className="text-[10px] text-slate-500">Simulating all days, about 15 sec...</span> : null}{err ? <span role="alert" className="text-[11px] font-semibold text-red-700">{err}</span> : !newName ? <span className="text-[10px] font-semibold text-indigo-700">Copy needs a new name (box on top).</span> : <span className="text-[10px] text-slate-500">{res ? 'Tested with your edits.' : 'Not re-tested: saved result is cleared on Update.'}</span>}
         </div>
       </div>
     </div>, document.body);
