@@ -811,7 +811,7 @@ export default function TimeBasket({ f, legs, days, dtes, buildText, user, isSub
           <button type="button" aria-label="Close" className="text-white/60 hover:text-white" onClick={() => setToast(null)}>&#10005;</button>
         </div>, document.body) : null}
 
-      {ed ? <EditModal key={ed.no} row={ed} isSubscribed={isSubscribed} onClose={() => setEd(null)} onTest={retest} onReplace={editReplace} onCopy={editCopy} /> : null}
+      {ed ? <EditModal key={ed.no} row={ed} isSubscribed={isSubscribed} onClose={() => setEd(null)} viewFilter={wdEff.length > 0 || (ed.dtes ?? dtes).length > 0} onTest={retest} onReplace={editReplace} onCopy={editCopy} /> : null}
 
       {rep ? createPortal(
         <div style={{ position: 'fixed', inset: 0, zIndex: 10000, background: '#EEF1F6', display: 'flex', flexDirection: 'column' }}>

@@ -24,7 +24,7 @@ const Delta = ({ a, b, low }) => {
   return <span className="rounded px-1 text-[9px] font-bold" style={{ background: good ? '#E3F5EC' : '#FBE6E6', color: good ? GREEN : RED }}>{d > 0 ? '\u25B2 +' : '\u25BC '}{fmt(d)}</span>;
 };
 
-export default function EditModal({ row, isSubscribed, onClose, onTest, onReplace, onCopy }) {
+export default function EditModal({ row, isSubscribed, onClose, onTest, onReplace, onCopy, viewFilter }) { // TBNOTE_V1
   const [d, setD] = useState(() => ({ ...row, legs: row.legs.map((l) => ({ ...l })) }));
   const [res, setRes] = useState(null);
   const [busy, setBusy] = useState(false);
@@ -97,7 +97,7 @@ export default function EditModal({ row, isSubscribed, onClose, onTest, onReplac
             <div className="space-y-2 rounded-lg border border-slate-200 bg-slate-50 p-2">
               <div className="flex flex-wrap items-center gap-2">
                 <b className="text-[12px] text-slate-800">{res ? 'Re-test result' : 'Saved result'}</b>
-                {!res ? <span className="text-[10px] text-slate-500">Change anything above, then Re-test to compare.</span> : null}
+                {!res ? <span className="text-[10px] text-slate-500">Change anything above, then Re-test to compare.</span> : null}{viewFilter ? <span className="rounded bg-amber-50 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800">This shows ALL days. The list row is filtered by Day / DTE, so its number can differ.</span> : null}
                 {verdict ? <span className="ml-auto flex items-center gap-2 rounded px-2 py-0.5 text-[11px]" style={{ background: verdict.bg, border: '1px solid ' + verdict.c }}><b style={{ color: verdict.c }}>{verdict.t}</b><span className="text-slate-700">{verdict.s}</span></span> : null}
               </div>
               <div className="grid grid-cols-4 gap-1.5 md:grid-cols-7">
