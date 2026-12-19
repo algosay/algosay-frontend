@@ -827,7 +827,7 @@ export default function TimeBasket({ f, legs, days, dtes, buildText, user, isSub
             {rep.loading ? <PfProgress n={rep.n} />
               : rep.err ? <div role="alert" className="rounded-lg border border-red-300 bg-red-50 p-3 text-[13px] font-semibold text-red-700">{rep.err}</div>
                 : rep.A.empty ? <div className="text-slate-600">No trades.</div>
-                  : <ReportBody key={rep.no} A={rep.A} strats={rep.A.strats} />}
+                  : <ReportBody key={rep.no} A={rep.A} strats={rep.A.strats} tight={rep.no !== -1} />}
           </div>
         </div>, document.body) : null}
     </div>

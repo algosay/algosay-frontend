@@ -1037,7 +1037,7 @@ const AlgoLogo = ({ size = 38 }) => (
   <img src="/image/logo.png" alt="AlgoSay" width={size} height={size} style={{ width: size, height: size, borderRadius: Math.round(size * 0.26), objectFit: 'cover', boxShadow: '0 0 0 1px rgba(255,255,255,0.12)' }} />
 );
 
-const EquityLineCard = ({ labels, A, showStrat, setShowStrat, legend }) => {
+const EquityLineCard = ({ labels, A, showStrat, setShowStrat, legend, tight }) => {
   const [off, setOff] = useState({});
   const [pOff, setPOff] = useState(false);
   const isOn = (si) => showStrat && !off[si];
@@ -1062,7 +1062,7 @@ const EquityLineCard = ({ labels, A, showStrat, setShowStrat, legend }) => {
   return (
     <Card>
       <Title right={<div className="flex gap-1.5"><button type="button" onClick={allOn} className={btn}>All lines</button><button type="button" onClick={onlyPortfolio} className={btn}>Portfolio only</button></div>}>Equity curve (daily, net of charges)</Title>
-      <div className="px-5 pb-2 flex flex-wrap gap-1.5">
+      <div className={(tight ? 'px-3 pb-1 ' : 'px-5 pb-2 ') + 'flex flex-wrap gap-1.5'}>
         <button type="button" onClick={() => setPOff((v) => !v)} className={chipCls} style={chipStyle(!pOff, NAVY)} title="Show or hide the combined portfolio line">Portfolio {inr(A.net)}</button>
         {A.strats.map((s, si) => (
           <button key={si} type="button" onClick={() => clickStrat(si)} className={chipCls} style={chipStyle(isOn(si), s.color)} title="Click to show or hide this strategy">
@@ -1071,9 +1071,9 @@ const EquityLineCard = ({ labels, A, showStrat, setShowStrat, legend }) => {
         ))}
       </div>
       <div className="px-3 pb-2">
-        {series.length ? <LineChart labels={labels} series={series} /> : <div className="py-10 text-center text-[12px] text-slate-400">Select at least one line above.</div>}
+        {series.length ? <LineChart labels={labels} series={series} w={tight ? 560 : 900} h={tight ? 200 : 300} /> : <div className="py-10 text-center text-[12px] text-slate-400">Select at least one line above.</div>}
       </div>
-      <div className="flex flex-wrap gap-4 px-5 pb-4">
+      <div className={tight ? 'hidden' : 'flex flex-wrap gap-4 px-5 pb-4'}>
         <span className="flex items-center gap-1.5 text-[11px] text-slate-600"><span className="w-3 h-1 rounded" style={{ background: GREEN }} /><span className="w-3 h-1 rounded -ml-1" style={{ background: RED }} />Portfolio (green above 0, red below 0)</span>
         <span className="text-[11px] text-slate-400">Click a strategy chip to show or hide its line.{legend && legend.length ? '' : ''}</span>
       </div>
@@ -1157,8 +1157,8 @@ const Spark = ({ vals, color }) => {
   );
 };
 
-const LineChart = ({ labels, series, h = 300, fmt }) => {
-  const W = 900; const H = h; const L = 64; const R = 16; const T = 14; const B = 28;
+const LineChart = ({ labels, series, h = 300, fmt, w = 900 }) => {
+  const W = w; const H = h; const L = 64; const R = 16; const T = 14; const B = 28;
   const [hv, setHv] = useState(null);
   const cid = useRef('lc' + Math.random().toString(36).slice(2, 8)).current;
   const n = labels.length;
@@ -1187,7 +1187,7 @@ const LineChart = ({ labels, series, h = 300, fmt }) => {
   const tx = hv !== null ? (x(hv) > W / 2 ? x(hv) - tw - 10 : x(hv) + 10) : 0;
   const zy = y(0);
   return (
-    <svg viewBox={'0 0 ' + W + ' ' + H} className="w-full h-auto select-none" onMouseMove={onMove} onMouseLeave={() => setHv(null)}>
+    <svg viewBox={'0 0 ' + W + ' ' + H} className="w-full h-auto select-none" style={w < 900 ? { maxHeight: Math.round(H * 1.2) } : undefined} onMouseMove={onMove} onMouseLeave={() => setHv(null)}>
       {ticks.map((tv, i) => (
         <g key={i}>
           <line x1={L} x2={W - R} y1={y(tv)} y2={y(tv)} stroke="#E5E9F0" />
@@ -1800,7 +1800,7 @@ const SimTab = ({ A, sl, tp, setSl, setTp }) => {
 };
 
 /* ---------- full report (same sections as a single-strategy report) ---------- */
-export const ReportBody = ({ A, strats }) => {
+export const ReportBody = ({ A, strats, tight }) => { // TBCOMPACT_V1
   const [tab, setTab] = useState('Overview');
   const [showStrat, setShowStrat] = useState(A.strats.length <= 6);
   const [daySel, setDaySel] = useState('');
@@ -1974,11 +1974,11 @@ export const ReportBody = ({ A, strats }) => {
             <Kpi label="Losing days" value={String(dStat.losses)} />
           </div>
 
-          <EquityLineCard labels={A.dates} A={A} showStrat={showStrat} setShowStrat={setShowStrat} legend={legendShow} />
+          {tight ? (<div className="grid grid-cols-1 gap-3 lg:grid-cols-2"><EquityLineCard tight labels={A.dates} A={A} showStrat={showStrat} setShowStrat={setShowStrat} legend={legendShow} /><Card><Title>Drawdown (underwater, close-to-close)</Title><div className="px-3 pb-2"><LineChart labels={A.dates} w={560} h={200} series={[{ name: 'Drawdown', color: RED, bold: true, area: true, values: A.c2c }]} /></div></Card></div>) : (<><EquityLineCard labels={A.dates} A={A} showStrat={showStrat} setShowStrat={setShowStrat} legend={legendShow} />
           <Card>
             <Title>Drawdown (underwater, close-to-close)</Title>
             <div className="px-3 pb-3"><LineChart labels={A.dates} h={200} series={[{ name: 'Drawdown', color: RED, bold: true, area: true, values: A.c2c }]} /></div>
-          </Card>
+          </Card></>)}
 
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
             <Card className="px-5 py-3">
