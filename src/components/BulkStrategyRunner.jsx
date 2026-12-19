@@ -1139,6 +1139,17 @@ function QtWhen({ text, onChange, disabled }) {
   );
 }
 
+/* QTTYPE_V1: switch a leg between CE and PE in the prompt */
+function qtSetType(text, i, type) {
+  const eol = String(text).indexOf('\r\n') >= 0 ? '\r\n' : '\n';
+  const lines = String(text).split(/\r?\n/);
+  const heads = [];
+  lines.forEach((ln, k) => { if (QT_HEAD.test(ln)) heads.push(k); });
+  const at = heads[i];
+  if (at === undefined) return text;
+  lines[at] = lines[at].replace(/(Leg\s+\d+\s*)\((CE|PE)\)/i, '$1(' + type + ')').replace(/(CALL|PUT) \((CE|PE)\)/i, type === 'CE' ? 'CALL (CE)' : 'PUT (PE)');
+  return lines.join(eol);
+}
 function QuickTweak({ text, onChange, disabled }) {
   const info = qtParse(text);
   if (!info.legs.length) return <div className="mx-4 mb-3 rounded-lg border border-amber-200 bg-amber-50 p-3 text-[12px] text-amber-800">Quick tweak needs lines like "Leg 1 (CE): ..." in the prompt. Edit this strategy in the prompt box.</div>;
@@ -1167,7 +1178,7 @@ function QuickTweak({ text, onChange, disabled }) {
         return (
           <div key={i} className="space-y-2 rounded-xl border border-indigo-200 bg-indigo-50/50 p-2">
             <div className="flex items-center gap-2">
-              <span className="text-[12px] font-bold text-indigo-900">Leg {i + 1}</span>
+              <span className="text-[12px] font-bold text-indigo-900">Leg {i + 1}</span><span className="flex overflow-hidden rounded border border-slate-300">{['CE', 'PE'].map((t) => (<button type="button" key={t} disabled={disabled} onClick={() => onChange(qtSetType(text, i, t))} className={'px-2 py-0.5 text-[11px] font-bold disabled:opacity-50 ' + ((((g.title.match(/\((CE|PE)\)/i) || [])[1] || '').toUpperCase() === t) ? (t === 'CE' ? 'bg-emerald-600 text-white' : 'bg-rose-600 text-white') : 'bg-white text-slate-600')}>{t}</button>))}</span>
               <span className="min-w-0 flex-1 truncate text-[10.5px] text-slate-500" title={g.title}>{g.title}</span>
               {info.legs.length > 1 ? <button type="button" disabled={disabled} onClick={() => onChange(qtRemoveLeg(text, i))} className="cursor-pointer text-[11px] font-semibold text-rose-600 hover:underline">Remove</button> : null}
             </div>
