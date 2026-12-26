@@ -71,7 +71,7 @@ export function buildFastLaneText(data) {
     if (ot !== 'CE' && ot !== 'PE') return skip('leg ' + n + ' is not CE or PE');
     if (g.segment && !/option/i.test(String(g.segment))) return skip('leg ' + n + ' is not an option');
     if (NUM(g.lots) !== 1) return skip('leg ' + n + ' is not 1 lot');
-    if (g.expiry_type && !/week/i.test(String(g.expiry_type))) return skip('not weekly expiry');
+    if (g.expiry_type && (!/week/i.test(String(g.expiry_type)) || /next|far/i.test(String(g.expiry_type)))) return skip('not current week expiry'); /* NEXTWEEK_V1 */
 
     const st1 = g.strikeType === undefined ? 'ATM' : String(g.strikeType).toUpperCase();
     const st2 = g.strike_type === undefined ? 'ATM' : String(g.strike_type).toUpperCase();
