@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import axios from 'axios';
 import StrategyHelper from './StrategyHelper';
+import DataAvailability from './DataAvailability'; // DATA_AVAIL_V2
 import { buildFastLaneText } from './fastLaneConvert'; /* FASTLANE_CONVERT_V1 */
 
 // ─────────────────────────────────────────────────────────────
@@ -380,10 +381,7 @@ const AIParseSection = ({
         title="Describe your strategy"
         hint="Write your trading logic in your own language."
         right={
-          <span className="flex items-center gap-1.5 rounded-full border border-[#DDE2E9] bg-white px-2.5 py-0.5 text-[10.5px] font-medium text-[#5B667A]">
-            <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-[#1F9D6B]" />
-            AlgoSay AI · online
-          </span>
+          <DataAvailability />
         }
       >
         <Box className="p-4">
