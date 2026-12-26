@@ -1,4 +1,4 @@
-// DATA_AVAIL_V2
+// DATA_AVAIL_V3
 import React, { useEffect, useState } from 'react';
 
 const API = process.env.REACT_APP_API_URL || 'https://algosay-backend.onrender.com';
@@ -24,7 +24,8 @@ export default function DataAvailability() {
   return (
     <>
       <button type="button" onClick={() => setOpen(true)}
-        className="shrink-0 cursor-pointer rounded-lg border border-indigo-600 bg-indigo-600 px-3 py-1 text-[12px] font-bold text-white shadow hover:bg-indigo-700">
+        className="flex shrink-0 cursor-pointer items-center gap-1.5 rounded-full border border-[#2F5BEA]/40 bg-[#EEF2FF] px-2.5 py-0.5 text-[10.5px] font-semibold text-[#2F5BEA] hover:border-[#2F5BEA]">
+        <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-[#2F5BEA]" />
         Data availability
       </button>
       {open && (
