@@ -205,6 +205,7 @@ const LegCard = ({ leg, index, updateLeg, removeLeg }) => {
                       <option value="FINNIFTY">FINNIFTY</option>
                       <option value="MIDCPNIFTY">MIDCPNIFTY</option>
                       <option value="SENSEX">SENSEX</option>
+                      <option value="BANKEX">BANKEX</option>
                     </select>
                   </Field>
                   <Field label="Timeframe">
