@@ -10,6 +10,7 @@ import ResultsDashboard from './components/ResultsDashboard';
 import MyStrategiesModal from './MyStrategiesModal';
 import PortfolioView from './components/PortfolioView';
 import DayReplayView from './components/DayReplayView';
+import DataAvailability from './components/DataAvailability'; // DATA_AVAIL_V1
 import PricingModal from './components/PricingModal'; 
 import UserProfile from './components/UserProfile'; 
 import Login from './Login';
@@ -158,6 +159,7 @@ const ProtectedDashboard = ({ logic }) => {
                   className={'rounded-lg border px-5 py-2 text-[14px] font-bold transition ' + (tradeMode === k ? 'border-indigo-600 bg-indigo-600 text-white shadow' : 'border-indigo-200 bg-white text-indigo-700 hover:bg-indigo-50')}>{k === 'time' ? '\u26A1 ' + label : label}</button>
               ))}
             </div>
+            <div className="mt-2 flex justify-end"><DataAvailability /></div>
             <div style={{ display: tradeMode === 'time' ? undefined : 'none' }}>
               <TimeBasedPanel user={logic.user} isSubscribed={logic.isSubscribed} userCredits={logic.userCredits} onClose={() => setTradeMode('ai')} />
             </div>
