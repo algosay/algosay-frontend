@@ -561,7 +561,7 @@ const AIParseSection = ({
 
                         {/* Details */}
                         <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-3">
-                          <Cell label="Asset" value={isOptions ? leg.displayTicker : `${leg.displayTicker} FUT`} />
+                          <Cell label="Asset" value={isOptions ? leg.displayTicker : `${leg.displayTicker} ${String(leg.segment).toUpperCase() === 'SPOT' ? 'SPOT' : 'FUT'}`} />
                           {isOptions ? <Cell label="Type" value={optType} /> : null}
                           {isOptions ? <Cell label="Strike" value={strikeText} /> : null}
                           {isOptions ? <Cell label="Expiry" value={leg.expiryType || leg.expiry || 'CURRENT_WEEK'} /> : null}
