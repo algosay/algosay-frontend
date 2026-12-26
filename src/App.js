@@ -155,7 +155,7 @@ const ProtectedDashboard = ({ logic }) => {
             <div className="mt-3 flex w-full items-center justify-between gap-2">
               {[['ai', 'AI Prompt'], ['time', 'Time Based']].map(([k, label]) => (
                 <button key={k} type="button" onClick={() => setTradeMode(k)}
-                  className="w-[124px] cursor-pointer rounded-lg border border-indigo-200 bg-white py-1.5 text-center text-[13px] font-bold text-indigo-700 transition hover:bg-indigo-50">{k === 'time' ? '\u26A1 ' + label : label}</button>
+                  className="w-[124px] cursor-pointer rounded-lg border border-indigo-200 bg-white py-1.5 text-center text-[13px] font-bold text-indigo-700 transition hover:bg-indigo-50">{(k === 'time' ? '\u26A1 ' : '\u2728 ') + label}</button>
               ))}
             </div>
             <div style={{ display: tradeMode === 'time' ? undefined : 'none' }}>

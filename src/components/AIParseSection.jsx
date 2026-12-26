@@ -1,7 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import axios from 'axios';
 import StrategyHelper from './StrategyHelper';
-import DataAvailability from './DataAvailability'; // DATA_AVAIL_V2
 import { buildFastLaneText } from './fastLaneConvert'; /* FASTLANE_CONVERT_V1 */
 
 // ─────────────────────────────────────────────────────────────
@@ -380,9 +379,6 @@ const AIParseSection = ({
       <Section
         title="Describe your strategy"
         hint="Write your trading logic in your own language."
-        right={
-          <DataAvailability />
-        }
       >
         <Box className="p-4">
           <StrategyHelper

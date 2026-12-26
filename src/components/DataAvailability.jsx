@@ -1,10 +1,11 @@
-// DATA_AVAIL_V3
+// DATA_AVAIL_V4
 import React, { useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
 
 const API = process.env.REACT_APP_API_URL || 'https://algosay-backend.onrender.com';
 const day = (s) => new Date(s + 'T00:00:00').toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
 
-export default function DataAvailability() {
+export default function DataAvailability({ className }) {
   const [open, setOpen] = useState(false);
   const [data, setData] = useState(null);
   const [error, setError] = useState('');
@@ -23,12 +24,10 @@ export default function DataAvailability() {
 
   return (
     <>
-      <button type="button" onClick={() => setOpen(true)}
-        className="flex shrink-0 cursor-pointer items-center gap-1.5 rounded-full border border-[#2F5BEA]/40 bg-[#EEF2FF] px-2.5 py-0.5 text-[10.5px] font-semibold text-[#2F5BEA] hover:border-[#2F5BEA]">
-        <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-[#2F5BEA]" />
+      <button type="button" onClick={() => setOpen(true)} className={className}>
         Data availability
       </button>
-      {open && (
+      {open && createPortal(
         <div className="fixed inset-0 z-[9999] flex items-start justify-center overflow-y-auto bg-black/40 p-3 md:p-8" onClick={() => setOpen(false)}>
           <div role="dialog" aria-modal="true" aria-label="Data availability" onClick={(e) => e.stopPropagation()}
             className="w-full max-w-lg rounded-xl bg-white p-4 text-[#121A2B] shadow-2xl md:p-5">
@@ -53,7 +52,7 @@ export default function DataAvailability() {
             ))}
           </div>
         </div>
-      )}
+      , document.body)}
     </>
   );
 }

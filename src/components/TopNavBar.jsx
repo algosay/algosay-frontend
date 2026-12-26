@@ -1,6 +1,7 @@
 // [no_fyers v1]
 // ALGOSAY_NAV_V1 (same look as the Portfolio header: navy gradient, logo.png, green Say, gradient stripe)
 import React from 'react';
+import DataAvailability from './DataAvailability'; // DATA_AVAIL_V4
 import { signOut } from 'firebase/auth';
 import { auth } from '../firebase'; // Update path based on your folder structure
 
@@ -55,11 +56,14 @@ const TopNavBar = ({
         {/* RIGHT: actions */}
         <div className="flex items-center gap-2 md:gap-3">
 
+          <DataAvailability className={secBtn + ' lg:hidden border border-white/20 rounded-lg'} />
+
           {/* Secondary actions (desktop) */}
           <div className="hidden lg:flex items-center border border-white/20 rounded-lg divide-x divide-white/15">
             <button onClick={() => openStrategiesModal('my_strategies')} className={secBtn + ' rounded-l-lg'}>
               My strategies
             </button>
+            <DataAvailability className={secBtn} />
             <button onClick={() => openStrategiesModal('default_strategies')} className={secBtn}>
               Default templates
             </button>
