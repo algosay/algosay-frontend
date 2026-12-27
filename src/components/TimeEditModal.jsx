@@ -86,7 +86,7 @@ export default function EditModal({ row, isSubscribed, onClose, onTest, onReplac
         <div className="space-y-2 p-3">
           <input className={box + ' !text-[13px] font-bold'} maxLength={40} placeholder="Strategy name (a copy needs a new name)" value={d.name || ''} onChange={(e) => setD((p) => ({ ...p, name: e.target.value }))} />
           <div className="grid grid-cols-4 gap-2 md:grid-cols-8">
-            <F label="Index"><div className="flex overflow-hidden rounded border border-slate-300">{['Nifty', 'Sensex'].map((a) => <button type="button" key={a} className={'flex-1 py-1 text-[11px] font-bold ' + (d.asset === a ? 'bg-indigo-600 text-white' : 'bg-white text-slate-600')} onClick={() => set({ asset: a })}>{a === 'Nifty' ? 'Nifty' : 'Sensex'}</button>)}</div></F>
+            <F label="Index"><div className="grid grid-cols-3 overflow-hidden rounded border border-slate-300">{['Nifty', 'Sensex', 'Banknifty', 'Finnifty', 'Midcpnifty', 'Bankex'].map((a) => <button type="button" key={a} className={'flex-1 py-1 text-[11px] font-bold ' + (d.asset === a ? 'bg-indigo-600 text-white' : 'bg-white text-slate-600')} onClick={() => set({ asset: a })}>{a}</button>)}</div></F>
             <F label="Lots"><input type="number" min="1" className={box} value={d.lots} onChange={(e) => Number(e.target.value) > 0 && set({ lots: Number(e.target.value) })} /></F>
             <F label="Entry"><input type="time" className={box} value={d.entry} onChange={(e) => e.target.value && set({ entry: e.target.value })} /></F>
             <F label="Exit"><input type="time" className={box} value={d.exit} onChange={(e) => e.target.value && set({ exit: e.target.value })} /></F>
