@@ -43,7 +43,7 @@ const DrawdownChart = ({ result, withTax }) => {
   const n = points.length;
   const containerW = useContainerWidth(wrapRef, hasData);
   const fontsReady = useFontsReady();
-  const chartW = Math.max(containerW, n * (basis === 'mtm' ? 0 : MIN_STEP) + PAD.left + PAD.right); // [ui_core patch v1]
+  const chartW = Math.max(containerW, n * (basis === 'mtm' || n > 300 ? 0 : MIN_STEP /* [CANVAS_FIT_V1] */) + PAD.left + PAD.right); // [ui_core patch v1]
 
   const stats = useMemo(() => {
     const vals = points.map((p) => p.value);
