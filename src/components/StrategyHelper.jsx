@@ -1,3 +1,4 @@
+// [RSSYM_V1] rupee amounts written as Rs
 import React, { useState, useEffect, useRef } from 'react';
 import { DEFAULT_STRATEGIES } from '../MyStrategiesModal';
 
@@ -19,7 +20,7 @@ const GROUPS = [
 const RISKS = [
   [1, 'A', 'SL & Target in %', '22% Stop Loss & 65% Target for each leg separately.', 'Stop Loss Hit / Target Hit'],
   [2, 'A', 'SL & Target in points', '30 Pts Stop Loss & 40 Pts Target for each leg.', 'Stop Loss Hit / Target Hit (Pts)'],
-  [3, 'A', 'SL & Target in rupees', '₹2000 Stop Loss & ₹3000 Target for each leg.', 'Stop Loss Hit / Target Hit (Rs)'],
+  [3, 'A', 'SL & Target in rupees', 'Rs 2000 Stop Loss & Rs 3000 Target for each leg.', 'Stop Loss Hit / Target Hit (Rs)'],
   [4, 'A', 'Trailing stop loss', '30% Stop Loss. Trailing SL: for every 15 Pts of profit, trail the SL by 10 Pts.', 'Trailing SL Hit'],
   [5, 'A', 'Cost to cost', '30% Stop Loss. Cost to cost on.', 'Cost-to-Cost SL Hit'],
   [6, 'A', 'Move SL to cost after profit', '40% Stop Loss. After 20 Pts of profit, move the SL to cost.', 'Cost-to-Cost SL Hit'],
@@ -31,12 +32,12 @@ const RISKS = [
   [12, 'C', 'Target re-execute', '20% Target, 2 Target re-execute.', 'Trade_Type: Target Re-execute'],
   [13, 'C', 'Spot target re-execute', 'Spot Target 60 Pts, 1 Target re-execute.', 'Spot Target Hit, then Target Re-execute'],
   [14, 'D', 'Combined SL & Target in %', 'Combined premium 15% Stop Loss & 20% Target.', 'Combined Premium SL Hit / Target Hit'],
-  [15, 'D', 'Combined SL & Target in rupees', 'Combined premium ₹3000 Stop Loss & ₹4000 Target.', 'Combined Premium SL Hit / Target Hit (Rs)'],
+  [15, 'D', 'Combined SL & Target in rupees', 'Combined premium Rs 3000 Stop Loss & Rs 4000 Target.', 'Combined Premium SL Hit / Target Hit (Rs)'],
   [16, 'D', 'Combined lock and trail', 'Combined premium lock and trail: at 20 Pts profit lock 8 Pts, then for every 10 Pts of profit trail 5 Pts. Combined SL 25%.', 'Combined Premium Lock & Trail Hit'],
   [17, 'D', 'Combined trailing SL', 'Combined trailing SL: for every 15 Pts of profit, trail 8 Pts. Combined SL 25%.', 'Combined Premium Trailing SL Hit'],
-  [18, 'E', 'Overall SL & Target', 'Overall SL ₹3000 & Overall Target ₹4000.', 'Overall Strategy SL Hit / Target Hit'],
-  [19, 'E', 'Overall lock and trail', 'Overall lock and trail: at ₹2000 profit lock ₹800, then for every ₹500 of profit trail ₹250. Overall SL ₹6000.', 'Overall Lock & Trail Hit'],
-  [20, 'E', 'Overall intrabar check', 'Overall SL ₹3000, Overall Target ₹4000, check on intrabar High/Low.', 'Log: mode=up or mode=down'],
+  [18, 'E', 'Overall SL & Target', 'Overall SL Rs 3000 & Overall Target Rs 4000.', 'Overall Strategy SL Hit / Target Hit'],
+  [19, 'E', 'Overall lock and trail', 'Overall lock and trail: at Rs 2000 profit lock Rs 800, then for every Rs 500 of profit trail Rs 250. Overall SL Rs 6000.', 'Overall Lock & Trail Hit'],
+  [20, 'E', 'Overall intrabar check', 'Overall SL Rs 3000, Overall Target Rs 4000, check on intrabar High/Low.', 'Log: mode=up or mode=down'],
   [21, 'F', 'SL on candle close', '30% Stop Loss, check the SL on candle close.', 'SL exit price = candle Close'],
   [22, 'F', 'No-profit time exit', 'Exit if there is no profit by 11:00. Premium SL 50%.', 'No-Profit Time Exit'],
   [23, 'F', 'Other leg SL to cost', '25% Stop Loss for each leg. When one leg hits SL, move the other leg SL to cost.', 'Other leg SL moves to cost'],
