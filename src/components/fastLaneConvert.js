@@ -36,8 +36,10 @@ export function buildFastLaneText(data) {
   if (Array.isArray(d.indicators) && d.indicators.length) return skip('has indicators');
 
   const ticker = String(legs[0].ticker || legs[0].asset || d.ticker || '').toUpperCase();
-  const name = ticker === 'NIFTY' ? 'Nifty' : ticker === 'SENSEX' ? 'Sensex' : '';
-  if (!name) return skip('only Nifty and Sensex');
+  // FASTMONTHLY_V1
+  const weeklyIdx = ticker === 'NIFTY' || ticker === 'SENSEX';
+  const name = { NIFTY: 'Nifty', SENSEX: 'Sensex', BANKNIFTY: 'Banknifty', FINNIFTY: 'Finnifty', MIDCPNIFTY: 'Midcpnifty', BANKEX: 'Bankex' }[ticker] || '';
+  if (!name) return skip('index not supported');
 
   const dte = String((d.filters && d.filters.dte) || 'All').toLowerCase();
   if (dte !== 'all') return skip('DTE filter is set');
@@ -71,7 +73,8 @@ export function buildFastLaneText(data) {
     if (ot !== 'CE' && ot !== 'PE') return skip('leg ' + n + ' is not CE or PE');
     if (g.segment && !/option/i.test(String(g.segment))) return skip('leg ' + n + ' is not an option');
     if (NUM(g.lots) !== 1) return skip('leg ' + n + ' is not 1 lot');
-    if (g.expiry_type && (!/week/i.test(String(g.expiry_type)) || /next|far/i.test(String(g.expiry_type)))) return skip('not current week expiry'); /* NEXTWEEK_V1 */
+    if (weeklyIdx && g.expiry_type && (!/week/i.test(String(g.expiry_type)) || /next|far/i.test(String(g.expiry_type)))) return skip('not current week expiry');
+    if (!weeklyIdx && /next|far/i.test(String(g.expiry_type || '') + ' ' + String(g.expiry || ''))) return skip('not current month expiry'); /* NEXTWEEK_V1 */
 
     const st1 = g.strikeType === undefined ? 'ATM' : String(g.strikeType).toUpperCase();
     const st2 = g.strike_type === undefined ? 'ATM' : String(g.strike_type).toUpperCase();
@@ -106,7 +109,7 @@ export function buildFastLaneText(data) {
   }
 
   const sides = legs.map((g) => String(g.option_type || g.optionType).toUpperCase() + (/^buy$/i.test(String(g.position || '')) ? ' Long' : ' Short')).join(' + ');
-  lines.push('Asset & Timeframe: ' + name + ' | Weekly expiry | Intraday | 1 Lot (' + sides + ') | All days (4 DTE to 0 DTE)');
+  lines.push('Asset & Timeframe: ' + name + (weeklyIdx ? ' | Weekly expiry' : ' | Monthly expiry') + ' | Intraday | 1 Lot (' + sides + ') | All days (4 DTE to 0 DTE)');
   lines.push('Entry Rule: Exact Time Entry. Enter at ' + entry + ' (' + ampm(entry) + ') on every trading day, at current price, ATM from Spot.');
   legLines.forEach((l) => lines.push(l));
 
