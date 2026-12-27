@@ -223,7 +223,7 @@ export default function TimeBasket({ f, legs, days, dtes, buildText, user, isSub
   const applySel = (fn) => setRows((p) => p.map((r) => (sel[r.no] ? fn(r) : r)));
 
   const times = () => { const out = []; const step = Math.max(1, Number(g.every)); for (let m = mins(g.from); m <= mins(g.to); m += step) out.push(m); return out; };
-  const assets = g.idx === 'both' ? ['Nifty', 'Sensex'] : [g.idx === 'Sensex' ? 'Sensex' : 'Nifty'];
+  const assets = g.idx === 'both' ? ['Nifty', 'Sensex'] : [g.idx]; // TBMONTHLY_V1
   const sls = list(g.sl).length ? list(g.sl) : [''];
   const tps = list(g.tp).length ? list(g.tp) : [''];
   const count = g.from && g.to ? times().length * assets.length * sls.length * tps.length : 0;
@@ -614,7 +614,7 @@ export default function TimeBasket({ f, legs, days, dtes, buildText, user, isSub
                 {PRESETS.map(([label, v]) => <button key={label} type="button" className="rounded-full border border-indigo-200 bg-indigo-50 px-3 py-1 text-[11px] font-semibold text-indigo-700 hover:bg-indigo-100" onClick={() => setG({ ...g, ...v })}>{label}</button>)}
               </div>
               <div className="grid grid-cols-2 gap-3 rounded-xl border border-slate-200 bg-white p-3 md:grid-cols-5">
-                {field('Index', <select className={box} value={g.idx} onChange={(e) => setG({ ...g, idx: e.target.value })}><option value="Nifty">Nifty</option><option value="Sensex">Sensex</option><option value="both">Nifty + Sensex</option></select>)}
+                {field('Index', <select className={box} value={g.idx} onChange={(e) => setG({ ...g, idx: e.target.value })}><option value="Nifty">Nifty</option><option value="Sensex">Sensex</option><option value="Banknifty">Banknifty</option><option value="Finnifty">Finnifty</option><option value="Midcpnifty">Midcpnifty</option><option value="Bankex">Bankex</option><option value="both">Nifty + Sensex</option></select>)}
                 {field('Entry from', gi('from', { type: 'time' }))}
                 {field('Entry to', gi('to', { type: 'time' }))}
                 {field('Every (min)', <select className={box} value={g.every} onChange={(e) => setG({ ...g, every: e.target.value })}>{[1, 2, 3, 5, 10, 15, 30].map((x) => <option key={x}>{x}</option>)}</select>)}
@@ -627,7 +627,7 @@ export default function TimeBasket({ f, legs, days, dtes, buildText, user, isSub
               </div>
               <div className="rounded-xl border border-slate-200 bg-white p-3">
                 <div className="mb-2 text-[12px] font-bold text-slate-700">Legs <span className="font-normal text-slate-500">(SL, Target, Re-entry, Trail... apply to every generated strategy)</span></div>
-                <LegsEditor legs={bl} onChange={setBl} qty={(Number(g.lots) || 1) * (g.idx === 'Sensex' ? 20 : 65)} />
+                <LegsEditor legs={bl} onChange={setBl} qty={(Number(g.lots) || 1) * ({ Sensex: 20, Banknifty: 30, Finnifty: 60, Midcpnifty: 120, Bankex: 30 }[g.idx] || 65)} />
               </div>
             </div>
             <div className="flex flex-wrap items-center gap-2 border-t border-slate-200 p-3">
@@ -688,7 +688,7 @@ export default function TimeBasket({ f, legs, days, dtes, buildText, user, isSub
               <label className="flex items-center gap-1 text-[12px] text-slate-600"><input type="checkbox" checked={editRows} onChange={(e) => setEditRows(e.target.checked)} />Edit rows</label>
               <span className="text-[12px] text-slate-600">{busy}</span>
               <span className="ml-auto flex flex-wrap items-center gap-1">
-                {['all', 'Nifty', 'Sensex'].map((k) => <button key={k} type="button" onClick={() => { setIdxF(k); setPage(0); }} className={'rounded-full border px-3 py-1 text-[11px] font-bold ' + (idxF === k ? 'border-indigo-600 bg-indigo-600 text-white' : 'border-slate-300 bg-white text-slate-600')}>{k === 'all' ? 'All' : k}</button>)}
+                {['all', 'Nifty', 'Sensex', ...[...new Set(rows.map((r) => r.asset))].filter((a) => a !== 'Nifty' && a !== 'Sensex')].map((k) => <button key={k} type="button" onClick={() => { setIdxF(k); setPage(0); }} className={'rounded-full border px-3 py-1 text-[11px] font-bold ' + (idxF === k ? 'border-indigo-600 bg-indigo-600 text-white' : 'border-slate-300 bg-white text-slate-600')}>{k === 'all' ? 'All' : k}</button>)}
                 <span className="mx-1 h-4 w-px bg-slate-300" />
                 {[['all', 'Any'], ['profit', 'Profit'], ['loss', 'Loss'], ['unrun', 'Not run']].map(([k, label]) => <button key={k} type="button" onClick={() => { setFlt(k); setPage(0); }} className={'rounded-full border px-3 py-1 text-[11px] font-bold ' + (flt === k ? 'border-emerald-600 bg-emerald-600 text-white' : 'border-slate-300 bg-white text-slate-600')}>{label}</button>)}
                 <input ref={searchRef} className={box + ' !w-44'} placeholder="Search name or #  ( / )" value={q} onChange={(e) => { setQ(e.target.value); setPage(0); }} />

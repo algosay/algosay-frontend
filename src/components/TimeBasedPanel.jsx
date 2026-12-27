@@ -8,8 +8,10 @@ import LegsEditor from './TimeLegs'; // TIMEBASKET_V7B
 import * as store from './tbStore';
 import { analyze, ReportBody } from './PortfolioView'; // TBREPORT_V1
 
-const STEP = { Nifty: 50, Sensex: 100 };
-const LOT = { Nifty: 65, Sensex: 20 }; // TIMEBASKET_V14 current lot sizes
+// TBMONTHLY_V1
+const STEP = { Nifty: 50, Sensex: 100, Banknifty: 100, Finnifty: 50, Midcpnifty: 25, Bankex: 100 };
+const isWeekly = (a) => a === 'Nifty' || a === 'Sensex';
+const LOT = { Nifty: 65, Sensex: 20, Banknifty: 30, Finnifty: 60, Midcpnifty: 120, Bankex: 30 }; // TIMEBASKET_V14 current lot sizes
 const pad = (n) => String(n).padStart(2, '0');
 const TIMES = Array.from({ length: 374 }, (_, i) => { const m = 556 + i; return pad(Math.floor(m / 60)) + ':' + pad(m % 60); });
 const ampm = (t) => { const [h, m] = t.split(':').map(Number); return (h % 12 || 12) + ':' + pad(m) + ' ' + (h >= 12 ? 'PM' : 'AM'); };
@@ -24,7 +26,7 @@ function buildText(f, legs) {
   if (!f.from || !f.to || f.from > f.to) return { why: 'Select a valid From and To date.' };
   const lot = f.lots + (f.lots > 1 ? ' Lots' : ' Lot');
   const out = [
-    'Asset & Timeframe: ' + f.asset + ' | Weekly expiry | Intraday | ' + lot + ' (' + legs.map((l) => l.ty + (l.side === 'Buy' ? ' Long' : ' Short')).join(' + ') + ') | All days (4 DTE to 0 DTE)',
+    'Asset & Timeframe: ' + f.asset + (isWeekly(f.asset) ? ' | Weekly expiry' : ' | Monthly expiry') + ' | Intraday | ' + lot + ' (' + legs.map((l) => l.ty + (l.side === 'Buy' ? ' Long' : ' Short')).join(' + ') + ') | All days' + (isWeekly(f.asset) ? ' (4 DTE to 0 DTE)' : ''),
     'Entry Rule: Exact Time Entry. Enter at ' + f.entry + ' (' + ampm(f.entry) + ') on every trading day, at current price, ATM from Spot.',
   ];
   for (let i = 0; i < legs.length; i += 1) {
@@ -269,9 +271,9 @@ export default function TimeBasedPanel({ user, isSubscribed, userCredits, onClos
   /* ---------- shared form pieces ---------- */
   const indexBlock = (
     <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
-      <F label="Index">{sel('asset', ['Nifty', 'Sensex'])}</F>
+      <F label="Index">{sel('asset', ['Nifty', 'Sensex', 'Banknifty', 'Finnifty', 'Midcpnifty', 'Bankex'])}</F>
       <F label="Lots (all legs)">{sel('lots', [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 15, 20, 25, 50], true)}</F>
-      <F label="Expiry / type"><div className={box + ' bg-slate-50'}>Weekly, Intraday, Sell / Buy</div></F>
+      <F label="Expiry / type"><div className={box + ' bg-slate-50'}>{isWeekly(f.asset) ? 'Weekly' : 'Monthly'}, Intraday, Sell / Buy</div></F>
     </div>);
   const periodBlock = (
     <div className="space-y-3">
@@ -416,7 +418,7 @@ export default function TimeBasedPanel({ user, isSubscribed, userCredits, onClos
               <div className="overflow-hidden rounded-xl border border-indigo-100 bg-white shadow-sm">
                 <div className="px-4 py-2 text-[12px] font-bold tracking-wider text-white" style={hdr}>YOUR STRATEGY</div>
                 <div className="space-y-2 p-4 text-[13px] text-slate-700">
-                  <div className="font-bold text-slate-900">{f.asset} | Weekly | {legs.every((l) => l.side === 'Buy') ? 'Buy' : legs.some((l) => l.side === 'Buy') ? 'Sell + Buy' : 'Sell'} | {lotTxt}</div>
+                  <div className="font-bold text-slate-900">{f.asset} | {isWeekly(f.asset) ? 'Weekly' : 'Monthly'} | {legs.every((l) => l.side === 'Buy') ? 'Buy' : legs.some((l) => l.side === 'Buy') ? 'Sell + Buy' : 'Sell'} | {lotTxt}</div>
                   <div>Enter <b>{f.entry}</b>, exit <b>{f.exit}</b></div>
                   <div className="text-[12px] text-slate-500">{f.from && f.to ? f.from + ' to ' + f.to : 'Select From and To date'}</div>
                   {sumLegs.map((s, i) => (
