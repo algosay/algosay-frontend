@@ -5,6 +5,30 @@ import DataAvailability from './DataAvailability'; // DATA_AVAIL_V4
 import { signOut } from 'firebase/auth';
 import { auth } from '../firebase'; // Update path based on your folder structure
 
+// [ADMIN_BTN_V2] visible only when the server accepts this login as admin
+const AdminButton = ({ user }) => {
+  const [show, setShow] = React.useState(false);
+  React.useEffect(() => {
+    let alive = true;
+    setShow(false);
+    (async () => {
+      try {
+        const token = await auth.currentUser.getIdToken();
+        const api = process.env.REACT_APP_API_URL || 'https://api.algosay.com';
+        const res = await fetch(api + '/admin/me', { headers: { Authorization: 'Bearer ' + token }, cache: 'no-store' });
+        if (alive && res.ok) setShow(true);
+      } catch (e) { /* no button */ }
+    })();
+    return () => { alive = false; };
+  }, [user?.uid]);
+  if (!show) return null;
+  return (
+    <a href="/admin" className="px-3 py-1 border border-emerald-400/50 text-emerald-300 hover:bg-emerald-500/10 text-xs font-semibold rounded-md">
+      Admin
+    </a>
+  );
+};
+
 const TopNavBar = ({
   user,
   isSubscribed,
@@ -71,6 +95,8 @@ const TopNavBar = ({
               {user?.email || user?.displayName}
             </button>
           </div>
+
+          <AdminButton user={user} />
 
           <span id="usage-slot" />{/* [USAGE_HEADER_V2] */}
 

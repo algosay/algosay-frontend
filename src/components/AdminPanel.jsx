@@ -9,7 +9,7 @@ const call = async (path) => {
   const token = await auth.currentUser.getIdToken();
   const res = await fetch(API + path, { headers: { Authorization: 'Bearer ' + token }, cache: 'no-store' });
   const body = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(res.status === 403 ? 'This account is not an admin.' : body.detail || `Error ${res.status}`);
+  if (!res.ok) throw new Error(body.detail || `Error ${res.status}`); // ADMIN_BTN_V2
   return body;
 };
 
