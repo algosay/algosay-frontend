@@ -68,7 +68,10 @@ export const buildSeries = (result, withTax) => {
   const ledger = parseList(result?.Trade_Ledger);
   const points = [{ value: 0, short: 'Start', full: 'Start' }];
 
-  equity.forEach((pt, i) => {
+  /* ALGO_FUT_UI_V1: skip extra zero seed row */
+  const seed = ledger.length > 0 && equity.length === ledger.length + 1 &&
+    toNumber(findKey(equity[0], ['Cumulative_PnL', 'cumulative_pnl', 'cumulativePnl', 'pnl', 'profit'])) === 0;
+  equity.slice(seed ? 1 : 0).forEach((pt, i) => {
     const pnl = toNumber(findKey(pt, ['Cumulative_PnL', 'cumulative_pnl', 'cumulativePnl', 'pnl', 'profit'])) ?? 0;
     const net =
       toNumber(findKey(pt, ['Cumulative_Net_PnL', 'cumulative_net_pnl', 'netPnl', 'net_pnl'])) ?? pnl * 0.94;

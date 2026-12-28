@@ -504,15 +504,15 @@ const AIParseSection = ({
                   const isOptions = (leg.segment || 'Options').toUpperCase() === 'OPTIONS';
                   const position = (leg.position || leg.action || 'BUY').toUpperCase();
                   const isBuy = position === 'BUY';
-                  const optType = leg.optionType || leg.option_type || 'CE';
+                  const optType = isOptions ? (leg.optionType || leg.option_type || 'CE') : ''; /* ALGO_FUT_UI_V1 */
 
                   // Entry-condition banner
                   const conditionVal = (leg.condition || leg.trigger_condition || '').toUpperCase();
                   let conditionDisplay = null;
                   if (conditionVal.includes('GREEN')) {
-                    conditionDisplay = `Previous candle = Green → ${position} ${optType} at open`;
+                    conditionDisplay = `Previous candle = Green → ${[position, optType].filter(Boolean).join(' ')} at open`;
                   } else if (conditionVal.includes('RED')) {
-                    conditionDisplay = `Previous candle = Red → ${position} ${optType} at open`;
+                    conditionDisplay = `Previous candle = Red → ${[position, optType].filter(Boolean).join(' ')} at open`;
                   } else if (conditionVal) {
                     conditionDisplay = conditionVal;
                   }
