@@ -27,6 +27,7 @@ import PrivacyPolicy from './components/PrivacyPolicy';
 import RefundPolicy from './components/RefundPolicy';
 import ContactUs from './components/ContactUs';
 import Careers from './components/Careers';
+import AdminPanel from './components/AdminPanel'; // ADMIN_V1
 
 // 🎨 THEME SWITCH
 // true  = light page background (matches the new Strategy Builder)
@@ -388,6 +389,7 @@ function App() {
             <Route path="/refund-policy" element={<RefundPolicy />} />
             <Route path="/contact-us" element={<ContactUs />} />
             <Route path="/careers" element={<Careers />} />
+            <Route path="/admin" element={<AdminPanel />} />
 
             {/* PRIVATE APP DASHBOARD */}
             <Route path="/" element={<ProtectedDashboard logic={logic} />} />
