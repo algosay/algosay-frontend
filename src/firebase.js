@@ -1,4 +1,5 @@
 // Import the functions you need from the SDKs you need
+import { openUsageHelp } from './usageHelp'; // [USAGE_HELP_V3]
 import { initializeApp } from "firebase/app";
 import { 
   getAuth, 
@@ -261,6 +262,9 @@ export const deleteStrategiesMany = async (uid, items) => {
 const usageBox = document.createElement('span');
 usageBox.style.cssText = 'display:none;white-space:nowrap;padding:4px 10px;border-radius:999px;'
   + 'border:1px solid rgba(255,255,255,.2);color:#cbd5e1;font:600 11px ui-monospace,monospace';
+let lastUsage = null;
+usageBox.style.cursor = 'pointer';
+usageBox.onclick = () => openUsageHelp(lastUsage);
 const placeUsage = () => {
   const slot = document.getElementById('usage-slot');
   if (slot && usageBox.parentNode !== slot) slot.appendChild(usageBox);
@@ -272,10 +276,18 @@ const showUsage = async () => {
     const token = await auth.currentUser.getIdToken();
     const r = await fetch(RUN_API + '/my_usage', { headers: { Authorization: 'Bearer ' + token }, cache: 'no-store' });
     const u = await r.json();
-    if (!r.ok || !u.limited) { usageBox.style.display = 'none'; return; }
+    if (!r.ok) { usageBox.style.display = 'none'; return; }
+    lastUsage = u;
+    if (!u.limited) {
+      usageBox.textContent = '\u26a1 Fast lane ?';
+      usageBox.title = 'What are Fast lane and AI?';
+      usageBox.style.display = 'inline-block';
+      placeUsage();
+      return;
+    }
     const small = window.innerWidth < 640;
     usageBox.textContent = (small ? '' : 'AI ') + u.ai + '/' + u.ai_max + ' \u00b7 ' + (small ? '' : 'Fast ') + u.fast + '/' + u.fast_max;
-    usageBox.title = 'Used today: AI strategies and Fast lane strategies';
+    usageBox.title = 'Click to see what Fast lane and AI mean';
     usageBox.style.display = 'inline-block';
     placeUsage();
   } catch (e) { /* the badge is optional */ }
