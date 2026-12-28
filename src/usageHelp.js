@@ -45,7 +45,7 @@ export const openUsageHelp = (usage) => {
   line('For strategies with conditions, such as candle colour or indicators. The AI reads them first, so they take longer.');
   head('Where to check a time-based strategy');
   line('1. Time Based button: fill in the settings and run. No prompt needed.');
-  line('2. Bulk Check: keep Fast lane on and paste a prompt like the examples below. Other wording may need the AI to read it first, or may go to the normal engine.');
+  line('2. Bulk Check: keep Fast lane on and paste your prompt (examples are in Bulk Check). Other wording may need the AI to read it first, or may go to the normal engine.');
   head('Cost');
   if (usage && usage.limited) {
     line('Your Unlimited plan, per day: ' + usage.ai_max + ' AI strategies and ' + usage.fast_max + ' Fast lane strategies.');
@@ -53,13 +53,5 @@ export const openUsageHelp = (usage) => {
   } else {
     line('With credits, each successful strategy uses 1 credit, in either lane. Failed runs are free.');
   }
-  EXAMPLES.forEach(([name, text]) => {
-    head('Example: ' + name);
-    const copy = add(card, 'button', btn, 'Copy');
-    copy.onclick = async () => {
-      try { await navigator.clipboard.writeText(text); copy.textContent = 'Copied'; }
-      catch (e) { copy.textContent = 'Select the text and copy'; }
-    };
-    add(card, 'pre', 'white-space:pre-wrap;background:#f1f5f9;border-radius:8px;padding:10px;margin:6px 0;font:12px/1.5 ui-monospace,monospace', text);
-  });
+  EXAMPLES.slice(0, 0); // ALGO_BTNHELP_V1: examples are shown in Bulk Check
 };
