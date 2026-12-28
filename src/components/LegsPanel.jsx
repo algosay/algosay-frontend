@@ -265,7 +265,7 @@ const LegCard = ({ leg, index, updateLeg, removeLeg }) => {
                       <select value={(() => { const _x = String(leg.expiryType || leg.expiry_type || '').toUpperCase(); return _x.includes('MONTH') ? 'Monthly' : _x.includes('NEXT') ? 'Next Week' : 'Current Week'; })()} onChange={(e) => updateLeg(leg.id, 'expiryType', e.target.value)} className={SELECT}>
                         {/* MONTHLYLABEL_V1 */ /BANK|FIN|MID/i.test(String(currentAsset)) ? (<><option value={/MONTH/i.test(String(leg.expiryType || leg.expiry_type || '')) ? 'Monthly' : 'Current Week'}>Monthly</option>{/NEXT/i.test(String(leg.expiryType || leg.expiry_type || '')) && !/MONTH/i.test(String(leg.expiryType || leg.expiry_type || '')) ? <option value="Next Week">Next expiry</option> : null}</>) : (<><option value="Current Week">Current Week</option>
                         <option value="Next Week">Next Week</option>
-                        <option value="Monthly">Monthly</option></>)}
+                        {/* WEEKLYONLY_V1 */ /MONTH/i.test(String(leg.expiryType || leg.expiry_type || '')) ? <option value="Monthly">Monthly (no data)</option> : null}</>)}
                       </select>
                     </Field>
                     <Field label="Option type" className="lg:col-span-2">
