@@ -1361,7 +1361,6 @@ function TweakCompare({ baseText, variantText, cfg, uid, isSubscribed, disabled,
         if (!uid) throw new Error('Please log in to use the normal engine.');
         const same = baseline.trim() === variantText.trim();
         if (!window.confirm('Fast lane cannot do ' + (need.length === 2 ? 'both' : 'one') + ' of these exactly (' + need.map((i) => sides[i].reason).join(' / ') + '). Run it in the normal engine? This uses ' + (isSubscribed ? 'no credit (subscribed)' : '1 credit') + '.')) { setMsg('Cancelled. Nothing was run in the normal engine.'); setCur({ b: sides[0], v: sides[1] }); setBusy(false); return; }
-        if (!isSubscribed) { const d = await deductUserCredit(uid); if (!d) throw new Error('Could not deduct the credit.'); }
         cancel.current = false;
         for (let k = 0; k < need.length; k++) {
           const i = need[k];
@@ -1369,6 +1368,8 @@ function TweakCompare({ baseText, variantText, cfg, uid, isSubscribed, disabled,
           if (same && k === 1) { sides[i] = { engine: 'normal', reason: sides[i].reason, metrics: sides[need[0]].metrics }; continue; }
           sides[i] = { engine: 'normal', reason: sides[i].reason, metrics: await twNormal(i === 0 ? baseline : variantText, cfg, cancel) };
         }
+        // [CREDIT_AFTER_SUCCESS_V1]
+        if (!isSubscribed) { const d = await deductUserCredit(uid); if (!d) throw new Error('Could not deduct the credit.'); }
       }
       setCur({ b: sides[0], v: sides[1] });
       setHist((h) => [{ t: new Date().toLocaleTimeString(), text: variantText, engine: sides[1].engine, m: sides[1].metrics }].concat(h).slice(0, 15));
@@ -2250,10 +2251,14 @@ export default function BulkStrategyRunner({ user, isSubscribed, userCredits }) 
     if (saveP) {
       try { folderId = await resolveFolder(); } catch (e) { flash('err', 'Could not prepare the folder: ' + ((e && e.message) || e)); return; }
     }
-    if (!isSubscribed) {
-      const done = await deductUserCredit(uid);
-      if (!done) { flash('err', 'Could not deduct the credit. Check your connection and try again.'); return; }
-    }
+    // [CREDIT_AFTER_SUCCESS_V1] one credit per run, only if at least one strategy succeeds
+    let chargeP = null;
+    let chargeFailed = false;
+    const chargeOnce = () => {
+      if (isSubscribed) return Promise.resolve();
+      if (!chargeP) chargeP = Promise.resolve(deductUserCredit(uid)).catch(() => false).then((d) => { if (!d) chargeFailed = true; });
+      return chargeP;
+    };
 
     const cfg = { uid, dateMode, fromDate, toDate, timeframe, slippage, weekdays, dtes };
     cfgRef.current = cfg; /* FASTRUNS_V1 */
@@ -2279,6 +2284,7 @@ export default function BulkStrategyRunner({ user, isSubscribed, userCredits }) 
       const fp = await fastPass(list, cfg, cancelRef, setRow, (n) => setProg((p) => ({ ...p, finished: p.finished + n })), saveP, (pc, ms) => setFastP(pc == null ? null : { pct: pc, msg: ms }));
       queue = fp.left.slice();
       okN += fp.done;
+      if (fp.done > 0) await chargeOnce();
       if (saveP) { /* FASTSAVE_V1: save fast-lane results exactly like the normal path */
         const fruns = fp.runs || {};
         for (const s of list) {
@@ -2316,6 +2322,7 @@ export default function BulkStrategyRunner({ user, isSubscribed, userCredits }) 
             } catch (e) { /* keeping the result for later saving is optional */ }
             if (onRes0) await onRes0(data);
           });
+          await chargeOnce();
           setRow(s.no, { status: 'done', res: r, err: '', noTrades: !(r && r.trades > 0) });
           okN += 1;
         } catch (e) {
@@ -2346,6 +2353,7 @@ export default function BulkStrategyRunner({ user, isSubscribed, userCredits }) 
     }
     try { if (wakeRef.current) { await wakeRef.current.release(); wakeRef.current = null; } } catch (e) { /* ignore */ }
     setRunning(false);
+    if (chargeFailed) crash = crash || 'Could not deduct the credit';
     if (failList.length || crash) setOpen(true); setFull(true);
     flash(failList.length || crash ? 'err' : (errN ? 'info' : 'ok'), (cancelRef.current ? 'Stopped. ' : 'Finished. ') + okN + ' done, ' + errN + ' failed.' + (crash ? ' Unexpected error: ' + crash + '.' : '') + (failList.length ? ' Failed: ' + failList.slice(0, 5).join(' | ') + (failList.length > 5 ? ' | +' + (failList.length - 5) + ' more (see Status column)' : '') : '') + (okN ? ' Use "Save to Portfolio" to keep the ones you want.' : ''));
   };

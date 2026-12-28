@@ -675,16 +675,7 @@ export const useAppLogic = () => {
 
     setLoading(true); setError(''); setResult(null);
 
-    if (!isSubscribed) {
-      const deductionSuccess = await deductUserCredit(user?.uid);
-      if (deductionSuccess) {
-        /* [REALTIME_CREDITS_V1] credits are updated live by onSnapshot */ 
-      } else {
-        setError('Failed to process credits. Please check your connection and try again.');
-        setLoading(false);
-        return;
-      }
-    }
+    // [CREDIT_AFTER_SUCCESS_V1] credit is taken only after a result arrives
 
     const conditionBasedLoop = isDynamic || String(entryTime).toLowerCase() === 'dynamic' || String(strategyType).toLowerCase() === 'dynamic';
 
@@ -866,6 +857,10 @@ export const useAppLogic = () => {
 
       // [strategy_sheet v1] texts used for this run go into the Excel Strategy sheet
       const runResult = data.results || data;
+      if (data.error || runResult.error) throw new Error(data.error || runResult.error);
+      if (!isSubscribed && !(await deductUserCredit(user?.uid))) {
+        throw new Error('Failed to process credits. Please check your connection and try again.');
+      }
       setResult({
         ...runResult,
         Strategy_Meta: { ...(runResult.Strategy_Meta || {}), strategy_text: aiPrompt || '', ai_explanation: aiExplanation || '' }
