@@ -2242,10 +2242,10 @@ export default function BulkStrategyRunner({ user, isSubscribed, userCredits }) 
         return;
       }
     }
-    const cost = isSubscribed ? 'no credit (subscribed)' : '1 credit';
+    const cost = isSubscribed ? 'no credit (subscribed)' : '1 credit per successful strategy';
     const ask = single
       ? 'Re-test strategy #' + list[0].no + (fastMode ? '? Fast lane runs it in seconds when it can do it exactly, otherwise the AI reads it again and runs it normally. This uses ' : '? The AI reads it again and runs it. This uses ') + cost + '.'
-      : 'Run ' + list.length + ' strategies? The AI reads each one first, same as Analyze on the normal screen. This uses ' + cost + ' for the whole run. Keep this tab open until it finishes (you can close this panel, the run continues).';
+      : 'Run ' + list.length + ' strategies? The AI reads each one first, same as Analyze on the normal screen. This uses ' + cost + '. Keep this tab open until it finishes (you can close this panel, the run continues).';
     if (!window.confirm(ask)) return;
     let folderId = '';
     if (saveP) {
@@ -2874,7 +2874,7 @@ export default function BulkStrategyRunner({ user, isSubscribed, userCredits }) 
                     <div><b>Days:</b> {weekdays.length ? weekdays.join(', ') : 'all weekdays'} | DTE {dtes.length ? dtes.join(', ') : 'all'}</div>
                     <div><b>Parallel:</b> {conc} at a time</div>
                     <div><b>Save:</b> {saveP ? folderLabel + (saveMode === 'profit' ? ' (only profitable)' : ' (all with trades)') : 'not saved'}</div>
-                    <div><b>Cost:</b> {isSubscribed ? 'no credit (subscribed)' : '1 credit for the whole run'}</div>
+                    <div><b>Cost:</b> {isSubscribed ? 'no credit (subscribed)' : '1 credit per successful strategy'}</div>
                   </div>
                 </div>
               </Section>
@@ -2917,7 +2917,7 @@ export default function BulkStrategyRunner({ user, isSubscribed, userCredits }) 
                     {running ? 'Running ' + prog.finished + '/' + prog.total + '...' : 'Run ' + scopeList.length + ' ' + (scopeList.length === 1 ? 'strategy' : 'strategies')}
                   </button>
                   {running ? <button type="button" onClick={() => { cancelRef.current = true; }} className={btnDanger + ' !py-2'}>Stop</button> : null}
-                  <span className="ml-auto text-[11px] text-slate-500">{isSubscribed ? 'Subscribed: no credit used.' : 'Uses 1 credit for the whole run.'}</span>
+                  <span className="ml-auto text-[11px] text-slate-500">{isSubscribed ? 'Subscribed: no credit used.' : 'Uses 1 credit per successful strategy.'}</span>
                 </div>
 
                 {running || prog.total ? (

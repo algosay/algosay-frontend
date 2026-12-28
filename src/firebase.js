@@ -29,15 +29,20 @@ const googleProvider = new GoogleAuthProvider();
 const RUN_API = process.env.REACT_APP_API_URL || 'https://api.algosay.com';
 const plainFetch = window.fetch.bind(window);
 window.fetch = async (url, opts) => {
-  if (typeof url === 'string' && auth.currentUser && /\/(run_strategy|bulk_fast_async|bulk\/tweak)/.test(url)
+  if (typeof url === 'string' && auth.currentUser && /\/(run_strategy|parse_strategy|bulk_fast_async|bulk\/tweak)/.test(url)
       && (url.startsWith(RUN_API) || /\/\/(localhost|127\.0\.0\.1)/.test(url))) {
     try {
       const token = await auth.currentUser.getIdToken();
       opts = { ...(opts || {}), headers: { ...((opts && opts.headers) || {}), Authorization: 'Bearer ' + token } };
     } catch (e) { /* run without the token */ }
   }
-  return plainFetch(url, opts);
+  const res = await plainFetch(url, opts);
+  if ([401, 402, 429].includes(res.status) && typeof url === 'string' && url.startsWith(RUN_API) && Date.now() - lastNotice > 15000) {
+    res.clone().json().then((j) => { if (j.detail) { lastNotice = Date.now(); window.alert(j.detail); } }).catch(() => {});
+  }
+  return res;
 };
+let lastNotice = 0;
 
 // Initialize Firestore Database
 export const db = getFirestore(app);
@@ -140,18 +145,8 @@ export const getUserCredits = async (uid) => {
 };
 
 // Deduct 1 Credit when Backtest Runs
-export const deductUserCredit = async (uid) => {
-  try {
-    const userRef = doc(db, "users", uid);
-    await updateDoc(userRef, {
-      credits: increment(-1)
-    });
-    return true;
-  } catch (error) {
-    console.error("Error deducting credit:", error);
-    return false;
-  }
-};
+// [CREDIT_SERVER_V1] the server takes the credit now; the browser writes nothing
+export const deductUserCredit = async () => true;
 
 // Save User Strategy to Firestore
 export const saveUserStrategy = async (uid, strategyName, strategyData) => {
