@@ -257,10 +257,14 @@ export const deleteStrategiesMany = async (uid, items) => {
 };
 
 // [USAGE_BADGE_V1] Unlimited users see how much of today's limit is used
-const usageBox = document.createElement('div');
-usageBox.style.cssText = 'position:fixed;left:12px;bottom:12px;z-index:9000;display:none;padding:6px 12px;border-radius:999px;'
-  + 'background:#0f172a;color:#fff;font:600 12px system-ui,sans-serif;box-shadow:0 2px 8px rgba(0,0,0,.3)';
-document.body.appendChild(usageBox);
+// [USAGE_HEADER_V2] small badge inside the top header
+const usageBox = document.createElement('span');
+usageBox.style.cssText = 'display:none;white-space:nowrap;padding:4px 10px;border-radius:999px;'
+  + 'border:1px solid rgba(255,255,255,.2);color:#cbd5e1;font:600 11px ui-monospace,monospace';
+const placeUsage = () => {
+  const slot = document.getElementById('usage-slot');
+  if (slot && usageBox.parentNode !== slot) slot.appendChild(usageBox);
+};
 const showUsage = async () => {
   try {
     if (!auth.currentUser) { usageBox.style.display = 'none'; return; }
@@ -269,10 +273,13 @@ const showUsage = async () => {
     const r = await fetch(RUN_API + '/my_usage', { headers: { Authorization: 'Bearer ' + token }, cache: 'no-store' });
     const u = await r.json();
     if (!r.ok || !u.limited) { usageBox.style.display = 'none'; return; }
-    usageBox.textContent = 'Today: AI ' + u.ai + '/' + u.ai_max + ' \u00b7 Fast ' + u.fast + '/' + u.fast_max
-      + ' (this hour ' + u.hour + '/' + u.hour_max + ')';
-    usageBox.style.display = 'block';
-  } catch (e) { /* the box is optional */ }
+    const small = window.innerWidth < 640;
+    usageBox.textContent = (small ? '' : 'AI ') + u.ai + '/' + u.ai_max + ' \u00b7 ' + (small ? '' : 'Fast ') + u.fast + '/' + u.fast_max;
+    usageBox.title = 'Used today: AI strategies and Fast lane strategies';
+    usageBox.style.display = 'inline-block';
+    placeUsage();
+  } catch (e) { /* the badge is optional */ }
 };
 auth.onAuthStateChanged(showUsage);
+setInterval(placeUsage, 1000);
 setInterval(showUsage, 20000);

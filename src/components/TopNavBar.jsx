@@ -72,6 +72,8 @@ const TopNavBar = ({
             </button>
           </div>
 
+          <span id="usage-slot" />{/* [USAGE_HEADER_V2] */}
+
           {/* Credits / Pro badge */}
           <button
             onClick={() => setShowPricingModal(true)}
