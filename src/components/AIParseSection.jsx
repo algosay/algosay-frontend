@@ -564,7 +564,7 @@ const AIParseSection = ({
                           <Cell label="Asset" value={isOptions ? leg.displayTicker : `${leg.displayTicker} ${String(leg.segment).toUpperCase() === 'SPOT' ? 'SPOT' : 'FUT'}`} />
                           {isOptions ? <Cell label="Type" value={optType} /> : null}
                           {isOptions ? <Cell label="Strike" value={strikeText} /> : null}
-                          {isOptions ? <Cell label="Expiry" value={/* NEXTWEEK_V4 */ String([leg.expiry_type, leg.expiryType, leg.expiry].find((v) => /next|month/i.test(String(v || ''))) || leg.expiryType || leg.expiry || 'CURRENT_WEEK').toUpperCase().replace(/ /g, '_')} /> : null}
+                          {isOptions ? <Cell label="Expiry" value={/* NEXTWEEK_V4 */ /BANK|FIN|MID/i.test(String(leg.displayTicker)) && !/next/i.test(String(leg.expiry_type || leg.expiryType || leg.expiry || '')) ? 'MONTHLY' : String([leg.expiry_type, leg.expiryType, leg.expiry].find((v) => /next|month/i.test(String(v || ''))) || leg.expiryType || leg.expiry || 'CURRENT_WEEK').toUpperCase().replace(/ /g, '_')} /> : null}
                           <Cell
                             label="Target"
                             value={hasTarget ? `${leg.displayTarget} ${leg.displayTargetUnit}` : '-'}

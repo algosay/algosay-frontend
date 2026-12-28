@@ -99,7 +99,7 @@ const LegCard = ({ leg, index, updateLeg, removeLeg }) => {
       tone: 'bg-sky-50 text-sky-700 ring-sky-200',
     },
     currentSegment === 'Options'
-      ? { t: leg.expiryType || leg.expiry_type || 'Current Week', tone: 'bg-slate-100 text-slate-600 ring-slate-200' }
+      ? { t: (/BANK|FIN|MID/i.test(String(currentAsset)) && !/NEXT/i.test(String(leg.expiryType || leg.expiry_type || '')) ? 'Monthly' : (leg.expiryType || leg.expiry_type || 'Current Week')), tone: 'bg-slate-100 text-slate-600 ring-slate-200' }
       : null,
     {
       t: `${isDynamicLeg ? 'dynamic entry' : (rawEntryTime || '--:--')} → ${leg.exitTime || leg.exit_time || '--:--'}`,
@@ -263,9 +263,9 @@ const LegCard = ({ leg, index, updateLeg, removeLeg }) => {
                   <div className="grid grid-cols-1 items-end gap-2 sm:grid-cols-2 lg:grid-cols-12">
                     <Field label="Expiry" className="lg:col-span-2">
                       <select value={(() => { const _x = String(leg.expiryType || leg.expiry_type || '').toUpperCase(); return _x.includes('MONTH') ? 'Monthly' : _x.includes('NEXT') ? 'Next Week' : 'Current Week'; })()} onChange={(e) => updateLeg(leg.id, 'expiryType', e.target.value)} className={SELECT}>
-                        <option value="Current Week">Current Week</option>
+                        {/* MONTHLYLABEL_V1 */ /BANK|FIN|MID/i.test(String(currentAsset)) ? (<><option value={/MONTH/i.test(String(leg.expiryType || leg.expiry_type || '')) ? 'Monthly' : 'Current Week'}>Monthly</option>{/NEXT/i.test(String(leg.expiryType || leg.expiry_type || '')) && !/MONTH/i.test(String(leg.expiryType || leg.expiry_type || '')) ? <option value="Next Week">Next expiry</option> : null}</>) : (<><option value="Current Week">Current Week</option>
                         <option value="Next Week">Next Week</option>
-                        <option value="Monthly">Monthly</option>
+                        <option value="Monthly">Monthly</option></>)}
                       </select>
                     </Field>
                     <Field label="Option type" className="lg:col-span-2">
