@@ -4,6 +4,7 @@ import { motion, MotionConfig, animate } from 'framer-motion';
 import { ResponsiveContainer, AreaChart, Area, BarChart, Bar, XAxis, YAxis, Tooltip, CartesianGrid, Legend } from 'recharts';
 import { onAuthStateChanged } from 'firebase/auth';
 import { auth } from '../firebase';
+import AdminInsights from './AdminInsights'; // ADMIN_V3
 
 const API = process.env.REACT_APP_API_URL || 'https://api.algosay.com';
 
@@ -218,7 +219,7 @@ function UserPage({ user, onBack }) {
   );
 }
 
-const TABS = [['overview', 'Overview'], ['users', 'Users'], ['payments', 'Recharges'], ['failures', 'Failures']];
+const TABS = [['overview', 'Overview'], ['insights', 'Insights'], ['users', 'Users'], ['payments', 'Recharges'], ['failures', 'Failures']];
 const RANGES = [[1, 'Today'], [7, '7 days'], [30, '30 days'], [90, '90 days'], [0, 'All']];
 
 export default function AdminPanel() {
@@ -325,6 +326,8 @@ export default function AdminPanel() {
           <div className="flex flex-wrap gap-1.5">
             {TABS.map(([k, label]) => <button key={k} onClick={() => setTab(k)} className={btn(tab === k)}>{label}</button>)}
           </div>
+
+          {tab === 'insights' && <AdminInsights call={call} gemini={gemini} fee={fee} onOpen={openUid} />}
 
           {tab === 'overview' && (
             <>
