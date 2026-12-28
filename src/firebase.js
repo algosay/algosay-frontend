@@ -25,6 +25,20 @@ const app = initializeApp(firebaseConfig);
 export const auth = getAuth(app);
 const googleProvider = new GoogleAuthProvider();
 
+// [RUNLOG_V1] send the login token with backtest calls
+const RUN_API = process.env.REACT_APP_API_URL || 'https://api.algosay.com';
+const plainFetch = window.fetch.bind(window);
+window.fetch = async (url, opts) => {
+  if (typeof url === 'string' && auth.currentUser && /\/(run_strategy|bulk_fast_async|bulk\/tweak)/.test(url)
+      && (url.startsWith(RUN_API) || /\/\/(localhost|127\.0\.0\.1)/.test(url))) {
+    try {
+      const token = await auth.currentUser.getIdToken();
+      opts = { ...(opts || {}), headers: { ...((opts && opts.headers) || {}), Authorization: 'Bearer ' + token } };
+    } catch (e) { /* run without the token */ }
+  }
+  return plainFetch(url, opts);
+};
+
 // Initialize Firestore Database
 export const db = getFirestore(app);
 
