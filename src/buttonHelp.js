@@ -1,4 +1,4 @@
-// ALGO_BTNHELP_V1: small help box on hover (mouse) or long press (phone)
+// small help for main buttons
 const TIPS = [
   [/^fast lane/, 'How Fast lane works and what it costs'],
   [/^time based/, 'Fixed entry and exit time. No prompt needed'],
@@ -27,57 +27,72 @@ const TIPS = [
   [/^data availability/, 'See which dates have data']
 ];
 
-let box = null, timer = null, held = false;
-const clean = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
-const find = (el) => (el && el.closest ? el.closest('button') : null);
-const hide = () => { if (box) { box.remove(); box = null; } };
+// ALGO_BTNDOT_V1: small dot on the button, help shows only on the dot
+const style = document.createElement('style');
+style.textContent = "button[data-help]::after{content:'';position:absolute;top:2px;right:2px;" +
+  "width:6px;height:6px;border-radius:50%;background:#6366f1;box-shadow:0 0 0 1px #fff}";
+document.head.appendChild(style);
 
-function show(btn) {
-  hide();
-  if (btn.title) return false;
-  const label = clean(btn.textContent);
-  const hit = TIPS.find(([re]) => re.test(label));
-  if (!hit) return false;
-  box = document.createElement('div');
-  box.setAttribute('role', 'tooltip');
-  box.textContent = hit[1];
-  box.style.cssText = 'position:fixed;z-index:30000;pointer-events:none;background:#0f172a;color:#fff;' +
-    'font:500 12px/1.4 system-ui,sans-serif;padding:6px 10px;border-radius:6px;max-width:220px';
-  document.body.appendChild(box);
-  const r = btn.getBoundingClientRect();
-  const w = box.offsetWidth, h = box.offsetHeight;
-  box.style.left = Math.max(8, Math.min(window.innerWidth - w - 8, r.left + r.width / 2 - w / 2)) + 'px';
-  box.style.top = (r.bottom + h + 8 < window.innerHeight ? r.bottom + 6 : r.top - h - 6) + 'px';
-  return true;
+const clean = (t) => String(t || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+
+function mark() {
+  document.querySelectorAll('button').forEach((b) => {
+    const label = clean(b.textContent);
+    const hit = !b.title && TIPS.find(([re]) => re.test(label));
+    if (!hit) { if (b.dataset.help) delete b.dataset.help; return; }
+    if (b.dataset.help !== hit[1]) b.dataset.help = hit[1];
+    if (window.getComputedStyle(b).position === 'static') b.style.position = 'relative';
+  });
 }
 
-document.addEventListener('pointerover', (e) => {
-  if (e.pointerType === 'touch') return;
-  const b = find(e.target);
-  if (b) show(b);
-});
-document.addEventListener('pointerout', (e) => {
-  if (e.pointerType === 'touch') return;
-  const b = find(e.target);
-  if (b && !b.contains(e.relatedTarget)) hide();
-});
-document.addEventListener('touchstart', (e) => {
-  hide();
-  held = false;
-  clearTimeout(timer);
-  const b = find(e.target);
-  if (b) timer = setTimeout(() => { held = show(b); }, 500);
-}, { passive: true });
-document.addEventListener('touchmove', () => { clearTimeout(timer); hide(); }, { passive: true });
-const release = () => {
-  clearTimeout(timer);
-  if (held) setTimeout(() => { held = false; hide(); }, 1500);
+let queued = false;
+new MutationObserver(() => {
+  if (queued) return;
+  queued = true;
+  setTimeout(() => { queued = false; mark(); }, 300);
+}).observe(document.body, { childList: true, subtree: true, characterData: true });
+mark();
+
+let box = null, owner = null, touch = false;
+const hide = () => { if (box) box.remove(); box = null; owner = null; };
+
+const onDot = (e) => {
+  const b = e.target && e.target.closest ? e.target.closest('button[data-help]') : null;
+  if (!b) return null;
+  const r = b.getBoundingClientRect();
+  const size = touch ? 18 : 12;
+  return e.clientX >= r.right - size && e.clientY <= r.top + size ? b : null;
 };
-document.addEventListener('touchend', release);
-document.addEventListener('touchcancel', release);
-document.addEventListener('contextmenu', (e) => { if (held) e.preventDefault(); });
-document.addEventListener('click', (e) => {
-  if (held) { e.preventDefault(); e.stopPropagation(); held = false; return; }
+
+function show(b) {
+  if (owner === b) return;
   hide();
+  owner = b;
+  box = document.createElement('div');
+  box.textContent = b.dataset.help;
+  box.style.cssText = 'position:fixed;z-index:30000;pointer-events:none;background:#fff;color:#334155;' +
+    'border:1px solid #cbd5e1;border-radius:6px;padding:3px 8px;font:500 11px/1.4 system-ui,sans-serif;' +
+    'max-width:200px;box-shadow:0 2px 8px rgba(15,23,42,.12)';
+  document.body.appendChild(box);
+  const r = b.getBoundingClientRect();
+  const w = box.offsetWidth, h = box.offsetHeight;
+  box.style.left = Math.max(8, Math.min(window.innerWidth - w - 8, r.right - w / 2)) + 'px';
+  box.style.top = (r.top - h - 4 > 8 ? r.top - h - 4 : r.bottom + 4) + 'px';
+}
+
+document.addEventListener('pointerdown', (e) => { touch = e.pointerType === 'touch'; }, true);
+document.addEventListener('pointermove', (e) => {
+  if (e.pointerType === 'touch') return;
+  touch = false;
+  const b = onDot(e);
+  if (b) show(b); else hide();
+});
+document.addEventListener('click', (e) => {
+  const b = touch ? onDot(e) : null;
+  if (!b) { hide(); return; }
+  e.preventDefault();
+  e.stopPropagation();
+  show(b);
+  setTimeout(hide, 2000);
 }, true);
 window.addEventListener('scroll', hide, true);
