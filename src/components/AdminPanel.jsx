@@ -1,5 +1,7 @@
-// [ADMIN_V1] admin panel (read only). The server decides who is allowed.
+// [ADMIN_UI_V2] admin panel (read only). The server decides who is allowed.
 import React, { useCallback, useEffect, useState } from 'react';
+import { motion, MotionConfig, animate } from 'framer-motion';
+import { ResponsiveContainer, AreaChart, Area, BarChart, Bar, XAxis, YAxis, Tooltip, CartesianGrid, Legend } from 'recharts';
 import { onAuthStateChanged } from 'firebase/auth';
 import { auth } from '../firebase';
 
@@ -34,16 +36,115 @@ const downloadCsv = (name, head, rows) => {
   URL.revokeObjectURL(a.href);
 };
 
-const Card = ({ label, value, sub, tone }) => (
-  <div className="bg-white border border-[#DDE2E9] rounded-lg p-3">
+const BOX = 'bg-white border border-[#E3E8F0] rounded-2xl shadow-[0_2px_10px_rgba(11,21,48,0.05)]';
+
+const CountUp = ({ value, format }) => {
+  const [n, setN] = useState(0);
+  const from = React.useRef(0);
+  useEffect(() => {
+    const c = animate(from.current, Number(value) || 0, {
+      duration: 0.9, ease: 'easeOut', onUpdate: (v) => { from.current = v; setN(v); },
+    });
+    return () => c.stop();
+  }, [value]);
+  return <>{format ? format(n) : Math.round(n).toLocaleString('en-IN')}</>;
+};
+
+const Delta = ({ now, before, lowerIsBetter }) => {
+  const d = Math.round(now - before);
+  if (!d) return <span className="text-[11px] text-[#5B667A]">Today: same as yesterday</span>;
+  const good = lowerIsBetter ? d < 0 : d > 0;
+  return (
+    <span className={`text-[11px] font-semibold ${good ? 'text-[#188458]' : 'text-[#B42F2F]'}`}>
+      Today {d > 0 ? '\u25b2' : '\u25bc'} {Math.abs(d).toLocaleString('en-IN')} vs yesterday
+    </span>
+  );
+};
+
+const Card = ({ label, value, format, sub, tone, accent = '#2563EB', i = 0 }) => (
+  <motion.div className={BOX + ' p-4 relative overflow-hidden'}
+    initial={{ opacity: 0, y: 14 }} animate={{ opacity: 1, y: 0 }} whileHover={{ y: -3 }} transition={{ delay: i * 0.05 }}>
+    <div className="absolute left-0 top-0 h-full w-1" style={{ background: accent }} />
     <div className="text-[10.5px] uppercase tracking-wider font-semibold text-[#5B667A]">{label}</div>
-    <div className={`text-[20px] font-bold mt-0.5 ${tone || 'text-[#121A2B]'}`}>{value}</div>
+    <div className={`text-[24px] font-bold mt-0.5 ${tone || 'text-[#0B1530]'}`}>
+      {typeof value === 'number' ? <CountUp value={value} format={format} /> : value}
+    </div>
     {sub && <div className="text-[11px] text-[#5B667A]">{sub}</div>}
-  </div>
+  </motion.div>
 );
 
+const Chart = ({ title, children }) => (
+  <motion.div className={BOX + ' p-4 min-w-0'} initial={{ opacity: 0, y: 14 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.2 }}>
+    <div className="text-[13px] font-bold text-[#0B1530] mb-2">{title}</div>
+    <div style={{ width: '100%', height: 230 }}><ResponsiveContainer>{children}</ResponsiveContainer></div>
+  </motion.div>
+);
+
+// one row per calendar day (IST), oldest first, empty days as zero
+const series = (daily, span, costs, min = 7) => {
+  const by = Object.fromEntries(daily.map((d) => [d.day, d]));
+  const n = Math.min(Math.max(span, min), 180);
+  return Array.from({ length: n }, (_, k) => {
+    const day = new Date(Date.now() + 19800000 - (n - 1 - k) * 86400000).toISOString().slice(0, 10);
+    const d = by[day] || { revenue: 0, ok: 0, fail: 0 };
+    const profit = d.revenue * (1 - costs.fee / 100) - d.ok * costs.gemini - costs.server / 30;
+    return { label: day.slice(8) + '/' + day.slice(5, 7), Recharge: d.revenue, Profit: Math.round(profit), Ok: d.ok, Failed: d.fail };
+  });
+};
+
+function LiveFeed({ onOpen }) {
+  const [rows, setRows] = useState(null);
+  const [error, setError] = useState('');
+  useEffect(() => {
+    let alive = true;
+    const tick = async () => {
+      if (document.hidden) return;
+      try {
+        const d = await call('/admin/live');
+        if (alive) { setRows(d.runs); setError(''); }
+      } catch (e) { if (alive) setError(e.message); }
+    };
+    tick();
+    const id = setInterval(tick, 15000);
+    return () => { alive = false; clearInterval(id); };
+  }, []);
+  return (
+    <div className={BOX + ' p-4'}>
+      <div className="flex items-center gap-2 mb-2">
+        <motion.span className="h-2 w-2 rounded-full bg-[#22C55E]" animate={{ opacity: [1, 0.25, 1] }} transition={{ repeat: Infinity, duration: 1.4 }} />
+        <span className="text-[13px] font-bold text-[#0B1530]">Live runs</span>
+        <span className="text-[11px] text-[#5B667A]">updates every 15 sec</span>
+      </div>
+      {error && <div className="text-[12px] text-[#B42F2F]">{error}</div>}
+      {!rows && !error && <div className="text-[12px] text-[#5B667A]">Loading...</div>}
+      {rows && !rows.length && <div className="text-[12px] text-[#5B667A]">No runs yet</div>}
+      <div className="max-h-[320px] overflow-y-auto">
+        {(rows || []).map((r) => {
+          const open = r.status === 'started';
+          const running = open && Date.now() / 1000 - r.at < 600;
+          const [text, color] = running ? ['running', 'bg-blue-50 text-blue-700']
+            : open ? ['no result', 'bg-slate-100 text-slate-600']
+              : r.fail ? [`${r.ok} ok / ${r.fail} fail`, 'bg-[#FDECEC] text-[#B42F2F]']
+                : [`${r.ok} ok`, 'bg-emerald-50 text-[#188458]'];
+          return (
+            <motion.div layout key={r.id} initial={{ opacity: 0, x: -18 }} animate={{ opacity: 1, x: 0 }}
+              onClick={() => onOpen(r)} className="flex items-center gap-3 border-t border-[#EDF0F4] py-2 cursor-pointer hover:bg-indigo-50">
+              <span className="text-[11px] text-[#5B667A] whitespace-nowrap">{when(r.at)}</span>
+              <span className="flex-1 min-w-0">
+                <span className="block text-[12px] font-semibold truncate">{r.email || r.uid || '-'}</span>
+                <span className="block text-[11px] text-[#5B667A] truncate">{r.reasons[0] || r.strategy}</span>
+              </span>
+              <span className={`text-[11px] font-semibold px-2 py-0.5 rounded-full whitespace-nowrap ${color}`}>{text}</span>
+            </motion.div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
 const Table = ({ head, rows, onRow, empty = 'No data' }) => (
-  <div className="bg-white border border-[#DDE2E9] rounded-lg overflow-x-auto">
+  <div className={BOX + ' overflow-x-auto'}>
     <table className="w-full text-[12px]">
       <thead>
         <tr className="bg-[#F2F4F7] text-left text-[#5B667A]">
@@ -124,6 +225,7 @@ export default function AdminPanel() {
   const [me, setMe] = useState(undefined);
   const [days, setDays] = useState(30);
   const [data, setData] = useState(null);
+  const [pair, setPair] = useState(null); // last two days, for today vs yesterday
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [tab, setTab] = useState('overview');
@@ -140,6 +242,7 @@ export default function AdminPanel() {
     setError('');
     try {
       setData(await call(`/admin/data?days=${days}&refresh=${refresh ? 1 : 0}`));
+      call(`/admin/data?days=2&refresh=${refresh ? 1 : 0}`).then(setPair).catch(() => setPair(null));
     } catch (e) {
       setData(null);
       setError(e.message);
@@ -177,6 +280,9 @@ export default function AdminPanel() {
   const users = data.users
     .filter((u) => !q || [u.email, u.name, u.mobile].some((v) => String(v || '').toLowerCase().includes(q)))
     .sort((a, b) => (b.last_run || b.last_login || 0) - (a.last_run || a.last_login || 0));
+  const chart = series(data.daily, data.span_days, { fee, gemini, server });
+  const two = pair ? series(pair.daily, 2, { fee, gemini, server }, 2) : null;
+  const delta = (key, low) => (two ? <Delta now={two[1][key]} before={two[0][key]} lowerIsBetter={low} /> : null);
   const openUid = (row) => { const u = data.users.find((x) => x.uid === row.uid); if (u) setPicked(u); };
 
   const exportUsers = () => downloadCsv('algosay_users.csv',
@@ -185,7 +291,7 @@ export default function AdminPanel() {
   const exportPayments = () => downloadCsv('algosay_recharges.csv', ['Time', 'Email', 'Amount', 'Plan', 'Payment id', 'Order id'],
     data.payments.map((p) => [when(p.at), p.email, p.amount, p.plan_id, p.payment_id, p.order_id]));
 
-  const btn = (on) => `px-3 py-1 text-[12px] font-semibold rounded-md border cursor-pointer ${on ? 'bg-[#0B1530] text-white border-[#0B1530]' : 'bg-white text-[#121A2B] border-[#C3CAD6]'}`;
+  const btn = (on) => `px-3.5 py-1.5 text-[12px] font-semibold rounded-full border cursor-pointer transition-all active:scale-95 ${on ? 'bg-[#0B1530] text-white border-[#0B1530] shadow-md' : 'bg-white text-[#121A2B] border-[#DDE2E9] hover:border-[#2563EB] hover:text-[#2563EB]'}`;
   const input = (label, value, onChange) => (
     <label className="text-[11px] text-[#5B667A] flex items-center gap-1.5">
       {label}
@@ -194,15 +300,24 @@ export default function AdminPanel() {
   );
 
   return (
-    <div className="max-w-6xl mx-auto p-3 md:p-5 space-y-3">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="text-[20px] font-bold">AlgoSay Admin</div>
+    <MotionConfig reducedMotion="user">
+    <div className="min-h-screen bg-[#F7F9FC]">
+    <div className="bg-white border-b border-[#E3E8F0] sticky top-0 z-20">
+      <div className="max-w-6xl mx-auto px-3 md:px-5 py-3 flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-3">
+          <img src="/image/logo.png" alt="AlgoSay" className="w-9 h-9 rounded-[10px] object-cover" />
+          <div className="text-[20px] font-bold text-[#0B1530]">Algo<span style={{ color: '#1F9D6B' }}>Say</span> <span className="font-semibold text-[#5B667A]">Admin</span></div>
+        </div>
         <div className="flex flex-wrap items-center gap-1.5">
           {RANGES.map(([n, label]) => <button key={n} onClick={() => setDays(n)} className={btn(days === n)}>{label}</button>)}
           <button onClick={() => load(true)} className={btn(false)}>{busy ? 'Loading...' : 'Refresh'}</button>
           <a href="/" className={btn(false)}>Exit</a>
         </div>
       </div>
+      <motion.div className="h-[3px] origin-left" style={{ background: 'linear-gradient(90deg,#2563EB,#38BDF8,#22C55E)' }}
+        initial={{ scaleX: 0 }} animate={{ scaleX: 1 }} transition={{ duration: 0.8 }} />
+    </div>
+    <div className="max-w-6xl mx-auto p-3 md:p-5 space-y-3">
       {error && <div className="text-[#B42F2F] text-[13px] font-semibold">{error}</div>}
 
       {picked ? <UserPage user={picked} onBack={() => setPicked(null)} /> : (
@@ -213,16 +328,39 @@ export default function AdminPanel() {
 
           {tab === 'overview' && (
             <>
-              <div className="grid grid-cols-2 md:grid-cols-4 gap-2">
-                <Card label="Recharge" value={rs(t.revenue)} sub={`${t.payments} payments`} />
-                <Card label="Profit (estimate)" value={rs(profit)} tone={profit < 0 ? 'text-[#B42F2F]' : 'text-[#188458]'} sub={`fee ${rs(feeCost)} · Gemini ${rs(geminiCost)} · server ${rs(serverCost)}`} />
-                <Card label="Users" value={t.users} sub={`${t.new_users} new · ${t.paid_users} paid`} />
-                <Card label="Active users" value={t.active_users} sub={`${t.unlimited_users} on Unlimited`} />
-                <Card label="Strategies ok" value={t.ok} sub={`${t.runs} runs`} />
-                <Card label="Strategies failed" value={t.fail} tone={t.fail ? 'text-[#B42F2F]' : ''} />
-                <Card label="Runs with no result" value={t.unfinished} sub="running or page closed" />
-                <Card label="Unused credits" value={t.credits_pending} sub="all users, now" />
+              <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+                <Card i={0} label="Recharge" value={t.revenue} format={rs} accent="#1F9D6B" sub={<>{t.payments} payments<br />{delta('Recharge')}</>} />
+                <Card i={1} label="Profit (estimate)" value={profit} format={rs} accent="#22C55E" tone={profit < 0 ? 'text-[#B42F2F]' : 'text-[#188458]'} sub={<>fee {rs(feeCost)} · Gemini {rs(geminiCost)} · server {rs(serverCost)}<br />{delta('Profit')}</>} />
+                <Card i={2} label="Users" value={t.users} sub={`${t.new_users} new · ${t.paid_users} paid`} />
+                <Card i={3} label="Active users" value={t.active_users} accent="#38BDF8" sub={`${t.unlimited_users} on Unlimited`} />
+                <Card i={4} label="Strategies ok" value={t.ok} accent="#1F9D6B" sub={<>{t.runs} runs<br />{delta('Ok')}</>} />
+                <Card i={5} label="Strategies failed" value={t.fail} accent="#E57373" tone={t.fail ? 'text-[#B42F2F]' : ''} sub={delta('Failed', true)} />
+                <Card i={6} label="Runs with no result" value={t.unfinished} accent="#94A3B8" sub="running or page closed" />
+                <Card i={7} label="Unused credits" value={t.credits_pending} accent="#F59E0B" sub="all users, now" />
               </div>
+              <div className="grid md:grid-cols-2 gap-3">
+                <Chart title="Recharge and profit">
+                  <AreaChart data={chart} margin={{ left: -10, right: 8 }}>
+                    <CartesianGrid stroke="#EDF0F4" vertical={false} />
+                    <XAxis dataKey="label" tick={{ fontSize: 11 }} tickLine={false} minTickGap={16} />
+                    <YAxis tick={{ fontSize: 11 }} tickLine={false} axisLine={false} />
+                    <Tooltip formatter={(v) => rs(v)} /><Legend wrapperStyle={{ fontSize: 12 }} />
+                    <Area type="monotone" dataKey="Recharge" stroke="#2563EB" fill="#2563EB" fillOpacity={0.12} strokeWidth={2} />
+                    <Area type="monotone" dataKey="Profit" stroke="#1F9D6B" fill="#1F9D6B" fillOpacity={0.12} strokeWidth={2} />
+                  </AreaChart>
+                </Chart>
+                <Chart title="Strategies: ok and failed">
+                  <BarChart data={chart} margin={{ left: -20, right: 8 }}>
+                    <CartesianGrid stroke="#EDF0F4" vertical={false} />
+                    <XAxis dataKey="label" tick={{ fontSize: 11 }} tickLine={false} minTickGap={16} />
+                    <YAxis tick={{ fontSize: 11 }} tickLine={false} axisLine={false} allowDecimals={false} />
+                    <Tooltip cursor={{ fill: '#F2F4F7' }} /><Legend wrapperStyle={{ fontSize: 12 }} />
+                    <Bar dataKey="Ok" stackId="a" fill="#1F9D6B" />
+                    <Bar dataKey="Failed" stackId="a" fill="#E57373" radius={[4, 4, 0, 0]} />
+                  </BarChart>
+                </Chart>
+              </div>
+              <LiveFeed onOpen={openUid} />
               <div className="flex flex-wrap gap-4 bg-white border border-[#DDE2E9] rounded-lg p-3">
                 {input('Server + Firestore per month \u20b9', server, keep('adm_server', setServer))}
                 {input('Gemini per strategy \u20b9', gemini, keep('adm_gemini', setGemini))}
@@ -270,5 +408,7 @@ export default function AdminPanel() {
         </>
       )}
     </div>
+    </div>
+    </MotionConfig>
   );
 }
