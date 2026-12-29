@@ -810,7 +810,7 @@ async function fastPass(list, cfg, cancelRef, setRow, onFinished, wantRuns, onJo
         if (x.run && x.run.summary && x.run.payload) runs[s.no] = { cur: { summary: x.run.summary, payload: x.run.payload }, name: x.run.name || ('fast #' + s.no) };
         setRow(s.no, { status: 'done', pct: 100, msg: '', err: '', res: x.res, noTrades: !(x.res.trades > 0), fast: true, used: describeCfg(cfg) + ' | fast lane' });
       } else {
-        setRow(s.no, { status: 'queued', pct: 0, msg: '' });
+        setRow(s.no, { status: 'queued', pct: 0, msg: '', fastWhy: (x && x.reason) || '' });
         left.push(s);
       }
     });
@@ -1782,6 +1782,50 @@ function FullMatrix({ res, before, stale }) {
   );
 }
 
+/* ENGINE_FILTER_V1: which engine ran a row, and a small .xlsx writer (no extra package) */
+const engineOf = (r) => (r && (r.status === 'done' || r.status === 'error') ? (r.fast ? 'fast' : 'normal') : '');
+const XL_CRC = Array.from({ length: 256 }, (_, n) => { let c = n; for (let k = 0; k < 8; k += 1) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; return c >>> 0; });
+const xlCrc = (b) => { let c = 0xffffffff; for (let i = 0; i < b.length; i += 1) c = XL_CRC[(c ^ b[i]) & 255] ^ (c >>> 8); return (c ^ 0xffffffff) >>> 0; };
+const xlHead = (spec) => { const out = []; spec.forEach(([size, v]) => { for (let i = 0; i < size; i += 1) out.push((v >>> (8 * i)) & 255); }); return new Uint8Array(out); };
+function xlZip(files) {
+  const enc = new TextEncoder();
+  const parts = []; const central = []; let off = 0; let cdSize = 0;
+  files.forEach(([name, text]) => {
+    const n = enc.encode(name); const d = enc.encode(text);
+    const com = [[2, 20], [2, 0], [2, 0], [2, 0], [2, 33], [4, xlCrc(d)], [4, d.length], [4, d.length], [2, n.length], [2, 0]];
+    const lh = xlHead([[4, 0x04034b50], ...com]);
+    const ch = xlHead([[4, 0x02014b50], [2, 20], ...com, [2, 0], [2, 0], [2, 0], [4, 0], [4, off]]);
+    parts.push(lh, n, d); central.push(ch, n);
+    off += lh.length + n.length + d.length; cdSize += ch.length + n.length;
+  });
+  const end = xlHead([[4, 0x06054b50], [2, 0], [2, 0], [2, files.length], [2, files.length], [4, cdSize], [4, off], [2, 0]]);
+  return [...parts, ...central, end];
+}
+const xlEsc = (v) => String(v).replace(/[\x00-\x08\x0B\x0C\x0E-\x1F]/g, '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+const xlCol = (i) => (i < 26 ? '' : String.fromCharCode(64 + Math.floor(i / 26))) + String.fromCharCode(65 + (i % 26));
+function xlsxParts(sheetName, head, data, widths) {
+  const cell = (v, c, r, style) => {
+    if (v === null || v === undefined || v === '') return '';
+    const at = ' r="' + xlCol(c) + r + '"' + (style ? ' s="1"' : '');
+    if (typeof v === 'number' && Number.isFinite(v)) return '<c' + at + '><v>' + v + '</v></c>';
+    return '<c' + at + ' t="inlineStr"><is><t xml:space="preserve">' + xlEsc(String(v).slice(0, 32000)) + '</t></is></c>';
+  };
+  const rowsXml = [head, ...data].map((row, i) => '<row r="' + (i + 1) + '">' + row.map((v, c) => cell(v, c, i + 1, i === 0)).join('') + '</row>').join('');
+  const top = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>';
+  const ns = 'xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"';
+  const rel = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
+  const pkg = 'http://schemas.openxmlformats.org/package/2006/relationships';
+  const type = 'application/vnd.openxmlformats-officedocument.spreadsheetml.';
+  return xlZip([
+    ['[Content_Types].xml', top + '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="' + type + 'sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="' + type + 'worksheet+xml"/><Override PartName="/xl/styles.xml" ContentType="' + type + 'styles+xml"/></Types>'],
+    ['_rels/.rels', top + '<Relationships xmlns="' + pkg + '"><Relationship Id="rId1" Type="' + rel + '/officeDocument" Target="xl/workbook.xml"/></Relationships>'],
+    ['xl/workbook.xml', top + '<workbook ' + ns + ' xmlns:r="' + rel + '"><sheets><sheet name="' + xlEsc(sheetName) + '" sheetId="1" r:id="rId1"/></sheets></workbook>'],
+    ['xl/_rels/workbook.xml.rels', top + '<Relationships xmlns="' + pkg + '"><Relationship Id="rId1" Type="' + rel + '/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="' + rel + '/styles" Target="styles.xml"/></Relationships>'],
+    ['xl/styles.xml', top + '<styleSheet ' + ns + '><fonts count="2"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><name val="Calibri"/></font></fonts><fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills><borders count="1"><border/></borders><cellStyleXfs count="1"><xf/></cellStyleXfs><cellXfs count="2"><xf xfId="0"/><xf xfId="0" fontId="1" applyFont="1"/></cellXfs></styleSheet>'],
+    ['xl/worksheets/sheet1.xml', top + '<worksheet ' + ns + '><sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews><cols>' + widths.map((w, i) => '<col min="' + (i + 1) + '" max="' + (i + 1) + '" width="' + w + '" customWidth="1"/>').join('') + '</cols><sheetData>' + rowsXml + '</sheetData></worksheet>'],
+  ]);
+}
+
 export default function BulkStrategyRunner({ user, isSubscribed, userCredits }) {
   const init = useRef(loadSettings()).current;
   const uid = user && user.uid;
@@ -1813,6 +1857,7 @@ export default function BulkStrategyRunner({ user, isSubscribed, userCredits }) 
   const [scope, setScope] = useState('all');
   const [indexF, setIndexF] = useState('all');
   const [resultF, setResultF] = useState('all');
+  const [engineF, setEngineF] = useState('all'); // ENGINE_FILTER_V1
   const [scopeIndex, setScopeIndex] = useState('');
   const [startNo, setStartNo] = useState(1);
   const [count, setCount] = useState(10);
@@ -1887,7 +1932,7 @@ export default function BulkStrategyRunner({ user, isSubscribed, userCredits }) 
     });
     setText(list.map((s) => s.raw).join('\n\n'));
     setParsed(list);
-    setRows({}); setSel(new Set()); setPage(0); setStatusF('all'); setIndexF('all'); setSearch(''); setScope('all'); setDetailNo(null);
+    setRows({}); setSel(new Set()); setPage(0); setStatusF('all'); setIndexF('all'); setEngineF('all'); setSearch(''); setScope('all'); setDetailNo(null);
     const froms = list.map((s) => s.pFrom).filter(Boolean).sort();
     const tos = list.map((s) => s.pTo).filter(Boolean).sort();
     if (froms.length) setFromDate(froms[0]);
@@ -2087,6 +2132,7 @@ export default function BulkStrategyRunner({ user, isSubscribed, userCredits }) 
       const lab = statusOf(s, r);
       if (statusF !== 'all' && (GROUPS[statusF] || []).indexOf(lab) < 0) return false;
       if (indexF !== 'all' && idxOfRow(s, r) !== indexF) return false;
+      if (engineF !== 'all' && engineOf(r) !== engineF) return false; // ENGINE_FILTER_V1
       if (resultF !== 'all') {
         const rr = r || {};
         if (rr.status !== 'done') return false;
@@ -2105,7 +2151,7 @@ export default function BulkStrategyRunner({ user, isSubscribed, userCredits }) 
       const y = sortVal(b, rows[b.no], sort.key);
       return (x < y ? -1 : x > y ? 1 : 0) * sort.dir;
     });
-  }, [parsed, rows, statusF, search, sort, indexF, resultF]);
+  }, [parsed, rows, statusF, search, sort, indexF, resultF, engineF]);
 
   const pages = Math.max(1, Math.ceil(view.length / pageSize));
   const pg = Math.min(page, pages - 1);
@@ -2602,6 +2648,28 @@ export default function BulkStrategyRunner({ user, isSubscribed, userCredits }) 
     setTimeout(() => URL.revokeObjectURL(a.href), 4000);
   };
 
+  /* ENGINE_FILTER_V1: one click Excel of every strategy that ran in the normal engine (other filters do not matter) */
+  const normalList = parsed.filter((s) => engineOf(rows[s.no]) === 'normal');
+  const fastCount = parsed.filter((s) => engineOf(rows[s.no]) === 'fast').length;
+  const downloadNormalXlsx = () => {
+    const head = ['No', 'Index', 'Date', 'Entry', 'Exit', 'Legs', 'MTM SL', 'Status', 'Why normal engine', 'Trades', 'P&L', 'After charges', 'Trade win %', 'Day win %', 'Max DD', 'R/MDD', 'PF', 'Error', 'Strategy text'];
+    const widths = [6, 12, 24, 8, 8, 40, 10, 10, 45, 8, 12, 14, 12, 11, 12, 8, 8, 30, 100];
+    const data = normalList.map((s) => {
+      const r = rows[s.no] || {};
+      const x = r.res || {};
+      const f = fieldsOf(s, r);
+      const c = fastChk[s.no];
+      const why = r.fastWhy || (c && !c.fast && c.reason) || (c && c.fast ? 'Fast lane can read it, but it ran in normal engine (Fast lane off, or data gap)' : 'Reason not reported');
+      return [s.no, f.ticker, periodOf(s, r), f.entry, f.exit, f.legsTxt, f.mtmSL, statusOf(s, r), why, x.trades, x.pnl, x.afterCharges, x.tradeWin, x.dayWin, x.maxDD, x.rmdd, x.pf, r.err || '', s.raw];
+    });
+    const blob = new Blob(xlsxParts('Normal engine', head, data, widths), { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = 'algosay_normal_engine.xlsx';
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+  };
+
   const elapsed = running ? (Date.now() - startedAt.current) / 1000 : 0;
   const eta = running && prog.finished > 0 ? Math.round((elapsed / prog.finished) * (prog.total - prog.finished)) : null;
   const pct = fastP ? fastP.pct : (prog.total ? Math.round((prog.finished / prog.total) * 100) : 0); /* FASTPROG_V1 */
@@ -2887,6 +2955,7 @@ export default function BulkStrategyRunner({ user, isSubscribed, userCredits }) 
                   <>
                     <button type="button" disabled={running || !saveable.length} onClick={() => openSave()} className={btnPrimary} style={{ background: '#059669' }} title="After the run, choose which strategies go to My Portfolio">{'Save to Portfolio (' + saveable.length + ')'}</button>
                     <button type="button" disabled={!parsed.length} onClick={downloadCsv} className={btnCls}>Download CSV</button>
+                    <button type="button" disabled={running || !normalList.length} onClick={downloadNormalXlsx} className={btnCls}>{'Normal engine Excel (' + normalList.length + ')'}</button>
                     <button type="button" disabled={running || !Object.keys(rows).length} onClick={clearResults} className={btnDanger}>Clear results</button>
                   </>
                 )}
@@ -2982,6 +3051,12 @@ export default function BulkStrategyRunner({ user, isSubscribed, userCredits }) 
                         {resChip('profit', 'Profitable', agg.profit)}
                         {resChip('loss', 'Losing', agg.loss)}
                         {resChip('notrades', 'No trades', agg.noTrades)}
+                      </div>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">Engine</span>
+                        {[['all', 'All', parsed.length], ['fast', '\u26A1 Fast lane', fastCount], ['normal', '\u2699 Normal engine', normalList.length]].map((o) => (
+                          <button key={o[0]} type="button" onClick={() => { setEngineF(o[0]); setPage(0); }} className={chip(engineF === o[0], 'bg-slate-800 text-white border-slate-800')}>{o[1]} {o[2]}</button>
+                        ))}
                       </div>
                       <div className="flex flex-wrap items-center gap-1.5">
                         <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">Index</span>
