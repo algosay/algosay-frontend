@@ -159,102 +159,102 @@ const PricingModal = ({ isOpen, onClose }) => {
 
   if (!isOpen) return null;
 
-  /* PRICING_PAGE_V2 */
+  /* PRICING_PAGE_V3 NO_UNIT_PRICE_V1 */
   const DAYS = { u1: 7, u2: 30, u3: 90, u4: 180 };
-  const perWeek = (p) => Math.round(p.price / DAYS[p.id] * 7);
-  const save = (p) => Math.round((1 - (p.price / DAYS[p.id]) / (599 / 7)) * 100);
+  const TINT = ['#00E5FF', '#9D4EDD', '#FFD700', '#34D399'];
   const pick = (tab, id) => { setActiveTab(tab); setSelectedPlan(id); };
-  // DATA_DATES_V1: [index, expiry type, current expiry from, next expiry from]
-  const DATA = [
-    ['Nifty 50', 'Weekly', '1 Mar 2019', '1 Mar 2019'],
-    ['Sensex', 'Weekly', '7 Aug 2023', '3 Sep 2024'],
-    ['Bank Nifty', 'Monthly', '1 Nov 2018', '3 Jun 2020'],
-    ['Fin Nifty', 'Monthly', '2 Dec 2024', ''],
-    ['Midcap Nifty', 'Monthly', '2 Dec 2024', ''],
-    ['Bankex', 'Monthly', '2 Dec 2024', ''],
-  ];
-  const TYPES = [
-    ['Time based (Fast lane)', 'Straddle, strangle, iron condor, iron fly, spreads, up to 50 legs'],
-    ['Strike selection (Fast lane)', 'ATM, OTM, ITM, % of spot, straddle width, premium closest, premium range'],
-    ['Leg risk (Fast lane)', 'SL and target in %, points or rupees, trailing, SL to cost, lock and trail, re-entry, re-execute'],
-    ['Day risk (Fast lane)', 'Overall MTM stop loss and target'],
-    ['Indicators (AI engine)', 'Supertrend, MACD, EMA crossover, RSI'],
-    ['Price action (AI engine)', 'Candle colour, inside bar, doji, first hour range'],
-    ['Combined and spot rules (AI engine)', 'Combined premium SL and target, spot stop and target'],
-  ];
-  const H = ({ children }) => <h3 className="text-xl font-bold text-[#0F1B2D] mt-12 mb-4">{children}</h3>;
-  const btn = (on) => `w-full mt-4 py-2.5 rounded-lg text-sm font-semibold border cursor-pointer ${on ? 'bg-[#157550] border-[#157550] text-white' : 'border-[#0F1B2D] text-[#0F1B2D] hover:bg-slate-100'}`;
   const chosen = unlimitedPlans.find(p => p.id === selectedPlan) || paygPlans.find(p => p.id === selectedPlan);
   const amount = selectedPlan === 'custom' ? Math.round(calculateCustomPrice(customCredits)) : chosen?.price;
+  const FLOW = [
+    ['Say it or paste it', '#00E5FF', ['Type your strategy in plain words', 'Or speak it with voice input', 'Or import ready prompts in bulk']],
+    ['Create in one click', '#FFD700', ['Time based: every minute from 9:16 to 3:15 makes 360 strategies', 'Up to 2,000 strategies in one Fast lane run', 'NIFTY, SENSEX and other indices together in one run']],
+    ['Run', '#34D399', ['Fast lane: time based strategies, the quickest route', 'AI engine: indicator and price action rules, takes longer', 'Filter by DTE to test fewer days and finish sooner']],
+    ['Study the result', '#9D4EDD', ['Turn up to 2,000 strategies into one portfolio report', 'Daily MTM chart and detailed report', 'Replay video you can download', 'AI diagnosis of the strategy']],
+  ];
+  const DATA = [
+    ['Nifty 50', 'Weekly', '1 Mar 2019', '1 Mar 2019'], ['Sensex', 'Weekly', '7 Aug 2023', '3 Sep 2024'],
+    ['Bank Nifty', 'Monthly', '1 Nov 2018', '3 Jun 2020'], ['Fin Nifty', 'Monthly', '2 Dec 2024', ''],
+    ['Midcap Nifty', 'Monthly', '2 Dec 2024', ''], ['Bankex', 'Monthly', '2 Dec 2024', ''],
+  ];
+  const H = ({ children }) => <h3 className="text-2xl font-black text-white mt-14 mb-5">{children}</h3>;
+  const card = (c, on) => ({ borderColor: on ? c : c + '55', background: `linear-gradient(160deg, ${c}${on ? '40' : '1a'}, #0A0C14 70%)` });
 
   return (
-    <div className="fixed inset-0 z-[9999] bg-white overflow-y-auto text-left">
-      <div className="sticky top-0 z-10 bg-[#0F1B2D] text-white px-5 py-3 flex justify-between items-center">
-        <span className="font-semibold">AlgoSay plans</span>
-        <button onClick={onClose} className="text-sm border border-white/30 rounded-md px-3 py-1.5 cursor-pointer">Close</button>
+    <div className="fixed inset-0 z-[9999] overflow-y-auto text-left text-slate-300 bg-[#04060F]">
+      <div className="sticky top-0 z-10 bg-[#04060F]/95 border-b border-white/10 px-4 lg:px-10 py-3 flex justify-between items-center">
+        <span className="font-black text-lg text-[#FFD700]">AlgoSay</span>
+        <button onClick={onClose} className="text-sm text-white border border-white/30 rounded-md px-3 py-1.5 cursor-pointer">Close</button>
       </div>
 
-      <div className="max-w-5xl mx-auto px-5 pt-10 pb-32">
-        <h2 className="text-3xl sm:text-4xl font-bold text-[#0F1B2D] max-w-2xl leading-tight">Describe your strategy in words. We backtest it.</h2>
-        <p className="text-slate-600 mt-3 max-w-2xl">Time based setups run in the Fast lane. Indicator and price action setups run on the AI engine.</p>
+      <div className="w-full px-4 lg:px-10 pt-10 pb-32">
+        <h2 className="text-4xl lg:text-6xl font-black text-white leading-tight">Say your strategy.<br /><span className="text-[#FFD700]">See years of trades.</span></h2>
+        <div className="mt-8" aria-hidden="true">
+          <div className="h-10 rounded" style={{ background: 'repeating-linear-gradient(90deg,#00E5FF 0 2px,transparent 2px 9px)' }} />
+          <div className="flex justify-between text-sm mt-2"><span>9:16</span><b className="text-[#00E5FF]">360 entry times, one click</b><span>3:15</span></div>
+        </div>
 
         <H>Unlimited plans</H>
-        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-          {unlimitedPlans.map(p => (
-            <div key={p.id} className={`rounded-xl border-2 p-4 ${selectedPlan === p.id ? 'border-[#157550] bg-emerald-50' : p.highlight ? 'border-[#0F1B2D]' : 'border-slate-200'}`}>
-              <div className="flex justify-between text-sm font-semibold text-[#0F1B2D]"><span>{p.name}</span>{p.highlight && <span className="text-[#157550]">Most popular</span>}</div>
-              <div className="text-3xl font-bold text-[#0F1B2D] mt-3">&#8377;{p.price}</div>
-              <div className="text-xs text-slate-500">{DAYS[p.id]} days, about &#8377;{perWeek(p)} a week</div>
-              <div className="text-xs font-semibold text-[#157550] h-4 mt-1">{save(p) > 0 ? `Save ${save(p)}% vs weekly` : ''}</div>
-              <button onClick={() => pick('unlimited', p.id)} className={btn(selectedPlan === p.id)}>{selectedPlan === p.id ? 'Selected' : `Choose ${p.name}`}</button>
-            </div>
-          ))}
-        </div>
-        <p className="text-sm text-slate-700 mt-3">Every plan: <b>2,000 Fast lane strategies a day</b> and <b>50 AI engine strategies a day</b>. A new purchase starts today and replaces your current plan.</p>
-
-        <H>Pay as you go</H>
-        <p className="text-sm text-slate-600 mb-3">1 credit for each strategy that runs successfully. A failed run is free. Running it again uses a new credit.</p>
-        <div className="grid gap-3 grid-cols-2 sm:grid-cols-4">
-          {paygPlans.map(p => (
-            <button key={p.id} onClick={() => pick('payg', p.id)} className={`rounded-xl border-2 p-3 text-left cursor-pointer ${selectedPlan === p.id ? 'border-[#157550] bg-emerald-50' : 'border-slate-200'}`}>
-              <div className="font-bold text-[#0F1B2D]">&#8377;{p.price}</div>
-              <div className="text-xs text-slate-500">{p.credits} strategies, &#8377;{(p.price / p.credits).toFixed(2)} each</div>
+        <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+          {unlimitedPlans.map((p, i) => (
+            <button key={p.id} onClick={() => pick('unlimited', p.id)} className="border-2 rounded-2xl p-6 text-left cursor-pointer" style={card(TINT[i], selectedPlan === p.id)}>
+              <div className="flex justify-between font-bold text-white"><span>{p.name}</span><span style={{ color: TINT[i] }}>{selectedPlan === p.id ? 'Selected' : p.highlight ? 'Most popular' : ''}</span></div>
+              <div className="text-4xl font-black mt-4" style={{ color: TINT[i] }}>&#8377;{p.price}</div>
+              <div className="text-sm mt-1">{DAYS[p.id]} days, about &#8377;{Math.round(p.price / DAYS[p.id])} a day</div>
             </button>
           ))}
         </div>
-        <label className="block mt-4 text-sm text-slate-700">Custom: <b>{customCredits} credits for &#8377;{Math.round(calculateCustomPrice(customCredits))}</b>
-          <input type="range" min="10" max="1000" step="10" value={customCredits} onChange={(e) => { setCustomCredits(Number(e.target.value)); pick('payg', 'custom'); }} className="w-full accent-[#157550] mt-2" />
-        </label>
+        <p className="text-sm mt-3">Each day: <b className="text-white">2,000 Fast lane</b> and <b className="text-white">50 AI engine</b> strategies. A new purchase replaces your current plan.</p>
 
-        <H>What you can test</H>
-        <div className="border-t border-slate-200">
-          {TYPES.map(([k, v]) => (
-            <div key={k} className="grid sm:grid-cols-[260px_1fr] gap-1 py-3 border-b border-slate-200 text-sm"><b className="text-[#0F1B2D]">{k}</b><span className="text-slate-600">{v}</span></div>
+        <H>Pay as you go</H>
+        <div className="grid gap-4 grid-cols-2 xl:grid-cols-4">
+          {paygPlans.map((p, i) => (
+            <button key={p.id} onClick={() => pick('payg', p.id)} className="border-2 rounded-2xl p-5 text-left cursor-pointer" style={card(TINT[i], selectedPlan === p.id)}>
+              <div className="text-3xl font-black" style={{ color: TINT[i] }}>&#8377;{p.price}</div>
+              <div className="text-white font-bold mt-2">{p.credits} strategies</div>
+            </button>
           ))}
         </div>
+        <label className="block mt-5">Custom: <b className="text-white">{customCredits} strategies for &#8377;{Math.round(calculateCustomPrice(customCredits))}</b>
+          <input type="range" min="10" max="1000" step="10" value={customCredits} onChange={(e) => { setCustomCredits(Number(e.target.value)); pick('payg', 'custom'); }} className="w-full accent-[#FFD700] mt-2" />
+        </label>
 
-        <H>Data</H>
-        <p className="text-sm text-slate-600 mb-3">New data is added daily. Next week and next month expiry run on the AI engine, not the Fast lane.</p>
-        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-          {DATA.map(([n, e, from, next]) => (
-            <div key={n} className="rounded-lg bg-slate-100 p-3">
-              <div className="font-semibold text-[#0F1B2D]">{n}</div>
-              <div className="text-sm text-slate-600 mt-1">{e} expiry from {from}</div>
-              {next && <div className="text-sm text-slate-600">Next {e === 'Weekly' ? 'week' : 'month'} expiry from {next}</div>}
+        <H>How AlgoSay works</H>
+        <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
+          {FLOW.map(([t, c, items]) => (
+            <div key={t} className="rounded-2xl p-5 border-t-4 bg-white/5" style={{ borderColor: c }}>
+              <h4 className="font-bold text-lg mb-3" style={{ color: c }}>{t}</h4>
+              {items.map(x => <p key={x} className="text-sm py-2 border-b border-white/10">{x}</p>)}
             </div>
           ))}
         </div>
+        <p className="mt-4 rounded-xl p-4 bg-[#9D4EDD]/15 text-sm"><b className="text-white">Change the plan during the day:</b> ask the AI engine for one strike, target and stop loss from 9:16 to 12:00, and a different strike after 12:01.</p>
 
-        <H>Have a complicated strategy?</H>
-        <p className="text-sm text-slate-600 max-w-2xl">If the engine cannot read it or the result looks wrong, send us the strategy text and we will check it.</p>
-        <p className="text-xs text-slate-500 mt-8">Backtest results are past simulations, not a promise of profit or investment advice. Please read the Refund Policy before paying.</p>
+        <H>Data, added daily</H>
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
+          {DATA.map(([n, e, from, next], i) => (
+            <div key={n} className="rounded-xl p-4 border" style={{ borderColor: TINT[i % 4] + '66' }}>
+              <div className="font-bold text-white">{n}</div>
+              <div className="text-sm mt-1">{e} from {from}</div>
+              {next && <div className="text-sm">Next {e === 'Weekly' ? 'week' : 'month'} from {next}</div>}
+            </div>
+          ))}
+        </div>
+        <p className="text-sm mt-3">Next week and next month expiry run on the AI engine.</p>
+
+        <div className="mt-14 rounded-2xl border border-[#FFD700]/50 bg-[#FFD700]/10 p-6">
+          <h3 className="text-xl font-black text-[#FFD700] mb-3">Before you buy</h3>
+          <ul className="list-disc pl-5 space-y-2 text-sm">
+            <li><b className="text-white">Payments are non-refundable and non-transferable.</b> Try your free signup credits first. The Refund Policy lists the few exceptions, such as a duplicate payment.</li>
+            <li>Pay by UPI, card or net banking through Razorpay.</li>
+            <li>Plans usually activate instantly. Occasionally it takes 15 to 20 minutes.</li>
+            <li>Backtest results are past simulations, not a promise of profit or investment advice.</li>
+          </ul>
+        </div>
       </div>
 
-      <div className="fixed bottom-0 inset-x-0 bg-white border-t border-slate-200 p-3">
-        <div className="max-w-5xl mx-auto flex items-center justify-between gap-3">
-          <span className="text-sm text-slate-600">{selectedPlan ? <>Selected: <b>&#8377;{amount}</b></> : 'Choose a plan above'}</span>
-          <button onClick={handlePayment} disabled={!PAYMENTS_ENABLED || !selectedPlan} className="px-6 py-3 rounded-lg text-sm font-semibold bg-[#0F1B2D] text-white disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed">{PAYMENTS_ENABLED ? 'Proceed to payment' : 'Coming soon'}</button>
-        </div>
+      <div className="fixed bottom-0 inset-x-0 bg-[#0A0C14] border-t border-white/10 px-4 lg:px-10 py-3 flex items-center justify-between gap-3">
+        <span>{selectedPlan ? <>Selected: <b className="text-white">&#8377;{amount}</b></> : 'Choose a plan'}</span>
+        <button onClick={handlePayment} disabled={!PAYMENTS_ENABLED || !selectedPlan} className="px-7 py-3 rounded-lg font-black bg-[#FFD700] text-black disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed">{PAYMENTS_ENABLED ? 'Proceed to payment' : 'Coming soon'}</button>
       </div>
     </div>
   );
