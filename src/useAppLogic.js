@@ -40,8 +40,24 @@ export const useAppLogic = () => {
   const [userProfileData, setUserProfileData] = useState(null);
 
   // 🚨 Subscription States 🚨
-  const [isSubscribed, setIsSubscribed] = useState(false);
-  const [subscriptionPlan, setSubscriptionPlan] = useState('');
+  const [paidSubscribed, setIsSubscribed] = useState(false);
+  const [paidPlan, setSubscriptionPlan] = useState('');
+
+  // [ADMIN_UNLIMITED_V1] server decides who is admin
+  const [isAdmin, setIsAdmin] = useState(false);
+  useEffect(() => {
+    let alive = true;
+    setIsAdmin(false);
+    if (!user) return undefined;
+    const api = process.env.REACT_APP_API_URL || 'https://api.algosay.com';
+    user.getIdToken()
+      .then((t) => fetch(api + '/admin/me', { headers: { Authorization: 'Bearer ' + t }, cache: 'no-store' }))
+      .then((r) => { if (alive) setIsAdmin(r.ok); })
+      .catch(() => {});
+    return () => { alive = false; };
+  }, [user]);
+  const isSubscribed = paidSubscribed || isAdmin;
+  const subscriptionPlan = isAdmin ? 'Admin' : paidPlan;
 
   // 🚨 Save & Load Strategy States 🚨
   const [showStrategiesModal, setShowStrategiesModal] = useState(false);
