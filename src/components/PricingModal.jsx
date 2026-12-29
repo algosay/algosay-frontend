@@ -20,7 +20,7 @@ const loadRazorpayScript = () => {
 };
 
 const PricingModal = ({ isOpen, onClose }) => {
-  const [activeTab, setActiveTab] = useState('payg'); // 'payg' or 'unlimited'
+  const [activeTab, setActiveTab] = useState('unlimited'); // 'payg' or 'unlimited'
   const [selectedPlan, setSelectedPlan] = useState(null);
   const [customCredits, setCustomCredits] = useState(10);
 
@@ -159,197 +159,102 @@ const PricingModal = ({ isOpen, onClose }) => {
 
   if (!isOpen) return null;
 
-  const Radio = ({ on }) => (
-    <div className={`w-4 h-4 rounded-full border-2 flex items-center justify-center shrink-0 ${on ? 'border-[#0F1B2D]' : 'border-slate-300'}`}>
-      {on && <div className="w-2 h-2 bg-[#0F1B2D] rounded-full"></div>}
-    </div>
-  );
+  /* PRICING_PAGE_V2 */
+  const DAYS = { u1: 7, u2: 30, u3: 90, u4: 180 };
+  const perWeek = (p) => Math.round(p.price / DAYS[p.id] * 7);
+  const save = (p) => Math.round((1 - (p.price / DAYS[p.id]) / (599 / 7)) * 100);
+  const pick = (tab, id) => { setActiveTab(tab); setSelectedPlan(id); };
+  // DATA_DATES_V1: [index, expiry type, current expiry from, next expiry from]
+  const DATA = [
+    ['Nifty 50', 'Weekly', '1 Mar 2019', '1 Mar 2019'],
+    ['Sensex', 'Weekly', '7 Aug 2023', '3 Sep 2024'],
+    ['Bank Nifty', 'Monthly', '1 Nov 2018', '3 Jun 2020'],
+    ['Fin Nifty', 'Monthly', '2 Dec 2024', ''],
+    ['Midcap Nifty', 'Monthly', '2 Dec 2024', ''],
+    ['Bankex', 'Monthly', '2 Dec 2024', ''],
+  ];
+  const TYPES = [
+    ['Time based (Fast lane)', 'Straddle, strangle, iron condor, iron fly, spreads, up to 50 legs'],
+    ['Strike selection (Fast lane)', 'ATM, OTM, ITM, % of spot, straddle width, premium closest, premium range'],
+    ['Leg risk (Fast lane)', 'SL and target in %, points or rupees, trailing, SL to cost, lock and trail, re-entry, re-execute'],
+    ['Day risk (Fast lane)', 'Overall MTM stop loss and target'],
+    ['Indicators (AI engine)', 'Supertrend, MACD, EMA crossover, RSI'],
+    ['Price action (AI engine)', 'Candle colour, inside bar, doji, first hour range'],
+    ['Combined and spot rules (AI engine)', 'Combined premium SL and target, spot stop and target'],
+  ];
+  const H = ({ children }) => <h3 className="text-xl font-bold text-[#0F1B2D] mt-12 mb-4">{children}</h3>;
+  const btn = (on) => `w-full mt-4 py-2.5 rounded-lg text-sm font-semibold border cursor-pointer ${on ? 'bg-[#157550] border-[#157550] text-white' : 'border-[#0F1B2D] text-[#0F1B2D] hover:bg-slate-100'}`;
+  const chosen = unlimitedPlans.find(p => p.id === selectedPlan) || paygPlans.find(p => p.id === selectedPlan);
+  const amount = selectedPlan === 'custom' ? Math.round(calculateCustomPrice(customCredits)) : chosen?.price;
 
   return (
-    <div className="fixed inset-0 z-[9999] flex items-center justify-center bg-slate-900/40 backdrop-blur-sm p-4">
-      <div className="bg-white w-full max-w-2xl rounded-2xl border border-slate-200 shadow-2xl overflow-hidden flex flex-col max-h-[90vh]">
+    <div className="fixed inset-0 z-[9999] bg-white overflow-y-auto text-left">
+      <div className="sticky top-0 z-10 bg-[#0F1B2D] text-white px-5 py-3 flex justify-between items-center">
+        <span className="font-semibold">AlgoSay plans</span>
+        <button onClick={onClose} className="text-sm border border-white/30 rounded-md px-3 py-1.5 cursor-pointer">Close</button>
+      </div>
 
-        {/* HEADER */}
-        <div className="shrink-0 px-5 py-4 border-b border-slate-200 flex justify-between items-start sm:items-center bg-slate-50 flex-col sm:flex-row gap-3 relative z-10">
-          <div className="flex items-center gap-3">
-            <button
-              onClick={onClose}
-              className="flex items-center gap-1.5 px-3 py-1.5 bg-white hover:bg-slate-100 text-slate-700 rounded-md transition-all cursor-pointer text-xs font-semibold border border-slate-300 shrink-0"
-            >
-              <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M15 19l-7-7 7-7" />
-              </svg>
-              Back
+      <div className="max-w-5xl mx-auto px-5 pt-10 pb-32">
+        <h2 className="text-3xl sm:text-4xl font-bold text-[#0F1B2D] max-w-2xl leading-tight">Describe your strategy in words. We backtest it.</h2>
+        <p className="text-slate-600 mt-3 max-w-2xl">Time based setups run in the Fast lane. Indicator and price action setups run on the AI engine.</p>
+
+        <H>Unlimited plans</H>
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          {unlimitedPlans.map(p => (
+            <div key={p.id} className={`rounded-xl border-2 p-4 ${selectedPlan === p.id ? 'border-[#157550] bg-emerald-50' : p.highlight ? 'border-[#0F1B2D]' : 'border-slate-200'}`}>
+              <div className="flex justify-between text-sm font-semibold text-[#0F1B2D]"><span>{p.name}</span>{p.highlight && <span className="text-[#157550]">Most popular</span>}</div>
+              <div className="text-3xl font-bold text-[#0F1B2D] mt-3">&#8377;{p.price}</div>
+              <div className="text-xs text-slate-500">{DAYS[p.id]} days, about &#8377;{perWeek(p)} a week</div>
+              <div className="text-xs font-semibold text-[#157550] h-4 mt-1">{save(p) > 0 ? `Save ${save(p)}% vs weekly` : ''}</div>
+              <button onClick={() => pick('unlimited', p.id)} className={btn(selectedPlan === p.id)}>{selectedPlan === p.id ? 'Selected' : `Choose ${p.name}`}</button>
+            </div>
+          ))}
+        </div>
+        <p className="text-sm text-slate-700 mt-3">Every plan: <b>2,000 Fast lane strategies a day</b> and <b>50 AI engine strategies a day</b>. A new purchase starts today and replaces your current plan.</p>
+
+        <H>Pay as you go</H>
+        <p className="text-sm text-slate-600 mb-3">1 credit for each strategy that runs successfully. A failed run is free. Running it again uses a new credit.</p>
+        <div className="grid gap-3 grid-cols-2 sm:grid-cols-4">
+          {paygPlans.map(p => (
+            <button key={p.id} onClick={() => pick('payg', p.id)} className={`rounded-xl border-2 p-3 text-left cursor-pointer ${selectedPlan === p.id ? 'border-[#157550] bg-emerald-50' : 'border-slate-200'}`}>
+              <div className="font-bold text-[#0F1B2D]">&#8377;{p.price}</div>
+              <div className="text-xs text-slate-500">{p.credits} strategies, &#8377;{(p.price / p.credits).toFixed(2)} each</div>
             </button>
-            <div>
-              <h2 className="text-lg font-semibold text-[#0F1B2D] tracking-tight">Upgrade your account</h2>
-              <p className="text-slate-500 text-xs mt-0.5">Choose the plan that fits your trading style.</p>
+          ))}
+        </div>
+        <label className="block mt-4 text-sm text-slate-700">Custom: <b>{customCredits} credits for &#8377;{Math.round(calculateCustomPrice(customCredits))}</b>
+          <input type="range" min="10" max="1000" step="10" value={customCredits} onChange={(e) => { setCustomCredits(Number(e.target.value)); pick('payg', 'custom'); }} className="w-full accent-[#157550] mt-2" />
+        </label>
+
+        <H>What you can test</H>
+        <div className="border-t border-slate-200">
+          {TYPES.map(([k, v]) => (
+            <div key={k} className="grid sm:grid-cols-[260px_1fr] gap-1 py-3 border-b border-slate-200 text-sm"><b className="text-[#0F1B2D]">{k}</b><span className="text-slate-600">{v}</span></div>
+          ))}
+        </div>
+
+        <H>Data</H>
+        <p className="text-sm text-slate-600 mb-3">New data is added daily. Next week and next month expiry run on the AI engine, not the Fast lane.</p>
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+          {DATA.map(([n, e, from, next]) => (
+            <div key={n} className="rounded-lg bg-slate-100 p-3">
+              <div className="font-semibold text-[#0F1B2D]">{n}</div>
+              <div className="text-sm text-slate-600 mt-1">{e} expiry from {from}</div>
+              {next && <div className="text-sm text-slate-600">Next {e === 'Weekly' ? 'week' : 'month'} expiry from {next}</div>}
             </div>
-          </div>
-
-          <button onClick={onClose} className="text-slate-400 hover:text-slate-700 transition-colors cursor-pointer hidden sm:block shrink-0">
-            <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M6 18L18 6M6 6l12 12" />
-            </svg>
-          </button>
+          ))}
         </div>
 
-        {/* UNDER IMPROVEMENT NOTICE */}
-        {!PAYMENTS_ENABLED && (
-          <div className="shrink-0 px-5 py-2 bg-amber-50 border-b border-amber-200 text-amber-800 text-xs text-center">
-            Website is under improvement. Payments will open soon.
-          </div>
-        )}
+        <H>Have a complicated strategy?</H>
+        <p className="text-sm text-slate-600 max-w-2xl">If the engine cannot read it or the result looks wrong, send us the strategy text and we will check it.</p>
+        <p className="text-xs text-slate-500 mt-8">Backtest results are past simulations, not a promise of profit or investment advice. Please read the Refund Policy before paying.</p>
+      </div>
 
-        {/* TABS */}
-        <div className="shrink-0 flex p-3 bg-white gap-2 border-b border-slate-200 z-10 relative">
-          <button
-            onClick={() => { setActiveTab('payg'); setSelectedPlan(null); }}
-            className={`flex-1 py-2.5 px-4 text-sm font-semibold rounded-lg transition-all cursor-pointer border ${
-              activeTab === 'payg'
-                ? 'bg-[#0F1B2D] text-white border-[#0F1B2D]'
-                : 'bg-white text-slate-500 border-slate-200 hover:border-slate-400 hover:text-slate-800'
-            }`}
-          >
-            Pay-as-you-go credits
-          </button>
-
-          <button
-            onClick={() => { setActiveTab('unlimited'); setSelectedPlan(null); }}
-            className={`flex-1 py-2.5 px-4 text-sm font-semibold rounded-lg transition-all cursor-pointer border ${
-              activeTab === 'unlimited'
-                ? 'bg-[#0F1B2D] text-white border-[#0F1B2D]'
-                : 'bg-white text-slate-500 border-slate-200 hover:border-slate-400 hover:text-slate-800'
-            }`}
-          >
-            Unlimited plans
-          </button>
+      <div className="fixed bottom-0 inset-x-0 bg-white border-t border-slate-200 p-3">
+        <div className="max-w-5xl mx-auto flex items-center justify-between gap-3">
+          <span className="text-sm text-slate-600">{selectedPlan ? <>Selected: <b>&#8377;{amount}</b></> : 'Choose a plan above'}</span>
+          <button onClick={handlePayment} disabled={!PAYMENTS_ENABLED || !selectedPlan} className="px-6 py-3 rounded-lg text-sm font-semibold bg-[#0F1B2D] text-white disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed">{PAYMENTS_ENABLED ? 'Proceed to payment' : 'Coming soon'}</button>
         </div>
-
-        {/* Scrollable content */}
-        <div className="p-5 overflow-y-auto custom-scrollbar flex-1 relative bg-[#F4F5F7]">
-
-          {/* TAB 1: PAY AS YOU GO */}
-          {activeTab === 'payg' && (
-            <div className="space-y-4 animate-fade-in-up">
-              <div className="grid grid-cols-2 gap-3">
-                {paygPlans.map((plan) => (
-                  <div
-                    key={plan.id}
-                    onClick={() => setSelectedPlan(plan.id)}
-                    className={`relative cursor-pointer p-4 rounded-xl border transition-all ${
-                      selectedPlan === plan.id
-                        ? 'border-[#0F1B2D] bg-white ring-1 ring-[#0F1B2D]'
-                        : 'border-slate-200 bg-white hover:border-slate-400'
-                    }`}
-                  >
-                    {plan.highlight && (
-                      <span className="absolute -top-2.5 left-1/2 -translate-x-1/2 bg-indigo-600 text-white text-[10px] font-semibold px-2.5 py-0.5 rounded-full">
-                        {plan.tag}
-                      </span>
-                    )}
-                    <div className="flex justify-between items-center mb-1.5">
-                      <span className="text-lg font-semibold text-[#0F1B2D]">{plan.credits} <span className="text-xs font-normal text-slate-500">credits</span></span>
-                      <Radio on={selectedPlan === plan.id} />
-                    </div>
-                    <div className="text-xl font-semibold font-mono text-indigo-600">₹{plan.price}</div>
-                  </div>
-                ))}
-              </div>
-
-              {/* Custom credit slider */}
-              <div
-                className={`p-5 rounded-xl border transition-all cursor-pointer bg-white ${
-                  selectedPlan === 'custom' ? 'border-[#0F1B2D] ring-1 ring-[#0F1B2D]' : 'border-slate-200 hover:border-slate-400'
-                }`}
-                onClick={() => setSelectedPlan('custom')}
-              >
-                <div className="flex justify-between items-center mb-3">
-                  <span className="text-sm font-semibold text-[#0F1B2D]">Need a custom amount?</span>
-                  <Radio on={selectedPlan === 'custom'} />
-                </div>
-
-                <input
-                  type="range"
-                  min="10"
-                  max="1000"
-                  step="10"
-                  value={customCredits}
-                  onChange={(e) => {
-                    setCustomCredits(Number(e.target.value));
-                    setSelectedPlan('custom');
-                  }}
-                  className="w-full h-1.5 bg-slate-200 rounded-lg appearance-none cursor-pointer accent-[#0F1B2D] mb-3"
-                />
-                <div className="flex justify-between items-end">
-                  <div>
-                    <span className="text-2xl font-semibold font-mono text-[#0F1B2D]">{customCredits}</span>
-                    <span className="text-slate-500 text-sm ml-1.5">credits</span>
-                  </div>
-                  <div className="text-right">
-                    <div className="text-xl font-semibold font-mono text-indigo-600">₹{Math.round(calculateCustomPrice(customCredits))}</div>
-                    <div className="text-[11px] text-slate-400">Discount applied automatically</div>
-                  </div>
-                </div>
-              </div>
-            </div>
-          )}
-
-          {/* TAB 2: UNLIMITED PLANS */}
-          {activeTab === 'unlimited' && (
-            <div className="space-y-3 animate-fade-in-up">
-              {unlimitedPlans.map((plan) => (
-                <div
-                  key={plan.id}
-                  onClick={() => setSelectedPlan(plan.id)}
-                  className={`relative cursor-pointer p-4 rounded-xl border transition-all flex justify-between items-center bg-white ${
-                    selectedPlan === plan.id
-                      ? 'border-[#0F1B2D] ring-1 ring-[#0F1B2D]'
-                      : plan.highlight
-                        ? 'border-amber-300 bg-amber-50/50'
-                        : 'border-slate-200 hover:border-slate-400'
-                  }`}
-                >
-                  {plan.highlight && (
-                    <span className="absolute -top-2.5 left-5 bg-amber-500 text-white text-[10px] font-semibold px-2.5 py-0.5 rounded-full">
-                      {plan.tag}
-                    </span>
-                  )}
-
-                  <div className="flex items-center gap-3">
-                    <Radio on={selectedPlan === plan.id} />
-                    <div>
-                      <h3 className="text-sm font-semibold text-[#0F1B2D]">{plan.name}</h3>
-                      <p className="text-xs text-slate-500">{plan.desc}</p>
-                    </div>
-                  </div>
-                  <div className="text-xl font-semibold font-mono text-[#0F1B2D] shrink-0">₹{plan.price}</div>
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
-
-        {/* FOOTER */}
-        <div className="shrink-0 px-5 py-4 border-t border-slate-200 bg-white">
-          <button
-            onClick={handlePayment}
-            disabled={!PAYMENTS_ENABLED || !selectedPlan}
-            className={`w-full py-3 rounded-lg font-semibold text-sm transition-all ${
-              !PAYMENTS_ENABLED || !selectedPlan
-                ? 'bg-slate-100 text-slate-400 cursor-not-allowed border border-slate-200'
-                : 'bg-[#0F1B2D] hover:bg-[#1c2d47] text-white cursor-pointer'
-            }`}
-          >
-            {!PAYMENTS_ENABLED
-              ? 'Coming soon (under improvement)'
-              : selectedPlan ? 'Proceed to payment' : 'Select a plan'}
-          </button>
-          <p className="text-center text-[11px] text-slate-400 mt-2.5 flex items-center justify-center gap-1.5">
-             <i className="fa-solid fa-lock"></i> Secure 256-bit encrypted checkout
-          </p>
-        </div>
-
       </div>
     </div>
   );
