@@ -22,14 +22,14 @@ const loadRazorpayScript = () => {
 const PricingModal = ({ isOpen, onClose }) => {
   const [activeTab, setActiveTab] = useState('unlimited'); // 'payg' or 'unlimited'
   const [selectedPlan, setSelectedPlan] = useState(null);
-  const [customCredits, setCustomCredits] = useState(10);
+  const [customCredits, setCustomCredits] = useState(50);
 
   // Pay-As-You-Go Pricing Logic
   const paygPlans = [
-    { id: 'p1', credits: 10, price: 49, tag: 'Starter' },
-    { id: 'p2', credits: 25, price: 99, tag: 'Value' },
-    { id: 'p3', credits: 50, price: 179, tag: 'Popular', highlight: true },
-    { id: 'p4', credits: 100, price: 299, tag: 'Pro' },
+    { id: 'p1', credits: 50, price: 49, tag: 'Starter' },
+    { id: 'p2', credits: 110, price: 99, tag: 'Value' },
+    { id: 'p3', credits: 200, price: 179, tag: 'Popular', highlight: true },
+    { id: 'p4', credits: 350, price: 299, tag: 'Pro' },
   ];
 
   // Unlimited Plans (No AI Tokens)
@@ -40,12 +40,13 @@ const PricingModal = ({ isOpen, onClose }) => {
     { id: 'u4', name: 'Half-Yearly', desc: 'Unlimited Backtests for 180 days', price: 7499 },
   ];
 
-  // Calculate dynamic custom price
+  // [PRICE_V3] must give the same result as _custom_price in router_payments.py
   const calculateCustomPrice = (credits) => {
-    if (credits < 25) return credits * 4.90;
-    if (credits < 50) return credits * 4.00;
-    if (credits < 100) return credits * 3.60;
-    return credits * 3.00;
+    let i = 0;
+    paygPlans.forEach((p, n) => { if (credits >= p.credits) i = n; });
+    const { credits: c, price: p } = paygPlans[i];
+    const price = Math.floor((2 * credits * p + c) / (2 * c));
+    return paygPlans[i + 1] ? Math.min(price, paygPlans[i + 1].price) : price;
   };
 
   // Razorpay Payment Logic
@@ -298,7 +299,7 @@ const PricingModal = ({ isOpen, onClose }) => {
           ))}
         </div>
         <label className="block mt-5 text-sm">Choose your own: <b className="text-[#0B1530]">{customCredits} strategies for &#8377;{Math.round(calculateCustomPrice(customCredits))}</b>
-          <input type="range" min="10" max="1000" step="10" value={customCredits} onChange={(e) => { setCustomCredits(Number(e.target.value)); pick('payg', 'custom'); }} className="w-full accent-[#1677FF] mt-2" />
+          <input type="range" min="50" max="1000" step="10" value={customCredits} onChange={(e) => { setCustomCredits(Number(e.target.value)); pick('payg', 'custom'); }} className="w-full accent-[#1677FF] mt-2" />
         </label>
 
         <H>What you get</H>

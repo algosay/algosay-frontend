@@ -91,11 +91,11 @@ const pricingPlans = [
     period: " onwards",
     desc: "Buy credits as you need. No hidden fees or expiry.",
     features: [
-      "Starter: 10 Credits (₹49)", 
-      "Value: 25 Credits (₹99)", 
-      "🌟 Popular: 50 Credits (₹179)", 
-      "Pro: 100 Credits (₹299)", 
-      "Custom Credits: ₹3.00 - ₹4.90/credit"
+      "Starter: 50 Credits (₹49)", 
+      "Value: 110 Credits (₹99)", 
+      "🌟 Popular: 200 Credits (₹179)", 
+      "Pro: 350 Credits (₹299)", 
+      "Custom Credits: ₹0.85 - ₹0.98/credit" /* PRICE_V3 */
     ],
     buttonText: "View Pay-As-You-Go",
     theme: "from-[#2B4CFF] to-[#00E5FF]",
