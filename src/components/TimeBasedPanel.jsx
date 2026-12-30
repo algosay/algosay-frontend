@@ -224,21 +224,33 @@ export default function TimeBasedPanel({ user, isSubscribed, userCredits, onClos
       if (!st.available) throw new Error('Fast lane is not available: ' + st.reason);
       const chk = (await post('/bulk_fast_check', { prompts: [{ no: 1, raw: t.text }] })).results[0];
       if (!chk.fast) throw new Error('Fast lane cannot run this: ' + chk.reason);
-      const job = await post('/bulk_fast_async', { prompts: [{ no: 1, raw: t.text }], fromDate: f.from, toDate: f.to, dateMode: 'prompt', slippage: N(f.slip), weekdays: days, dtes, portfolio: true });
-      let p; let fails = 0; const began = Date.now();
-      for (;;) {
-        await new Promise((ok) => setTimeout(ok, 1500));
-        if (Date.now() - began > 15 * 60 * 1000) throw new Error('Timed out');
-        try { p = await post('/run_strategy_progress/' + job.job_id); fails = 0; } catch (e) { fails += 1; if (fails >= 10) throw e; continue; }
-        if (p.status === 'done' || p.status === 'error') break;
-        setBusy((p.message || 'Running') + ' ' + Math.round(p.percent || 0) + '%');
-      }
-      if (p.status === 'error') throw new Error(p.error || 'Backtest failed');
-      const x = p.result.results[0];
-      if (x.status !== 'done') throw new Error(x.reason || 'Fast lane could not run this');
+      /* TWOSTEP_V1: summary first, full report after */
+      const req = { prompts: [{ no: 1, raw: t.text }], fromDate: f.from, toDate: f.to, dateMode: 'prompt', slippage: N(f.slip), weekdays: days, dtes };
+      const runJob = async (extra, label, showPct) => {
+        const job = await post('/bulk_fast_async', { ...req, ...extra });
+        let p; let fails = 0; const began = Date.now();
+        setBusy(label);
+        for (;;) {
+          await new Promise((ok) => setTimeout(ok, 600));
+          if (Date.now() - began > 15 * 60 * 1000) throw new Error('Timed out');
+          try { p = await post('/run_strategy_progress/' + job.job_id); fails = 0; } catch (e) { fails += 1; if (fails >= 20) throw e; continue; }
+          if (p.status === 'done' || p.status === 'error') break;
+          if (showPct) setBusy(label + ' ' + Math.round(p.percent || 0) + '%');
+        }
+        if (p.status === 'error') throw new Error(p.error || 'Backtest failed');
+        const out = p.result.results[0];
+        if (out.status !== 'done') throw new Error(out.reason || 'Fast lane could not run this');
+        return out;
+      };
+      const x = await runJob({ portfolio: false }, 'Running', true);
       if (!isSubscribed && !(await deductUserCredit(user.uid))) throw new Error('Could not deduct the credit.');
       setRes(x.res);
-      try { if (x.run && x.run.payload) setRep(analyze([{ name: x.run.name, color: '#1d4ed8', margin: x.run.summary.margin, trades: x.run.payload.trades || [], mtm: x.run.payload.mtm || {} }], false, 0)); else setRep(null); } catch (e2) { setRep(null); }
+      if (x.res.trades) {
+        try {
+          const y = await runJob({ portfolio: true, rebuildOnly: true }, 'Summary ready. Building full report...', false);
+          if (y.run && y.run.payload) setRep(analyze([{ name: y.run.name, color: '#1d4ed8', margin: y.run.summary.margin, trades: y.run.payload.trades || [], mtm: y.run.payload.mtm || {} }], false, 0));
+        } catch (e2) { setErr('Summary is ready, but the full report failed: ' + (e2.message || e2)); }
+      }
     } catch (e) { setErr(String(e.message || e)); }
     setBusy('');
   };
