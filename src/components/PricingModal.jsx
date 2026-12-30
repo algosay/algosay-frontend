@@ -250,98 +250,273 @@ const PricingModal = ({ isOpen, onClose }) => {
     ['Bank Nifty', 'Monthly', '1 Nov 2018', '3 Jun 2020'], ['Fin Nifty', 'Monthly', '2 Dec 2024', '-'],
     ['Midcap Nifty', 'Monthly', '2 Dec 2024', '-'], ['Bankex', 'Monthly', '2 Dec 2024', '-'],
   ];
-  const H = ({ children }) => <h3 className="text-2xl font-bold text-[#0B1530] mt-16 mb-5">{children}</h3>;
-  const box = (on) => `rounded-xl border p-5 text-left cursor-pointer bg-white transition-colors ${on ? 'border-[#1677FF] ring-2 ring-[#1677FF]' : 'border-slate-200 hover:border-[#1677FF]'}`;
-
+  /* PRICE_UI_V2: screen only. Prices, plans and payment code are above. */
   return (
-    <div className="fixed inset-0 z-[9999] bg-white overflow-y-auto text-left text-slate-600">
-      {/* stops the page behind from showing a second scrollbar */}
-      <style>{'html,body{overflow:hidden !important}'}</style>
-      <div className="sticky top-0 z-10 bg-white border-b border-slate-200 px-4 lg:px-12 py-3 flex justify-between items-center">
-        <div className="flex items-center gap-3">
-          <img src="/image/logo.png" alt="AlgoSay logo" className="w-10 h-10 rounded-[10px]" />
-          <span className="text-xl font-bold text-[#0B1530]">Algo<span className="text-[#16A879]">Say</span></span>
+    <PricingView {...{ onClose, selectedPlan, pick, customCredits, setCustomCredits, handlePayment, paygPlans, unlimitedPlans, DAYS, STEPS, FEATURES, DATA, amount, chosen,
+      customPrice: Math.round(calculateCustomPrice(customCredits)) }} />
+  );
+};
+
+const RS = '\u20B9';
+const CSS = `
+html,body{overflow:hidden !important}
+.pp-in{opacity:0;transform:translateY(22px);transition:opacity .6s ease,transform .6s cubic-bezier(.2,.7,.2,1)}
+.pp-in.on{opacity:1;transform:none}
+.pp-title{background:linear-gradient(100deg,#0B1530 30%,#1677FF 50%,#16A879 70%,#0B1530 90%);background-size:250% 100%;-webkit-background-clip:text;background-clip:text;color:transparent;animation:ppShine 7s linear infinite}
+@keyframes ppShine{from{background-position:100% 0}to{background-position:-150% 0}}
+.pp-blob{position:absolute;border-radius:999px;filter:blur(60px);opacity:.28;animation:ppFloat 9s ease-in-out infinite alternate}
+@keyframes ppFloat{to{transform:translate(30px,24px) scale(1.12)}}
+.pp-line{stroke-dasharray:1;stroke-dashoffset:1;animation:ppDraw 2.6s ease-out .3s forwards}
+@keyframes ppDraw{to{stroke-dashoffset:0}}
+.pp-area{opacity:0;animation:ppFade 1s ease 1.8s forwards}
+@keyframes ppFade{to{opacity:1}}
+.pp-card{position:relative;transition:transform .25s ease,box-shadow .25s ease,border-color .25s ease}
+.pp-card:hover{transform:translateY(-6px);box-shadow:0 18px 40px -18px rgba(22,119,255,.45);border-color:#1677FF}
+.pp-pop{border:2px solid transparent !important;background:linear-gradient(#fff,#fff) padding-box,linear-gradient(120deg,#1677FF,#38BDF8,#16A879,#1677FF) border-box;background-size:100% 100%,300% 100%;animation:ppBorder 4s linear infinite}
+@keyframes ppBorder{to{background-position:0 0,300% 0}}
+.pp-sel{box-shadow:0 0 0 3px #1677FF,0 18px 40px -18px rgba(22,119,255,.55) !important}
+.pp-cell{aspect-ratio:1;border-radius:2px;background:#E8EEF8;transition:transform .12s}
+.pp-grid.on .pp-cell{animation:ppCell .35s ease forwards}
+@keyframes ppCell{0%{transform:scale(.3)}70%{transform:scale(1.25)}100%{transform:scale(1);background:var(--c)}}
+.pp-cell:hover{transform:scale(1.8);outline:2px solid #0B1530}
+.pp-acc{display:grid;grid-template-rows:0fr;transition:grid-template-rows .35s ease}
+.pp-acc.on{grid-template-rows:1fr}
+.pp-acc>div{overflow:hidden;min-height:0}
+.pp-cta:not(:disabled){animation:ppPulse 2s ease-out infinite}
+@keyframes ppPulse{0%{box-shadow:0 0 0 0 rgba(22,119,255,.45)}80%,100%{box-shadow:0 0 0 12px rgba(22,119,255,0)}}
+@media (prefers-reduced-motion:reduce){
+  .pp-in{opacity:1;transform:none;transition:none}
+  .pp-title,.pp-blob,.pp-pop,.pp-cta{animation:none !important}
+  .pp-line{animation:none;stroke-dashoffset:0}.pp-area{animation:none;opacity:1}
+  .pp-grid .pp-cell{animation:none !important;background:var(--c)}
+}`;
+
+// shows the block when it scrolls into view
+function useSeen() {
+  const ref = React.useRef(null);
+  const [seen, setSeen] = useState(false);
+  React.useEffect(() => {
+    if (!ref.current) return undefined;
+    if (!window.IntersectionObserver) { setSeen(true); return undefined; }
+    const io = new IntersectionObserver(([e]) => { if (e.isIntersecting) { setSeen(true); io.disconnect(); } }, { threshold: 0.08 });
+    io.observe(ref.current);
+    return () => io.disconnect();
+  }, []);
+  return [ref, seen];
+}
+
+function Reveal({ children, delay = 0, className = '' }) {
+  const [ref, seen] = useSeen();
+  return <div ref={ref} className={'pp-in ' + (seen ? 'on ' : '') + className} style={{ transitionDelay: delay + 'ms' }}>{children}</div>;
+}
+
+const Head = ({ kicker, title, note }) => (
+  <Reveal className="mt-20 mb-6 text-center">
+    <div className="text-xs font-bold uppercase tracking-[0.2em] text-[#1677FF]">{kicker}</div>
+    <h3 className="mt-2 text-2xl lg:text-3xl font-bold text-[#0B1530]">{title}</h3>
+    {note ? <p className="mt-2 text-sm">{note}</p> : null}
+  </Reveal>
+);
+
+const clock = (i) => { const m = 556 + i; const h = Math.floor(m / 60); return (h > 12 ? h - 12 : h) + ':' + String(m % 60).padStart(2, '0'); };
+
+function MinuteGrid() {
+  const [ref, seen] = useSeen();
+  const [at, setAt] = useState(null);
+  return (
+    <div ref={ref} className="mt-20 rounded-3xl border border-slate-200 bg-gradient-to-br from-white to-[#F3F8FF] p-5 lg:p-8">
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <div className="text-5xl lg:text-6xl font-bold text-[#0B1530]">360</div>
+          <div className="text-sm font-semibold text-[#0B1530]">entry times. One square for every minute, 9:16 to 3:15.</div>
+          <div className="text-sm">Add them all with Bulk generate in Time Based.</div>
         </div>
-        <button onClick={onClose} className="text-sm font-semibold text-[#0B1530] border border-slate-300 rounded-lg px-4 py-2 cursor-pointer">Close</button>
+        <div className="rounded-full bg-[#0B1530] px-4 py-2 text-sm font-bold text-white tabular-nums">{at === null ? 'Point at a square' : 'Entry ' + clock(at)}</div>
       </div>
-
-      <div className="w-full px-4 lg:px-12 pb-32">
-        <div className="pt-12 text-center">
-          <h2 className="text-3xl lg:text-5xl font-bold text-[#0B1530] leading-tight">Test your strategy before you risk your money</h2>
-          <p className="text-base lg:text-lg mt-4">Just say what you want to trade. No coding needed.</p>
-        </div>
-        <div className="grid gap-4 md:grid-cols-3 mt-10">
-          {STEPS.map(([t, d]) => (
-            <div key={t} className="rounded-xl bg-[#F3F8FF] p-6"><h4 className="font-bold text-[#0B1530] mb-2">{t}</h4><p className="text-sm">{d}</p></div>
-          ))}
-        </div>
-
-        <H>Unlimited plans</H>
-        <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-          {unlimitedPlans.map(p => (
-            <button key={p.id} onClick={() => pick('unlimited', p.id)} className={box(selectedPlan === p.id)}>
-              <div className="flex justify-between text-sm font-bold text-[#0B1530]"><span>{p.name}</span>{p.highlight && <span className="text-[#16A879]">Most popular</span>}</div>
-              <div className="text-4xl font-bold text-[#0B1530] mt-3">&#8377;{p.price}</div>
-              <div className="text-sm mt-1">Valid for {DAYS[p.id]} days</div>
-            </button>
-          ))}
-        </div>
-        <p className="text-sm mt-3">Every day you get 2,000 Fast lane strategies and 50 AI engine strategies. A new purchase replaces your current plan.</p>
-
-        <H>Pay as you go</H>
-        <p className="text-sm -mt-3 mb-4">Buy only what you need. 1 credit is used for each strategy that runs successfully.</p>
-        <div className="grid gap-4 grid-cols-2 xl:grid-cols-4">
-          {paygPlans.map(p => (
-            <button key={p.id} onClick={() => pick('payg', p.id)} className={box(selectedPlan === p.id)}>
-              <div className="text-2xl font-bold text-[#0B1530]">&#8377;{p.price}</div>
-              <div className="text-sm">{p.credits} strategies</div>
-            </button>
-          ))}
-        </div>
-        <label className="block mt-5 text-sm">Choose your own: <b className="text-[#0B1530]">{customCredits} strategies for &#8377;{Math.round(calculateCustomPrice(customCredits))}</b>
-          <input type="range" min="50" max="1000" step="10" value={customCredits} onChange={(e) => { setCustomCredits(Number(e.target.value)); pick('payg', 'custom'); }} className="w-full accent-[#1677FF] mt-2" />
-        </label>
-
-        <H>What you get</H>
-        <p className="text-sm -mt-3 mb-4">Click a heading to see the details.</p>
-        <div className="grid items-start gap-3 md:grid-cols-2">
-          {FEATURES.map(([t, d, points]) => (
-            <details key={t} className="rounded-xl border border-slate-200 bg-white open:border-[#1677FF]">
-              <summary className="cursor-pointer list-none [&::-webkit-details-marker]:hidden flex items-center justify-between gap-3 p-4">
-                <span><span className="block font-bold text-[#0B1530]">{t}</span><span className="block text-sm mt-1">{d}</span></span>
-                <span className="text-xl text-[#1677FF]">&#9662;</span>
-              </summary>
-              <ul className="list-disc space-y-1.5 border-t border-slate-100 px-4 py-3 pl-9 text-sm">
-                {points.map((x) => <li key={x}>{x}</li>)}
-              </ul>
-            </details>
-          ))}
-        </div>
-
-        <H>Data available</H>
-        <div className="overflow-x-auto">
-          <table className="w-full text-sm">
-            <thead><tr className="bg-[#F3F8FF] text-[#0B1530]">{['Index', 'Expiry', 'Current expiry from', 'Next expiry from'].map(h => <th key={h} className="p-3 text-left">{h}</th>)}</tr></thead>
-            <tbody>{DATA.map(r => <tr key={r[0]} className="border-b border-slate-200">{r.map((c, i) => <td key={i} className="p-3">{c}</td>)}</tr>)}</tbody>
-          </table>
-        </div>
-        <p className="text-sm mt-3">New data is added daily. Next week and next month expiry run on the AI engine.</p>
-
-        <H>Before you buy</H>
-        <ul className="list-disc pl-5 space-y-2 text-sm">
-          <li><b className="text-[#0B1530]">Payments are non-refundable and non-transferable.</b> Try your free signup credits first. The Refund Policy lists the few exceptions.</li>
-          <li>Pay by UPI, card or net banking through Razorpay.</li>
-          <li>Plans usually activate instantly. Occasionally it takes 15 to 20 minutes.</li>
-          <li>Backtest results are past simulations, not a promise of profit or investment advice.</li>
-        </ul>
-      </div>
-
-      <div className="fixed bottom-0 inset-x-0 bg-white border-t border-slate-200 px-4 lg:px-12 py-3 flex items-center justify-between gap-3">
-        <span className="text-sm">{selectedPlan ? <>Selected: <b className="text-[#0B1530]">&#8377;{amount}</b></> : 'Choose a plan'}</span>
-        <button onClick={handlePayment} disabled={!PAYMENTS_ENABLED || !selectedPlan} className="px-7 py-3 rounded-lg font-bold bg-[#1677FF] text-white disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed">{PAYMENTS_ENABLED ? 'Proceed to payment' : 'Coming soon'}</button>
+      <div className={'pp-grid mt-6 grid gap-[3px] ' + (seen ? 'on' : '')} style={{ gridTemplateColumns: 'repeat(auto-fill,minmax(11px,1fr))' }} onMouseLeave={() => setAt(null)}>
+        {Array.from({ length: 360 }, (_, i) => (
+          <span key={i} className="pp-cell" title={clock(i)} onMouseEnter={() => setAt(i)} onClick={() => setAt(i)}
+            style={{ '--c': 'hsl(' + Math.round(215 - (i / 359) * 55) + ' 80% ' + (i % 7 === 0 ? 40 : 55) + '%)', animationDelay: i * 4 + 'ms' }} />
+        ))}
       </div>
     </div>
   );
+}
+
+const GROUPS = {
+  'Reports': ['Portfolio report', 'Daily MTM report', 'Replay video', 'AI diagnosis'],
+  'Ready made': ['Strategy library', 'Tap and build', 'Default templates'],
 };
+const groupOf = (t) => Object.keys(GROUPS).find((g) => GROUPS[g].includes(t)) || 'Testing';
+
+function Features({ list }) {
+  const [group, setGroup] = useState('All');
+  const [open, setOpen] = useState(null);
+  const shown = list.filter(([t]) => group === 'All' || groupOf(t) === group);
+  return (
+    <>
+      <div className="mb-5 flex flex-wrap justify-center gap-2">
+        {['All', 'Testing', 'Reports', 'Ready made'].map((g) => (
+          <button key={g} type="button" onClick={() => { setGroup(g); setOpen(null); }}
+            className={'cursor-pointer rounded-full border px-4 py-2 text-sm font-semibold transition-colors ' + (group === g ? 'border-[#0B1530] bg-[#0B1530] text-white' : 'border-slate-200 bg-white text-[#0B1530] hover:border-[#1677FF]')}>{g}</button>
+        ))}
+      </div>
+      <div className="grid items-start gap-4 md:grid-cols-2 xl:grid-cols-3">
+        {shown.map(([t, d, points], i) => {
+          const on = open === t;
+          return (
+            <Reveal key={t} delay={(i % 3) * 80}>
+              <div className={'rounded-2xl border bg-white transition-all ' + (on ? 'border-[#1677FF] shadow-[0_16px_36px_-20px_rgba(22,119,255,0.6)]' : 'border-slate-200 hover:border-[#1677FF]')}>
+                <button type="button" aria-expanded={on} onClick={() => setOpen(on ? null : t)} className="flex w-full cursor-pointer items-center gap-4 p-4 text-left">
+                  <span className={'flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-sm font-bold transition-colors ' + (on ? 'bg-[#1677FF] text-white' : 'bg-[#F3F8FF] text-[#1677FF]')}>{String(list.findIndex((x) => x[0] === t) + 1).padStart(2, '0')}</span>
+                  <span className="flex-1"><span className="block font-bold text-[#0B1530]">{t}</span><span className="block text-sm mt-0.5">{d}</span></span>
+                  <span className={'text-2xl leading-none text-[#1677FF] transition-transform duration-300 ' + (on ? 'rotate-45' : '')}>+</span>
+                </button>
+                <div className={'pp-acc ' + (on ? 'on' : '')} aria-hidden={!on}>
+                  <div>
+                    <ul className="space-y-2 border-t border-slate-100 p-4 text-sm">
+                      {(points || []).map((x) => <li key={x} className="flex gap-2"><span className="mt-[7px] h-1.5 w-1.5 shrink-0 rounded-full bg-[#16A879]" /><span>{x}</span></li>)}
+                    </ul>
+                  </div>
+                </div>
+              </div>
+            </Reveal>
+          );
+        })}
+      </div>
+    </>
+  );
+}
+
+const CURVE = 'M0,150 C40,140 60,120 90,126 S140,150 170,128 S215,80 250,92 S300,118 335,86 S390,40 420,58 S470,82 500,54 S560,22 600,26';
+
+function PricingView({ onClose, selectedPlan, pick, customCredits, setCustomCredits, handlePayment, paygPlans, unlimitedPlans, DAYS, STEPS, FEATURES, DATA, amount, chosen, customPrice }) {
+  const [progress, setProgress] = useState(0);
+  const onScroll = (e) => { const el = e.currentTarget; setProgress(el.scrollTop / Math.max(1, el.scrollHeight - el.clientHeight)); };
+  const label = selectedPlan === 'custom' ? customCredits + ' strategies' : chosen ? (chosen.name ? chosen.name + ' unlimited' : chosen.credits + ' strategies') : '';
+
+  return (
+    <div onScroll={onScroll} className="fixed inset-0 z-[9999] bg-white overflow-y-auto overflow-x-hidden text-left text-slate-600">
+      <style>{CSS}</style>
+      <div className="sticky top-0 z-10 bg-white/90 backdrop-blur border-b border-slate-200">
+        <div className="px-4 lg:px-12 py-3 flex justify-between items-center">
+          <div className="flex items-center gap-3">
+            <img src="/image/logo.png" alt="AlgoSay logo" className="w-10 h-10 rounded-[10px]" />
+            <span className="text-xl font-bold text-[#0B1530]">Algo<span className="text-[#16A879]">Say</span></span>
+          </div>
+          <button type="button" onClick={onClose} className="text-sm font-semibold text-[#0B1530] border border-slate-300 rounded-lg px-4 py-2 cursor-pointer hover:bg-slate-50">Close</button>
+        </div>
+        <div className="h-[3px] origin-left bg-gradient-to-r from-[#1677FF] to-[#16A879]" style={{ transform: 'scaleX(' + progress + ')' }} />
+      </div>
+
+      <div className="mx-auto w-full max-w-6xl px-4 lg:px-8 pb-32">
+        <div className="relative pt-14 text-center">
+          <div className="pp-blob left-0 top-6 h-56 w-56 bg-[#1677FF]" />
+          <div className="pp-blob right-0 top-24 h-56 w-56 bg-[#16A879]" />
+          <div className="relative">
+            <h2 className="pp-title mx-auto max-w-4xl pb-2 text-4xl lg:text-6xl font-bold leading-tight">Test your strategy before you risk your money</h2>
+            <p className="text-base lg:text-xl mt-4">Just say what you want to trade. No coding needed.</p>
+            <a href="#pp-plans" onClick={(e) => { e.preventDefault(); document.getElementById('pp-plans').scrollIntoView({ behavior: 'smooth', block: 'start' }); }}
+              className="mt-7 inline-block rounded-full bg-[#0B1530] px-7 py-3 text-sm font-bold text-white transition-transform hover:scale-105">See plans</a>
+            <div className="mx-auto mt-10 max-w-3xl rounded-3xl border border-slate-200 bg-white/80 p-4 shadow-[0_30px_70px_-35px_rgba(11,21,48,0.35)] backdrop-blur">
+              <svg viewBox="0 0 600 180" className="w-full" role="img" aria-label="Illustration of a profit and loss curve">
+                <defs><linearGradient id="ppFill" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stopColor="#16A879" stopOpacity="0.28" /><stop offset="1" stopColor="#16A879" stopOpacity="0" /></linearGradient></defs>
+                {[45, 90, 135].map((y) => <line key={y} x1="0" x2="600" y1={y} y2={y} stroke="#E8EEF8" />)}
+                <path className="pp-area" d={CURVE + ' L600,180 L0,180 Z'} fill="url(#ppFill)" />
+                <path className="pp-line" pathLength="1" d={CURVE} fill="none" stroke="#1677FF" strokeWidth="3" strokeLinecap="round" />
+              </svg>
+              <div className="text-right text-[11px] text-slate-400">Illustration only, not a real result</div>
+            </div>
+          </div>
+        </div>
+
+        <div className="grid gap-4 md:grid-cols-3 mt-14">
+          {STEPS.map(([t, d], i) => (
+            <Reveal key={t} delay={i * 140}>
+              <div className="pp-card h-full rounded-2xl border border-slate-200 bg-white p-6">
+                <div className="mb-4 flex h-11 w-11 items-center justify-center rounded-full bg-gradient-to-br from-[#1677FF] to-[#16A879] text-lg font-bold text-white">{i + 1}</div>
+                <h4 className="font-bold text-[#0B1530] mb-2">{t.replace(/^\d\.\s*/, '')}</h4>
+                <p className="text-sm">{d}</p>
+              </div>
+            </Reveal>
+          ))}
+        </div>
+
+        <MinuteGrid />
+
+        <div id="pp-plans" className="scroll-mt-16"><Head kicker="Plans" title="Unlimited plans" /></div>
+        <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-4">
+          {unlimitedPlans.map((p, i) => (
+            <Reveal key={p.id} delay={i * 90}>
+              <button type="button" aria-pressed={selectedPlan === p.id} onClick={() => pick('unlimited', p.id)}
+                className={'pp-card w-full cursor-pointer rounded-2xl border border-slate-200 bg-white p-6 text-left ' + (p.highlight ? 'pp-pop ' : '') + (selectedPlan === p.id ? 'pp-sel' : '')}>
+                {p.highlight && <span className="absolute -top-3 left-5 rounded-full bg-[#16A879] px-3 py-1 text-[11px] font-bold text-white">Most popular</span>}
+                <div className="text-sm font-bold text-[#0B1530]">{p.name}</div>
+                <div className="text-4xl font-bold text-[#0B1530] mt-3">{RS}{p.price}</div>
+                <div className="text-sm mt-1">Valid for {DAYS[p.id]} days</div>
+                <div className="mt-4 rounded-lg bg-[#F3F8FF] px-3 py-2 text-xs font-semibold text-[#1677FF]">About {RS}{Math.round(p.price / DAYS[p.id])} a day</div>
+              </button>
+            </Reveal>
+          ))}
+        </div>
+        <p className="text-sm mt-4 text-center">Every day you get 2,000 Fast lane strategies and 50 AI engine strategies. A new purchase replaces your current plan.</p>
+
+        <Head kicker="Credits" title="Pay as you go" note="Buy only what you need. 1 credit is used for each strategy that runs successfully." />
+        <div className="grid gap-4 grid-cols-2 lg:grid-cols-4">
+          {paygPlans.map((p, i) => (
+            <Reveal key={p.id} delay={i * 80}>
+              <button type="button" aria-pressed={selectedPlan === p.id} onClick={() => pick('payg', p.id)}
+                className={'pp-card w-full cursor-pointer rounded-2xl border border-slate-200 bg-white p-5 text-left ' + (selectedPlan === p.id ? 'pp-sel' : '')}>
+                <div className="text-3xl font-bold text-[#0B1530]">{RS}{p.price}</div>
+                <div className="text-sm font-semibold text-[#0B1530]">{p.credits} strategies</div>
+                <div className="text-xs mt-1">{RS}{(p.price / p.credits).toFixed(2)} each</div>
+              </button>
+            </Reveal>
+          ))}
+        </div>
+        <Reveal className="mt-5">
+          <label className={'block rounded-2xl border bg-[#F3F8FF] p-5 ' + (selectedPlan === 'custom' ? 'border-[#1677FF]' : 'border-transparent')}>
+            <span className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-sm font-semibold text-[#0B1530]">Choose your own</span>
+              <span className="text-lg font-bold text-[#0B1530] tabular-nums">{customCredits} strategies for {RS}{customPrice}</span>
+            </span>
+            <input type="range" min="50" max="1000" step="10" value={customCredits} onChange={(e) => { setCustomCredits(Number(e.target.value)); pick('payg', 'custom'); }} className="w-full accent-[#1677FF] mt-3 cursor-pointer" />
+          </label>
+        </Reveal>
+
+        <Head kicker="Features" title="What you get" note="Click a card to see the details." />
+        <Features list={FEATURES} />
+
+        <Head kicker="History" title="Data available" />
+        <Reveal>
+          <div className="overflow-x-auto rounded-2xl border border-slate-200">
+            <table className="w-full text-sm">
+              <thead><tr className="bg-[#0B1530] text-white">{['Index', 'Expiry', 'Current expiry from', 'Next expiry from'].map((h) => <th key={h} className="p-4 text-left">{h}</th>)}</tr></thead>
+              <tbody>{DATA.map((r) => <tr key={r[0]} className="border-t border-slate-200 transition-colors hover:bg-[#F3F8FF]">{r.map((c, i) => <td key={i} className={'p-4 ' + (i ? '' : 'font-bold text-[#0B1530]')}>{c}</td>)}</tr>)}</tbody>
+            </table>
+          </div>
+          <p className="text-sm mt-3">New data is added daily. Next week and next month expiry run on the AI engine.</p>
+        </Reveal>
+
+        <Reveal className="mt-16 rounded-2xl border border-amber-200 bg-amber-50 p-6">
+          <h3 className="mb-3 text-lg font-bold text-[#0B1530]">Before you buy</h3>
+          <ul className="list-disc pl-5 space-y-2 text-sm">
+            <li><b className="text-[#0B1530]">Payments are non-refundable and non-transferable.</b> Try your free signup credits first. The Refund Policy lists the few exceptions.</li>
+            <li>Pay by UPI, card or net banking through Razorpay.</li>
+            <li>Plans usually activate instantly. Occasionally it takes 15 to 20 minutes.</li>
+            <li>Backtest results are past simulations, not a promise of profit or investment advice.</li>
+          </ul>
+        </Reveal>
+      </div>
+
+      <div className="fixed bottom-0 inset-x-0 z-10 border-t border-slate-200 bg-white/90 backdrop-blur px-4 lg:px-12 py-3">
+        <div className="mx-auto flex max-w-6xl items-center justify-between gap-3">
+          <span className="text-sm">{selectedPlan ? <>{label}<b className="block text-2xl text-[#0B1530]">{RS}{amount}</b></> : 'Choose a plan'}</span>
+          <button type="button" onClick={handlePayment} disabled={!PAYMENTS_ENABLED || !selectedPlan} className="pp-cta px-7 py-3 rounded-full font-bold bg-[#1677FF] text-white disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed">{PAYMENTS_ENABLED ? 'Proceed to payment' : 'Coming soon'}</button>
+        </div>
+      </div>
+    </div>
+  );
+}
 
 export default PricingModal;
