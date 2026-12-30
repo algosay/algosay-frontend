@@ -169,16 +169,80 @@ const PricingModal = ({ isOpen, onClose }) => {
     ['2. We test it on past data', 'Test one strategy, or up to 2,000 time based strategies in one run.'],
     ['3. See what would have happened', 'Check profit, loss, daily MTM chart and a detailed report.'],
   ];
+  /* PRICE_GUIDE_V1: [title, one line, detail points] - opens on click */
   const FEATURES = [
-    ['360 strategies in one click', 'One entry for every minute from 9:16 to 3:15.'],
-    ['Fast lane', 'The quickest way to test time based strategies.'],
-    ['AI engine', 'For indicator and price rules. It takes a little longer.'],
-    ['Change strike by time', 'One strike, target and stop loss till 12:00, another after 12:01.'],
-    ['Many indices together', 'Run NIFTY, SENSEX and others in one go.'],
-    ['DTE filter', 'Test only the days to expiry you want and finish sooner.'],
-    ['Portfolio report', 'Combine up to 2,000 strategies into one report.'],
-    ['Replay video', 'Watch the trading days again and download the video.'],
-    ['AI diagnosis', 'Get the AI to look into your strategy results.'],
+    ['360 strategies in one click', 'One entry for every minute from 9:16 to 3:15.', [
+      'Time Based basket, Bulk generate: entry from 9:16 to 3:15, every 1 minute. Keep the exit time after 3:15.',
+      'Gap between entries: 1, 2, 3, 5, 10, 15 or 30 minutes.',
+      'Same legs for every strategy. Try many stop loss and target values together, for example 25, 50, 75.',
+      'A basket holds up to 2,000 strategies.',
+    ]],
+    ['Fast lane', 'The quickest way to test time based strategies.', [
+      'Fixed entry time and exit time, intraday. No indicators.',
+      'Sell and Buy legs, CE or PE.',
+      'Strike: ATM / ITM / OTM, closest premium or premium range.',
+      'Stop loss, target, trailing SL, SL to cost, lock and trail, re-entry, re-execute.',
+      'Overall MTM stop loss and target in Rs, points or %.',
+      'Press Time Based and choose from dropdowns. No typing needed.',
+    ]],
+    ['AI engine', 'For indicator and price rules. It takes a little longer.', [
+      'Write the strategy in your own words. Always give the index, buy or sell, entry rule, exit time and period.',
+      'Indicators: Supertrend, EMA, SMA, RSI, MACD, Bollinger Bands, ATR, Stochastic, ADX, VWAP.',
+      'Price rules: previous candle green / red / doji, inside bar, breakout, repeat entry every few minutes.',
+      'Combined premium stop loss, target and trailing.',
+      'Spot stop loss and target, overall MTM, slippage, weekday and DTE filters.',
+      'Example: Sensex, 1 lot. Sell ATM CE and PE at 9:20. Combined premium 15% stop loss and 20% target. Exit 15:15. Period 03-08-2026 to 07-08-2026.',
+    ]],
+    ['Change strike by time', 'One strike, target and stop loss till 12:00, another after 12:01.', [
+      'AI engine only. The entry time of each trade decides which setting is used.',
+      'Write it like this: Trades entered up to 12:00: stop loss 25%, target 50%. Trades entered from 12:01: stop loss 40%, target 85%.',
+      'Then open the leg, find "Phases by entry time" and choose the strike for each time window.',
+    ]],
+    ['Bulk check', 'Run many written strategies together.', [
+      'Paste text or upload .txt, .md, .csv, .json, .docx or .log. Keep a blank line between strategies.',
+      'Fast lane: fixed time strategies. AI engine: indicators, candle rules, combined premium and repeat entries.',
+      'With Fast mode on, each strategy shows which engine it uses.',
+      'Filter and sort results, edit and re-test, download CSV, save to your Portfolio.',
+    ]],
+    ['Many indices together', 'Run NIFTY, SENSEX and others in one go.', [
+      'Bulk check: each strategy can use a different index.',
+      'Time Based bulk generate: Nifty and Sensex together.',
+      'Nifty, Sensex, Bank Nifty, Fin Nifty, Midcap Nifty and Bankex are available.',
+    ]],
+    ['DTE filter', 'Test only the days to expiry you want and finish sooner.', [
+      'Choose 0 to 4 DTE, with or without a weekday filter.',
+      'In a Time Based basket, the DTE buttons also filter results you already have, without running again.',
+    ]],
+    ['Strategy library', 'Ready risk rules and entry strategies.', [
+      'Choose Sensex or Nifty and the dates, then press "Use this strategy".',
+      'Search by word, for example trail or spot.',
+    ]],
+    ['Tap and build', 'Make a strategy in three steps.', [
+      '1. When to enter. 2. Time and lots. 3. Stop loss and target.',
+      'Check the preview and press "Put in the box".',
+    ]],
+    ['Default templates', 'Ready strategies from the top bar.', [
+      'Straddle, candle trend, combined premium, price action, range breakout and indicator examples.',
+      'Load one, change what you need and run. They are examples, not advice.',
+    ]],
+    ['Portfolio report', 'Combine up to 2,000 strategies into one report.', [
+      'Overview, insights, day-wise, calendar, monthly, breakdown and all trades.',
+      'Simulator: try a portfolio stop loss or target on past results.',
+      'Download the full report in Excel.',
+    ]],
+    ['Daily MTM report', 'See how profit moved inside each day.', [
+      'Portfolio, Day MTM: highest, lowest, day drawdown, close, charges and net profit.',
+      'Download as Excel from the Portfolio or from a single strategy report.',
+      'A day marked (est.) has no minute data, so its line is an estimate from closed trades.',
+    ]],
+    ['Replay video', 'Watch the trading days again and download the video.', [
+      'Replay one day, the whole period or your portfolio, with voice comments.',
+      'Video shape 16:9, 9:16 or 1:1, quality up to 4K.',
+    ]],
+    ['AI diagnosis', 'Get the AI to look into your strategy results.', [
+      'Full diagnosis, best days and DTE, drawdown and risk, monthly behaviour, or ask your own question.',
+      'Answers in English, Tamil or Hindi. It is not investment advice.',
+    ]],
   ];
   const DATA = [
     ['Nifty 50', 'Weekly', '1 Mar 2019', '1 Mar 2019'], ['Sensex', 'Weekly', '7 Aug 2023', '3 Sep 2024'],
@@ -238,9 +302,18 @@ const PricingModal = ({ isOpen, onClose }) => {
         </label>
 
         <H>What you get</H>
-        <div className="grid gap-x-10 md:grid-cols-2 xl:grid-cols-3">
-          {FEATURES.map(([t, d]) => (
-            <div key={t} className="py-4 border-t border-slate-200"><h4 className="font-bold text-[#0B1530]">{t}</h4><p className="text-sm mt-1">{d}</p></div>
+        <p className="text-sm -mt-3 mb-4">Click a heading to see the details.</p>
+        <div className="grid items-start gap-3 md:grid-cols-2">
+          {FEATURES.map(([t, d, points]) => (
+            <details key={t} className="rounded-xl border border-slate-200 bg-white open:border-[#1677FF]">
+              <summary className="cursor-pointer list-none [&::-webkit-details-marker]:hidden flex items-center justify-between gap-3 p-4">
+                <span><span className="block font-bold text-[#0B1530]">{t}</span><span className="block text-sm mt-1">{d}</span></span>
+                <span className="text-xl text-[#1677FF]">&#9662;</span>
+              </summary>
+              <ul className="list-disc space-y-1.5 border-t border-slate-100 px-4 py-3 pl-9 text-sm">
+                {points.map((x) => <li key={x}>{x}</li>)}
+              </ul>
+            </details>
           ))}
         </div>
 
