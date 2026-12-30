@@ -188,7 +188,7 @@ const PricingModal = ({ isOpen, onClose }) => {
     ]],
     ['AI engine', 'For indicator and price rules. It takes a little longer.', [
       'Write the strategy in your own words. Always give the index, buy or sell, entry rule, exit time and period.',
-      'Indicators: Supertrend, EMA, SMA, RSI, MACD, Bollinger Bands, ATR, Stochastic, ADX, VWAP.',
+      'Indicators: Supertrend, EMA, RSI, MACD.',
       'Price rules: previous candle green / red / doji, inside bar, breakout, repeat entry every few minutes.',
       'Combined premium stop loss, target and trailing.',
       'Spot stop loss and target, overall MTM, slippage, weekday and DTE filters.',
@@ -244,12 +244,16 @@ const PricingModal = ({ isOpen, onClose }) => {
       'Full diagnosis, best days and DTE, drawdown and risk, monthly behaviour, or ask your own question.',
       'Answers in English, Tamil or Hindi. It is not investment advice.',
     ]],
+    ['360 entry times', 'One entry time for every minute, 9:16 to 3:15.', [
+      'Add them all with Bulk generate in Time Based.',
+    ]],
   ];
   const DATA = [
     ['Nifty 50', 'Weekly', '1 Mar 2019', '1 Mar 2019'], ['Sensex', 'Weekly', '7 Aug 2023', '3 Sep 2024'],
     ['Bank Nifty', 'Monthly', '1 Nov 2018', '3 Jun 2020'], ['Fin Nifty', 'Monthly', '2 Dec 2024', '-'],
     ['Midcap Nifty', 'Monthly', '2 Dec 2024', '-'], ['Bankex', 'Monthly', '2 Dec 2024', '-'],
   ];
+  /* PRICE_UI_V5 */
   /* PRICE_UI_V2: screen only. Prices, plans and payment code are above. */
   return (
     <PricingView {...{ onClose, selectedPlan, pick, customCredits, setCustomCredits, handlePayment, paygPlans, unlimitedPlans, DAYS, STEPS, FEATURES, DATA, amount, chosen,
@@ -275,10 +279,6 @@ html,body{overflow:hidden !important}
 .pp-pop{border:2px solid transparent !important;background:linear-gradient(#fff,#fff) padding-box,linear-gradient(120deg,#1677FF,#38BDF8,#16A879,#1677FF) border-box;background-size:100% 100%,300% 100%;animation:ppBorder 4s linear infinite}
 @keyframes ppBorder{to{background-position:0 0,300% 0}}
 .pp-sel{box-shadow:0 0 0 3px #1677FF,0 18px 40px -18px rgba(22,119,255,.55) !important}
-.pp-cell{aspect-ratio:1;border-radius:2px;background:#E8EEF8;transition:transform .12s}
-.pp-grid.on .pp-cell{animation:ppCell .35s ease forwards}
-@keyframes ppCell{0%{transform:scale(.3)}70%{transform:scale(1.25)}100%{transform:scale(1);background:var(--c)}}
-.pp-cell:hover{transform:scale(1.8);outline:2px solid #0B1530}
 .pp-acc{display:grid;grid-template-rows:0fr;transition:grid-template-rows .35s ease}
 .pp-acc.on{grid-template-rows:1fr}
 .pp-acc>div{overflow:hidden;min-height:0}
@@ -288,7 +288,6 @@ html,body{overflow:hidden !important}
   .pp-in{opacity:1;transform:none;transition:none}
   .pp-title,.pp-blob,.pp-pop,.pp-cta{animation:none !important}
   .pp-line{animation:none;stroke-dashoffset:0}.pp-area{animation:none;opacity:1}
-  .pp-grid .pp-cell{animation:none !important;background:var(--c)}
 }`;
 
 // shows the block when it scrolls into view
@@ -317,31 +316,6 @@ const Head = ({ kicker, title, note }) => (
     {note ? <p className="mt-2 text-sm">{note}</p> : null}
   </Reveal>
 );
-
-const clock = (i) => { const m = 556 + i; const h = Math.floor(m / 60); return (h > 12 ? h - 12 : h) + ':' + String(m % 60).padStart(2, '0'); };
-
-function MinuteGrid() {
-  const [ref, seen] = useSeen();
-  const [at, setAt] = useState(null);
-  return (
-    <div ref={ref} className="mt-20 rounded-3xl border border-slate-200 bg-gradient-to-br from-white to-[#F3F8FF] p-5 lg:p-8">
-      <div className="flex flex-wrap items-end justify-between gap-3">
-        <div>
-          <div className="text-5xl lg:text-6xl font-bold text-[#0B1530]">360</div>
-          <div className="text-sm font-semibold text-[#0B1530]">entry times. One square for every minute, 9:16 to 3:15.</div>
-          <div className="text-sm">Add them all with Bulk generate in Time Based.</div>
-        </div>
-        <div className="rounded-full bg-[#0B1530] px-4 py-2 text-sm font-bold text-white tabular-nums">{at === null ? 'Point at a square' : 'Entry ' + clock(at)}</div>
-      </div>
-      <div className={'pp-grid mt-6 grid gap-[3px] ' + (seen ? 'on' : '')} style={{ gridTemplateColumns: 'repeat(auto-fill,minmax(11px,1fr))' }} onMouseLeave={() => setAt(null)}>
-        {Array.from({ length: 360 }, (_, i) => (
-          <span key={i} className="pp-cell" title={clock(i)} onMouseEnter={() => setAt(i)} onClick={() => setAt(i)}
-            style={{ '--c': 'hsl(' + Math.round(215 - (i / 359) * 55) + ' 80% ' + (i % 7 === 0 ? 40 : 55) + '%)', animationDelay: i * 4 + 'ms' }} />
-        ))}
-      </div>
-    </div>
-  );
-}
 
 const GROUPS = {
   'Reports': ['Portfolio report', 'Daily MTM report', 'Replay video', 'AI diagnosis'],
@@ -442,8 +416,6 @@ function PricingView({ onClose, selectedPlan, pick, customCredits, setCustomCred
           ))}
         </div>
 
-        <MinuteGrid />
-
         <div id="pp-plans" className="scroll-mt-16"><Head kicker="Plans" title="Unlimited plans" /></div>
         <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-4">
           {unlimitedPlans.map((p, i) => (
@@ -454,7 +426,6 @@ function PricingView({ onClose, selectedPlan, pick, customCredits, setCustomCred
                 <div className="text-sm font-bold text-[#0B1530]">{p.name}</div>
                 <div className="text-4xl font-bold text-[#0B1530] mt-3">{RS}{p.price}</div>
                 <div className="text-sm mt-1">Valid for {DAYS[p.id]} days</div>
-                <div className="mt-4 rounded-lg bg-[#F3F8FF] px-3 py-2 text-xs font-semibold text-[#1677FF]">About {RS}{Math.round(p.price / DAYS[p.id])} a day</div>
               </button>
             </Reveal>
           ))}
@@ -469,7 +440,6 @@ function PricingView({ onClose, selectedPlan, pick, customCredits, setCustomCred
                 className={'pp-card w-full cursor-pointer rounded-2xl border border-slate-200 bg-white p-5 text-left ' + (selectedPlan === p.id ? 'pp-sel' : '')}>
                 <div className="text-3xl font-bold text-[#0B1530]">{RS}{p.price}</div>
                 <div className="text-sm font-semibold text-[#0B1530]">{p.credits} strategies</div>
-                <div className="text-xs mt-1">{RS}{(p.price / p.credits).toFixed(2)} each</div>
               </button>
             </Reveal>
           ))}
