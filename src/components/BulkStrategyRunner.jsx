@@ -502,6 +502,19 @@ let CANON_TOK = 0; /* CANON_AUTO_V1 */
 const CANON = {};
 const CANON_NO = {};
 const canonRaw = (raw) => CANON[raw] || raw;
+/* INDEXSWITCH_V1: change the index written in a prompt */
+const IDX_LIST = [['NIFTY', 'Nifty'], ['SENSEX', 'Sensex'], ['BANKNIFTY', 'Bank Nifty'], ['FINNIFTY', 'Fin Nifty'], ['MIDCPNIFTY', 'Midcap Nifty'], ['BANKEX', 'Bankex']];
+const IDX_WEEKLY = ['NIFTY', 'SENSEX'];
+const IDX_RE = /\b(NIFTY\s*MIDCAP(\s*SELECT)?|MIDCP\s*NIFTY|MIDCAP(\s*NIFTY|\s*SELECT)?|FIN\s*NIFTY|BANK\s*NIFTY|NIFTY\s*BANK|BANKEX|SENSEX|NIFTY(\s*50\b(?!\s*(points?|pts|%)))?)\b/gi;
+const switchIndex = (raw, to) => {
+  const from = detectIndex(raw);
+  if (!from || from === to) return raw;
+  let out = String(raw).replace(IDX_RE, to);
+  if (!IDX_WEEKLY.includes(to)) out = out.replace(/\bweekly(\s+expiry)/gi, 'Monthly$1');
+  else if (!IDX_WEEKLY.includes(from)) out = out.replace(/\bmonthly(\s+expiry)/gi, 'Weekly$1');
+  return out;
+};
+
 const cnN = (v) => { const n = parseFloat(v); return Number.isFinite(n) ? n : 0; };
 const cnU = (v) => { const t = String(v == null ? '' : v).toLowerCase(); if (t.indexOf('%') >= 0 || t.indexOf('percent') >= 0) return '%'; if (/^(pt|point)/.test(t)) return 'p'; return ''; };
 const cnF = (n, u) => String(n) + (u === '%' ? '%' : ' points');
@@ -2174,12 +2187,29 @@ export default function BulkStrategyRunner({ user, isSubscribed, userCredits }) 
         if (x.no !== s.no || x.raw !== s.raw) return x;
         const b = parseStrategies(txt)[0] || x;
         const per = extractPeriod(txt) || {};
-        return { ...b, no: x.no, raw: txt, orig: x.orig || x.raw, ticker: detectIndex(txt), pFrom: per.from || '', pTo: per.to || '' };
+        return { ...b, no: x.no, raw: txt, raw0: x.raw0, idxTo: x.idxTo, orig: x.orig || x.raw, ticker: detectIndex(txt), pFrom: per.from || '', pTo: per.to || '' };
       }));
     }).then((r) => {
       if (!r || tok !== CANON_TOK) return;
       flash('ok', 'Fast lane format: ' + r.converted + ' rewritten, ' + r.fast + ' already readable, ' + (r.gate + r.normal) + ' stay in the normal engine.');
     }).catch(() => { /* optional */ });
+  };
+  const convertIndex = (to) => { /* INDEXSWITCH_V1 */
+    if (running || !parsed.length) return;
+    if (Object.keys(rows).length > 0 && !window.confirm('Changing the index clears the results shown below. Continue?')) return;
+    const next = parsed.map((x) => {
+      const raw0 = x.raw0 || x.raw;
+      const txt = to === 'asis' ? raw0 : switchIndex(raw0, to);
+      const b = parseStrategies(txt)[0] || x;
+      const per = extractPeriod(txt) || {};
+      return { ...b, no: x.no, raw: txt, orig: undefined, raw0, idxTo: to === 'asis' ? '' : to, ticker: detectIndex(txt), pFrom: per.from || '', pTo: per.to || '' };
+    });
+    setParsed(next);
+    setText(next.map((q) => q.raw).join('\n\n'));
+    setRows({}); setSel(new Set()); setPage(0); setStatusF('all'); setIndexF('all'); setDetailNo(null);
+    canonRun(next);
+    const skipped = to === 'asis' ? 0 : next.filter((q) => q.ticker !== to).length;
+    flash(skipped ? 'info' : 'ok', to === 'asis' ? 'Original prompts restored.' : (next.length - skipped) + ' strategies changed to ' + to + (skipped ? '. ' + skipped + ' have no index name and were not changed.' : '.'));
   };
   const readText = (src) => {
     if (running) return;
@@ -2814,6 +2844,16 @@ export default function BulkStrategyRunner({ user, isSubscribed, userCredits }) 
                   </label>
                   <span className="text-[11px] text-slate-500">.txt .md .csv .json .docx .log or drag and drop</span>
                   <div className="ml-auto flex gap-2">
+                    <select
+                      value={parsed.length && parsed.every((q) => q.idxTo && q.idxTo === parsed[0].idxTo) ? parsed[0].idxTo : 'asis'}
+                      disabled={running || !parsed.length}
+                      onChange={(e) => convertIndex(e.target.value)}
+                      className={btnCls}
+                      title="Change the index in all loaded strategies (press Read strategies first)"
+                    >{/* INDEXSWITCH_V1 */}
+                      <option value="asis">Index: As pasted</option>
+                      {IDX_LIST.map((o) => <option key={o[0]} value={o[0]}>Index: {o[1]}</option>)}
+                    </select>
                     <FastLaneHelp setText={setText} flash={flash} running={running} btnCls={btnCls} /> {/* FASTLANE_HELP_V4 */}
                     <button type="button" disabled={running || !text.trim()} onClick={() => readText(text)} className={btnPrimary} style={{ background: NAVY }}>Read strategies</button>
                     <button type="button" disabled={running || (!text && !parsed.length)} onClick={clearAll} className={btnDanger}>Clear all</button>
