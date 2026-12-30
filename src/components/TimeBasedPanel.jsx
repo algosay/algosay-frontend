@@ -434,6 +434,12 @@ export default function TimeBasedPanel({ user, isSubscribed, userCredits, onClos
             </aside>
           </div>
           {err ? <div role="alert" className="mt-3 rounded-lg border border-red-300 bg-red-50 p-3 text-[13px] font-semibold text-red-700">{err}</div> : null}
+          {/* SKIPDAY_V1 */}
+          {res && res.skipped && res.skipped.length ? (
+            <div className="mt-2 text-[11px] text-slate-500" title={res.skipped.map(dmy).join(', ')}>
+              {res.skipped.length} day{res.skipped.length > 1 ? 's' : ''} skipped (no traded price for the strike at entry time): {res.skipped.slice(0, 5).map(dmy).join(', ')}{res.skipped.length > 5 ? ' +' + (res.skipped.length - 5) + ' more' : ''}
+            </div>
+          ) : null}
           {rep ? (
             <div className="mt-4"><ReportBody A={rep} strats={rep.strats} tight /></div>
           ) : res ? (
