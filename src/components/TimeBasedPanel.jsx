@@ -7,6 +7,7 @@ import TimeSidebar from './TimeSidebar';
 import LegsEditor from './TimeLegs'; // TIMEBASKET_V7B
 import * as store from './tbStore';
 import { analyze, ReportBody } from './PortfolioView'; // TBREPORT_V1
+import TimeFuture from './TimeFuture'; // FUTURE_TIME_V1
 
 // TBMONTHLY_V1
 const STEP = { Nifty: 50, Sensex: 100, Banknifty: 100, Finnifty: 50, Midcpnifty: 25, Bankex: 100 };
@@ -368,6 +369,7 @@ export default function TimeBasedPanel({ user, isSubscribed, userCredits, onClos
         <div className="inline-flex rounded-xl bg-white/15 p-1">
           {tabBtn('single', 'Single Strategy')}
           {tabBtn('basket', 'Basket' + (active ? ': ' + active.name : ''))}
+          {tabBtn('future', 'Future')}
         </div>
         <button type="button" onClick={() => setSide(true)} className="cursor-pointer rounded-xl bg-white/15 px-4 py-2 text-[13px] font-bold text-white hover:bg-white/25">&#9776; Baskets ({idx.baskets.length})</button>
         {sbMsg && !side ? <span role="alert" className="rounded bg-white/90 px-2 py-1 text-[12px] font-semibold text-red-700">{sbMsg}</span> : null}
@@ -467,6 +469,8 @@ export default function TimeBasedPanel({ user, isSubscribed, userCredits, onClos
             </div>
           ) : null}
         </div>
+
+        {tab === 'future' ? <TimeFuture user={user} isSubscribed={isSubscribed} userCredits={userCredits} /> : null}
 
         <div className="flex flex-col gap-3" style={{ display: tab === 'basket' ? 'flex' : 'none' }}>
           {/* TBLAYOUT_V1 */}{/* TBLAYOUT_V2 */}
